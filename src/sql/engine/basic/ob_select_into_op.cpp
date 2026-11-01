@@ -237,14 +237,15 @@ int ObSelectIntoOp::inner_get_next_row()
   const ObItemType into_type = MY_SPEC.into_type_;
   ObPhysicalPlanCtx *phy_plan_ctx = NULL;
   ObExternalFileWriter *data_writer = NULL;
+  bool file_created = false;
   if (OB_ISNULL(phy_plan_ctx = ctx_.get_physical_plan_ctx())) {
     ret = OB_ERR_UNEXPECTED;
   }
   if (OB_SUCC(ret) && ObExternalFileFormat::FormatType::CSV_FORMAT == format_type_
       && T_INTO_VARIABLES != into_type
-      && OB_FAIL(create_the_only_data_writer(data_writer))) {
+      && OB_FAIL(create_the_only_data_writer(data_writer, &file_created))) {
   }
-  if (OB_SUCC(ret) && MY_SPEC.file_copy_) {
+  if (MY_SPEC.file_copy_ && file_created) {
     copy_temp_owned_ = true;
   }
   if (OB_SUCC(ret) && MY_SPEC.copy_header_ && !copy_header_written_ && OB_NOT_NULL(data_writer)
@@ -295,6 +296,7 @@ int ObSelectIntoOp::inner_get_next_batch(const int64_t max_row_cnt)
   const ObItemType into_type = MY_SPEC.into_type_;
   ObPhysicalPlanCtx *phy_plan_ctx = NULL;
   ObExternalFileWriter *data_writer = NULL;
+  bool file_created = false;
   bool stop_loop = false;
   bool is_iter_end = false;
   if (OB_ISNULL(phy_plan_ctx = ctx_.get_physical_plan_ctx())) {
@@ -302,11 +304,11 @@ int ObSelectIntoOp::inner_get_next_batch(const int64_t max_row_cnt)
   }
   if (OB_SUCC(ret) && T_INTO_VARIABLES != into_type
       && ObExternalFileFormat::FormatType::CSV_FORMAT == format_type_) {
-    if (OB_FAIL(create_the_only_data_writer(data_writer))) {
+    if (OB_FAIL(create_the_only_data_writer(data_writer, &file_created))) {
     } else if (OB_ISNULL(data_writer)) {
       ret = OB_ERR_UNEXPECTED;
     }
-    if (OB_SUCC(ret) && MY_SPEC.file_copy_) {
+    if (MY_SPEC.file_copy_ && file_created) {
       copy_temp_owned_ = true;
     }
     if (OB_SUCC(ret) && MY_SPEC.copy_header_ && !copy_header_written_
@@ -1337,10 +1339,14 @@ int ObSelectIntoOp::check_secure_file_path(ObString file_name)
   return ret;
 }
 
-int ObSelectIntoOp::create_the_only_data_writer(ObExternalFileWriter *&data_writer)
+int ObSelectIntoOp::create_the_only_data_writer(ObExternalFileWriter *&data_writer,
+                                                 bool *file_created)
 {
   int ret = OB_SUCCESS;
   ObCsvFileWriter *csv_data_writer = NULL;
+  if (nullptr != file_created) {
+    *file_created = false;
+  }
   if (OB_FAIL(new_data_writer(data_writer))) {
   } else if (OB_ISNULL(data_writer)) {
     ret = OB_ERR_UNEXPECTED;
@@ -1350,7 +1356,7 @@ int ObSelectIntoOp::create_the_only_data_writer(ObExternalFileWriter *&data_writ
   }
   if (OB_FAIL(ret)) {
   } else if (T_INTO_OUTFILE == MY_SPEC.into_type_ && MY_SPEC.is_single_
-             && OB_FAIL(data_writer->open_file())) {
+             && OB_FAIL(data_writer->open_file(file_created))) {
   } else if (ObExternalFileFormat::FormatType::CSV_FORMAT == format_type_ && MY_SPEC.buffer_size_ > 0) {
     csv_data_writer = static_cast<ObCsvFileWriter*>(data_writer);
     if (OB_FAIL(csv_data_writer->alloc_buf(ctx_.get_allocator(), MY_SPEC.buffer_size_))) {

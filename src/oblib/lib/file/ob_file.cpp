@@ -371,11 +371,22 @@ int IFileAppender::open(const ObString &fname, const bool is_create, const bool 
 
 int IFileAppender::create(const ObString &fname)
 {
+  return create(fname, nullptr);
+}
+
+int IFileAppender::create(const ObString &fname, bool *created)
+{
   int ret = OB_SUCCESS;
+  if (nullptr != created) {
+    *created = false;
+  }
   this->add_create_flags_();
   this->add_excl_flags_();
   if (OB_SUCCESS != (ret = FileComponent::open(fname, *this, fd_))) {
   } else {
+    if (nullptr != created) {
+      *created = true;
+    }
     this->set_normal_flags_();
     this->set_file_pos_(0);
     if (OB_SUCCESS != (ret = this->prepare_buffer_())) {
@@ -1322,7 +1333,16 @@ int ObFileAppender::open(const ObString &fname, const bool dio, const bool is_cr
 
 int ObFileAppender::create(const ObString &fname, const bool dio, const int64_t align_size)
 {
+  return create(fname, dio, align_size, nullptr);
+}
+
+int ObFileAppender::create(const ObString &fname, const bool dio,
+                           const int64_t align_size, bool *created)
+{
   int ret = OB_SUCCESS;
+  if (nullptr != created) {
+    *created = false;
+  }
   if (NULL != file_) {
     ret = OB_INIT_TWICE;
   } else if (!is2n(align_size)) {
@@ -1340,7 +1360,7 @@ int ObFileAppender::create(const ObString &fname, const bool dio, const int64_t 
       ret = OB_ERROR;
     } else if (OB_FAIL(ret)) {
     } else {
-      ret = file_->create(fname);
+      ret = file_->create(fname, created);
     }
   }
   if (OB_FAIL(ret)) {

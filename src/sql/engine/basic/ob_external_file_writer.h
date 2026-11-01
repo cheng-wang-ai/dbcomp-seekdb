@@ -42,6 +42,7 @@ public:
   virtual ~ObExternalFileWriter() = default;
 
   int open_file();
+  int open_file(bool *created);
   virtual int close_file();
   int close_data_writer();
   virtual int write_file() = 0;

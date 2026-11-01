@@ -28,8 +28,17 @@ namespace sql
 
 int ObExternalFileWriter::open_file()
 {
+  return open_file(nullptr);
+}
+
+int ObExternalFileWriter::open_file(bool *created)
+{
   int ret = OB_SUCCESS;
-  if (OB_FAIL(file_appender_.create(url_, true))) {
+  if (nullptr != created) {
+    *created = false;
+  }
+  if (OB_FAIL(file_appender_.create(
+          url_, true, FileComponent::DirectFileAppender::DEFAULT_ALIGN_SIZE, created))) {
   } else {
     is_file_opened_ = true;
   }

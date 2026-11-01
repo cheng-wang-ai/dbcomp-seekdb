@@ -269,7 +269,8 @@ private:
   int check_has_lob_or_json();
   int calc_outfile_path();
   int create_shared_buffer_for_data_writer();
-  int create_the_only_data_writer(ObExternalFileWriter *&data_writer);
+  int create_the_only_data_writer(ObExternalFileWriter *&data_writer,
+                                  bool *file_created = nullptr);
   int new_data_writer(ObExternalFileWriter *&data_writer);
   int check_secure_file_path(ObString file_name);
   int finish_file_copy(bool commit);

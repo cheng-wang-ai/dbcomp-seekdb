@@ -136,6 +136,7 @@ public:
 public:
   virtual int open(const ObString &fname, const bool is_create, const bool is_trunc);
   virtual int create(const ObString &fname);
+  int create(const ObString &fname, bool *created);
   virtual void close();
   virtual bool is_opened() const;
   virtual int get_fd() const;
@@ -397,6 +398,7 @@ public:
 public:
   int create(const ObString &fname, const bool dio,
              const int64_t align_size = FileComponent::DirectFileAppender::DEFAULT_ALIGN_SIZE);
+  int create(const ObString &fname, const bool dio, const int64_t align_size, bool *created);
   bool is_opened() const;
 public:
   // Subclasses can overload append fsync
