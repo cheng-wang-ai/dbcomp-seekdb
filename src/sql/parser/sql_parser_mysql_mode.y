@@ -399,6 +399,7 @@ END_P SET_VAR DELIMITER
 %type <node> replace_with_opt_hint insert_with_opt_hint column_list opt_on_duplicate_key_clause opt_into opt_replace opt_temporary no_param_column_ref
 %type <node> insert_vals_list insert_vals value_or_values opt_insert_row_alias
 %type <node> select_with_parens select_no_parens select_clause select_into no_table_select_with_order_and_limit simple_select_with_order_and_limit select_with_parens_with_order_and_limit select_clause_set_with_order_and_limit
+%type <node> copy_stmt copy_option copy_option_list
 %type <node> simple_select no_table_select limit_clause select_expr_list opt_approx
 %type <node> with_select with_clause with_list common_table_expr opt_column_alias_name_list alias_name_list column_alias_name
 %type <node> opt_where opt_hint_value opt_groupby opt_rollup opt_order_by order_by opt_having groupby_clause order_by_opt_null
@@ -447,6 +448,7 @@ END_P SET_VAR DELIMITER
 %type <node> alter_system_stmt alter_system_set_parameter_actions alter_system_settp_actions settp_option alter_system_set_parameter_action alter_system_reset_parameter_actions alter_system_reset_parameter_action
 %type <node> opt_comment opt_as
 %type <node> column_name relation_name relation_name_list function_name column_label var_name relation_name_or_string row_format_option compression_name
+%type <node> file_table_function file_table_arg file_table_arg_list opt_file_table_arg_list
 %type <node> opt_hint_list hint_option select_with_opt_hint update_with_opt_hint delete_with_opt_hint hint_list_with_end global_hint transform_hint optimize_hint
 %type <node> create_index_stmt index_name sort_column_list sort_column_key opt_index_order fulltext_sort_column_list fulltext_sort_column_key opt_index_asc opt_index_option_list opt_fulltext_index_option_list index_option fulltext_index_option opt_sort_column_key_length opt_index_using_algorithm index_using_algorithm visibility_option opt_constraint_name constraint_name create_with_opt_hint index_expr alter_with_opt_hint
 %type <node> opt_when check_state constraint_definition
@@ -556,6 +558,7 @@ opt_end_p:
 /* only preparable statement will set question mark size */
 stmt:
     select_stmt             { $$ = $1; question_mark_issue($$, result); }
+  | copy_stmt               { $$ = $1; question_mark_issue($$, result); }
   | insert_stmt             { $$ = $1; question_mark_issue($$, result); }
   | create_table_stmt       {
     $$ = $1;
@@ -8453,6 +8456,42 @@ select_no_parens opt_when
 }
 ;
 
+copy_stmt:
+COPY select_with_parens TO STRING_VALUE '(' copy_option_list ')'
+{
+  ParseNode *options = NULL;
+  merge_nodes(options, result, T_EXPR_LIST, $6);
+  $$ = $2;
+  malloc_non_terminal_node($$->children_[PARSE_SELECT_INTO_EXTRA], result->malloc_pool_,
+                           T_INTO_OUTFILE, 6, $4, NULL, NULL, NULL, NULL, options);
+}
+;
+
+copy_option_list:
+copy_option { $$ = $1; }
+| copy_option_list ',' copy_option
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_LINK_NODE, 2, $1, $3);
+}
+;
+
+copy_option:
+FORMAT column_label
+{
+  ParseNode *name = NULL;
+  make_name_node(name, result->malloc_pool_, "format");
+  malloc_non_terminal_node($$, result->malloc_pool_, T_ALIAS, 2, $2, name);
+}
+| column_label
+{
+  $$ = $1;
+}
+| column_label STRING_VALUE
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_ALIAS, 2, $2, $1);
+}
+;
+
 // for select_into
 //select ..from/.. into ..
 select_into:
@@ -10792,6 +10831,10 @@ tbl_name
 {
   $$ = $1;
 }
+| file_table_function
+{
+  $$ = $1;
+}
 | table_subquery
 {
   $$ = $1;
@@ -10847,6 +10890,72 @@ tbl_name
 | hybrid_search_expr
 {
   $$ = $1;
+}
+;
+
+file_table_function:
+function_name '(' opt_file_table_arg_list ')'
+{
+  ParseNode *params = NULL;
+  ParseNode *function = NULL;
+  if (NULL != $3) {
+    merge_nodes(params, result, T_EXPR_LIST, $3);
+  }
+  malloc_non_terminal_node(function, result->malloc_pool_, T_FUN_SYS, 2, $1, params);
+  malloc_non_terminal_node($$, result->malloc_pool_, T_TABLE_COLLECTION_EXPRESSION, 2, function, NULL);
+}
+| function_name '(' opt_file_table_arg_list ')' relation_name
+{
+  ParseNode *params = NULL;
+  ParseNode *function = NULL;
+  if (NULL != $3) {
+    merge_nodes(params, result, T_EXPR_LIST, $3);
+  }
+  malloc_non_terminal_node(function, result->malloc_pool_, T_FUN_SYS, 2, $1, params);
+  malloc_non_terminal_node($$, result->malloc_pool_, T_TABLE_COLLECTION_EXPRESSION, 2, function, $5);
+}
+| function_name '(' opt_file_table_arg_list ')' AS relation_name
+{
+  ParseNode *params = NULL;
+  ParseNode *function = NULL;
+  if (NULL != $3) {
+    merge_nodes(params, result, T_EXPR_LIST, $3);
+  }
+  malloc_non_terminal_node(function, result->malloc_pool_, T_FUN_SYS, 2, $1, params);
+  malloc_non_terminal_node($$, result->malloc_pool_, T_TABLE_COLLECTION_EXPRESSION, 2, function, $6);
+}
+;
+
+opt_file_table_arg_list:
+/* EMPTY */
+{
+  $$ = NULL;
+}
+| file_table_arg_list
+{
+  $$ = $1;
+}
+;
+
+file_table_arg_list:
+file_table_arg
+{
+  $$ = $1;
+}
+| file_table_arg_list ',' file_table_arg
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_LINK_NODE, 2, $1, $3);
+}
+;
+
+file_table_arg:
+simple_expr
+{
+  $$ = $1;
+}
+| relation_name '=' simple_expr
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_ALIAS, 2, $3, $1);
 }
 ;
 
@@ -12265,7 +12374,15 @@ explain_or_desc relation_factor opt_desc_column_option
   malloc_non_terminal_node($$, result->malloc_pool_, T_SHOW_COLUMNS, 4, $$, $2, NULL, $3);
 }
 
-| explain_or_desc explainable_stmt { GEN_EXPLAN_STMT($1, $$, 0, 0, $2, NULL, NULL);}
+| explain_or_desc explainable_stmt
+{
+  if (NULL != $1 && 1 == $1->value_ && T_SELECT == $2->type_) {
+    $$ = $2;
+    $$->value_ = 1; /* DESCRIBE SELECT: resolved as a file-schema function table. */
+  } else {
+    GEN_EXPLAN_STMT($1, $$, 0, 0, $2, NULL, NULL);
+  }
+}
 | explain_or_desc PRETTY explainable_stmt { GEN_EXPLAN_STMT($1, $$, 0, T_PRETTY, $3, NULL, NULL);}
 | explain_or_desc PRETTY_COLOR explainable_stmt { GEN_EXPLAN_STMT($1, $$, 0, T_PRETTY_COLOR, $3, NULL, NULL);}
 
@@ -12305,9 +12422,9 @@ explain_or_desc relation_factor opt_desc_column_option
 ;
 
 explain_or_desc:
-EXPLAIN {$$ = NULL;}
-| DESCRIBE {$$ = NULL;}
-| DESC  {$$ = NULL;}
+EXPLAIN { malloc_terminal_node($$, result->malloc_pool_, T_INT); $$->value_ = 0; }
+| DESCRIBE { malloc_terminal_node($$, result->malloc_pool_, T_INT); $$->value_ = 1; }
+| DESC  { malloc_terminal_node($$, result->malloc_pool_, T_INT); $$->value_ = 1; }
 ;
 
 explainable_stmt:

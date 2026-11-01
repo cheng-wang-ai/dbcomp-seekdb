@@ -181,6 +181,19 @@ int TableItem::deep_copy(ObIRawExprCopier &expr_copier,
   skip_locked_ = other.skip_locked_;
   node_ = other.node_; // should deep copy ? seems to be unnecessary
   snapshot_query_type_ = other.snapshot_query_type_;
+  file_format_ = other.file_format_;
+  file_describe_ = other.file_describe_;
+  file_header_ = other.file_header_;
+  file_delimiter_ = other.file_delimiter_;
+  file_quote_ = other.file_quote_;
+  file_escape_ = other.file_escape_;
+  file_device_ = other.file_device_;
+  file_inode_ = other.file_inode_;
+  file_size_ = other.file_size_;
+  file_mtime_sec_ = other.file_mtime_sec_;
+  file_mtime_nsec_ = other.file_mtime_nsec_;
+  file_ctime_sec_ = other.file_ctime_sec_;
+  file_ctime_nsec_ = other.file_ctime_nsec_;
   // ddl related
   ddl_schema_version_ = other.ddl_schema_version_;
   ddl_table_id_ = other.ddl_table_id_;
@@ -188,6 +201,15 @@ int TableItem::deep_copy(ObIRawExprCopier &expr_copier,
   SampleInfo *buf = NULL;
   if (is_json_table() 
       && OB_FAIL(deep_copy_json_table_def(*other.json_table_def_, expr_copier, allocator))) {
+  } else if (OB_NOT_NULL(allocator) && OB_FAIL(ob_write_string(*allocator, other.file_path_, file_path_))) {
+  } else if (OB_ISNULL(allocator) && FALSE_IT(file_path_ = other.file_path_)) {
+  } else if (OB_NOT_NULL(allocator) && OB_FAIL(ob_write_string(*allocator, other.file_secure_root_, file_secure_root_))) {
+  } else if (OB_ISNULL(allocator) && FALSE_IT(file_secure_root_ = other.file_secure_root_)) {
+  } else if (OB_NOT_NULL(allocator) && OB_FAIL(ob_write_string(*allocator, other.file_null_string_, file_null_string_))) {
+  } else if (OB_ISNULL(allocator) && FALSE_IT(file_null_string_ = other.file_null_string_)) {
+  } else if (OB_FAIL(file_column_types_.assign(other.file_column_types_))) {
+  } else if (OB_FAIL(file_column_lengths_.assign(other.file_column_lengths_))) {
+  } else if (OB_FAIL(file_column_nullable_.assign(other.file_column_nullable_))) {
   } else if (OB_FAIL(expr_copier.copy(other.snapshot_query_expr_, snapshot_query_expr_))) {
   } else if (OB_FAIL(expr_copier.copy(other.function_table_expr_, function_table_expr_))) {
   } else if (OB_FAIL(part_ids_.assign(other.part_ids_))) {
@@ -195,6 +217,15 @@ int TableItem::deep_copy(ObIRawExprCopier &expr_copier,
   } else if (is_values_table() &&
              OB_FAIL(deep_copy_values_table_def(*other.values_table_def_, expr_copier, allocator))) {
   } else { /* do nothing */ }
+  for (int64_t i = 0; OB_SUCC(ret) && i < other.file_column_names_.count(); ++i) {
+    ObString name;
+    if (OB_NOT_NULL(allocator)) {
+      OZ (ob_write_string(*allocator, other.file_column_names_.at(i), name));
+    } else {
+      name = other.file_column_names_.at(i);
+    }
+    OZ (file_column_names_.push_back(name));
+  }
   if (OB_SUCC(ret)) {
     if (OB_ISNULL(other.sample_info_)) {
       // do nothing

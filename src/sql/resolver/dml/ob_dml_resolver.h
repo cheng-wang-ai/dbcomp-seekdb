@@ -205,6 +205,8 @@ public:
   int resolve_joined_table_item(const ParseNode &parse_node, JoinedTable *&joined_table);
   int resolve_function_table_item(const ParseNode &table_node,
                                   TableItem *&table_item);
+  int resolve_file_table_item(const ParseNode &table_node,
+                              TableItem *&table_item);
   int resolve_json_table_item(const ParseNode &table_node,
                               TableItem *&table_item);
   int resolve_unnest_item(const ParseNode &table_node, TableItem *&table_item);
@@ -874,6 +876,7 @@ protected:
   int32_t current_view_level_;
   uint64_t view_ref_id_;
   bool is_resolving_view_;
+  bool is_file_describe_;
   common::ObSEArray<ResolverJoinInfo, 1, common::ModulePageAllocator, true> join_infos_;
   //store parent cte tables
   common::ObSEArray<TableItem *, 4, common::ModulePageAllocator, true> parent_cte_tables_;

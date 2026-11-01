@@ -41,6 +41,14 @@
 #include "sql/resolver/dcl/ob_dcl_resolver.h"
 #include "sql/resolver/ddl/ob_ddl_resolver.h"
 #include "sql/hybrid_search/ob_hybrid_search_executor.h"
+#include "sql/engine/basic/ob_file_scan_utils.h"
+#include "sql/engine/basic/ob_jsonl_scan_utils.h"
+#include "sql/engine/basic/ob_parquet_scan_utils.h"
+#include "sql/engine/basic/ob_file_glob_utils.h"
+#include "share/system_variable/ob_sys_var_class_type.h"
+
+#include <limits.h>
+#include <cstdlib>
 
 namespace oceanbase
 {
@@ -51,6 +59,57 @@ using namespace pl;
 
 namespace sql
 {
+namespace
+{
+FileTableFormat get_file_table_format(const ParseNode &table_node)
+{
+  const ParseNode *function = table_node.num_child_ > 0 ? table_node.children_[0] : NULL;
+  const ParseNode *name = OB_NOT_NULL(function) && function->num_child_ > 0 ? function->children_[0] : NULL;
+  FileTableFormat format = FILE_TABLE_NONE;
+  if (OB_NOT_NULL(name) && T_FUN_SYS == function->type_) {
+    const ObString function_name(name->str_len_, name->str_value_);
+    if (0 == function_name.case_compare("read_csv")) {
+      format = FILE_TABLE_CSV;
+    } else if (0 == function_name.case_compare("read_json")
+               || 0 == function_name.case_compare("read_ndjson")) {
+      format = FILE_TABLE_JSONL;
+    } else if (0 == function_name.case_compare("read_parquet")) {
+      format = FILE_TABLE_PARQUET;
+    } else if (0 == function_name.case_compare("glob")) {
+      format = FILE_TABLE_GLOB;
+    }
+  }
+  return format;
+}
+
+int parse_file_bool(const ParseNode &node, bool &value)
+{
+  int ret = OB_SUCCESS;
+  if (T_BOOL == node.type_ || node.is_literal_bool_) {
+    value = 0 != node.value_;
+  } else if (T_INT == node.type_ && (0 == node.value_ || 1 == node.value_)) {
+    value = 0 != node.value_;
+  } else {
+    ret = OB_INVALID_ARGUMENT;
+  }
+  return ret;
+}
+
+int parse_file_int(const ParseNode &node, int64_t &value)
+{
+  int ret = OB_SUCCESS;
+  if (T_INT == node.type_) {
+    value = node.value_;
+  } else if (T_OP_NEG == node.type_ && 1 == node.num_child_ && OB_NOT_NULL(node.children_[0])
+             && (T_INT == node.children_[0]->type_ || T_NUMBER == node.children_[0]->type_)) {
+    value = -node.children_[0]->value_;
+  } else {
+    ret = OB_INVALID_ARGUMENT;
+  }
+  return ret;
+}
+} // namespace
+
 ObDMLResolver::ObDMLResolver(ObResolverParams &params)
     : ObStmtResolver(params),
       current_scope_(T_NONE_SCOPE),
@@ -67,6 +126,7 @@ ObDMLResolver::ObDMLResolver(ObResolverParams &params)
       current_view_level_(0),
       view_ref_id_(OB_INVALID_ID),
       is_resolving_view_(false),
+      is_file_describe_(false),
       join_infos_(),
       parent_cte_tables_(),
       current_cte_tables_(),
@@ -3927,6 +3987,9 @@ int ObDMLResolver::resolve_function_table_item(const ParseNode &parse_tree,
                                                TableItem *&tbl_item)
 {
   int ret = OB_SUCCESS;
+  if (FILE_TABLE_NONE != get_file_table_format(parse_tree)) {
+    return resolve_file_table_item(parse_tree, tbl_item);
+  }
   ObDMLStmt *stmt = get_stmt();
   ParseNode *alias_node = NULL;
   ObRawExpr *function_table_expr = NULL;
@@ -4029,6 +4092,292 @@ int ObDMLResolver::resolve_function_table_item(const ParseNode &parse_tree,
     OZ (resolve_function_table_column_item(*item, col_items));
   }
   OX (tbl_item = item);
+  return ret;
+}
+
+int ObDMLResolver::resolve_file_table_item(const ParseNode &parse_tree,
+                                           TableItem *&tbl_item)
+{
+  int ret = OB_SUCCESS;
+  bool enabled = false;
+  const ParseNode *function = NULL;
+  const ParseNode *params = NULL;
+  const ParseNode *alias_node = NULL;
+  std::string path;
+  std::string glob_secure_root;
+  const FileTableFormat file_format = get_file_table_format(parse_tree);
+  CsvFileOptions options;
+  JsonlFileOptions jsonl_options;
+  ParquetFileOptions parquet_options;
+  std::vector<FileColumnSchema> schema;
+  FileFingerprint fingerprint;
+  std::string scan_error;
+  ObDMLStmt *stmt = get_stmt();
+  TableItem *item = NULL;
+  ObConstRawExpr *placeholder = NULL;
+  ObString alias_name;
+
+  CK (OB_NOT_NULL(stmt));
+  CK (OB_NOT_NULL(allocator_));
+  CK (OB_NOT_NULL(session_info_));
+  CK (OB_NOT_NULL(params_.expr_factory_));
+  CK (T_TABLE_COLLECTION_EXPRESSION == parse_tree.type_ && 2 == parse_tree.num_child_);
+  CK (OB_NOT_NULL(function = parse_tree.children_[0]));
+  if (OB_SUCC(ret)) {
+    OZ (session_info_->get_sys_variable(share::SYS_VAR_ENABLE_FILE_SQL, enabled));
+    if (OB_SUCC(ret) && !enabled) {
+      ret = OB_NOT_SUPPORTED;
+      LOG_USER_ERROR(OB_NOT_SUPPORTED, "file SQL is disabled; set enable_file_sql to ON");
+    }
+  }
+  if (OB_SUCC(ret)) {
+    params = function->num_child_ > 1 ? function->children_[1] : NULL;
+    alias_node = parse_tree.children_[1];
+    if (OB_ISNULL(params) || T_EXPR_LIST != params->type_ || params->num_child_ < 1
+        || OB_ISNULL(params->children_[0]) || T_VARCHAR != params->children_[0]->type_) {
+      ret = OB_ERR_PARSE_SQL;
+      LOG_USER_ERROR(OB_ERR_PARSE_SQL, ob_errpkt_strerror(OB_ERR_PARSER_SYNTAX),
+                     8, "read_csv", 1);
+    } else {
+      path.assign(params->children_[0]->str_value_, static_cast<size_t>(params->children_[0]->str_len_));
+    }
+  }
+  for (int64_t i = 1; OB_SUCC(ret) && OB_NOT_NULL(params) && i < params->num_child_; ++i) {
+    const ParseNode *arg = params->children_[i];
+    const ParseNode *value = NULL;
+    ObString name;
+    if (OB_ISNULL(arg) || T_ALIAS != arg->type_ || 2 != arg->num_child_
+        || OB_ISNULL(value = arg->children_[0]) || OB_ISNULL(arg->children_[1])) {
+      ret = OB_ERR_PARSE_SQL;
+      LOG_USER_ERROR(OB_ERR_PARSE_SQL, ob_errpkt_strerror(OB_ERR_PARSER_SYNTAX),
+                     8, "read_csv", 1);
+    } else {
+      name.assign_ptr(arg->children_[1]->str_value_, static_cast<int32_t>(arg->children_[1]->str_len_));
+      if (FILE_TABLE_CSV == file_format && 0 == name.case_compare("header")) {
+        OZ (parse_file_bool(*value, options.header_));
+      } else if (FILE_TABLE_CSV == file_format
+                 && (0 == name.case_compare("delimiter") || 0 == name.case_compare("delim"))) {
+        if (T_VARCHAR != value->type_ || 1 != value->str_len_) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "read_csv delimiter must be one byte");
+        } else {
+          options.delimiter_ = value->str_value_[0];
+        }
+      } else if (FILE_TABLE_CSV == file_format && 0 == name.case_compare("quote")) {
+        if (T_VARCHAR != value->type_ || 1 != value->str_len_) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "read_csv quote must be one byte");
+        } else {
+          options.quote_ = value->str_value_[0];
+        }
+      } else if (FILE_TABLE_CSV == file_format && 0 == name.case_compare("escape")) {
+        if (T_VARCHAR != value->type_ || 1 != value->str_len_) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "read_csv escape must be one byte");
+        } else {
+          options.escape_ = value->str_value_[0];
+        }
+      } else if (FILE_TABLE_CSV == file_format
+                 && (0 == name.case_compare("nullstr") || 0 == name.case_compare("null_string"))) {
+        if (T_VARCHAR != value->type_) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "read_csv null string must be a string literal");
+        } else {
+          options.null_string_.assign(value->str_value_, static_cast<size_t>(value->str_len_));
+        }
+      } else if (FILE_TABLE_JSONL == file_format && 0 == name.case_compare("format")) {
+        ObString json_format;
+        if (T_VARCHAR != value->type_) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "read_json format must be a string literal");
+        } else {
+          json_format.assign_ptr(value->str_value_, static_cast<int32_t>(value->str_len_));
+          if (0 != json_format.case_compare("newline_delimited")
+              && 0 != json_format.case_compare("jsonl")
+              && 0 != json_format.case_compare("ndjson")) {
+            ret = OB_NOT_SUPPORTED;
+            LOG_USER_ERROR(OB_NOT_SUPPORTED, "read_json formats other than newline_delimited");
+          }
+        }
+      } else if (0 == name.case_compare("sample_size")) {
+        int64_t sample_size = 0;
+        OZ (parse_file_int(*value, sample_size));
+        if (OB_SUCC(ret) && -1 != sample_size) {
+          ret = OB_NOT_SUPPORTED;
+          LOG_USER_ERROR(OB_NOT_SUPPORTED, "read_csv sample_size values other than -1");
+        }
+      } else {
+        ret = OB_INVALID_ARGUMENT;
+        LOG_USER_ERROR(OB_INVALID_ARGUMENT, "unknown read_csv option");
+      }
+    }
+  }
+  char real_path[PATH_MAX] = { 0 };
+  char real_secure_root[PATH_MAX] = { 0 };
+  ObString secure_file_priv;
+  if (OB_FAIL(ret)) {
+  } else if (OB_FAIL(session_info_->get_secure_file_priv(secure_file_priv))) {
+  } else if (FILE_TABLE_GLOB == file_format) {
+    std::string secure_root;
+    std::vector<std::string> matches;
+    if (!session_info_->is_inner()) {
+      if (secure_file_priv.empty() || 0 == secure_file_priv.case_compare(N_NULL)) {
+        ret = OB_ERR_NO_PRIVILEGE;
+      } else {
+        const std::string configured_root(secure_file_priv.ptr(), secure_file_priv.length());
+        if (NULL == realpath(configured_root.c_str(), real_secure_root)) {
+          ret = OB_ERR_NO_PRIVILEGE;
+        } else {
+          secure_root.assign(real_secure_root);
+          glob_secure_root = secure_root;
+        }
+      }
+    }
+    if (OB_SUCC(ret)) {
+      const CsvFileReader::Status glob_status = discover_glob_files(
+          path, secure_root, 4096, matches, scan_error);
+      if (CsvFileReader::OK != glob_status) {
+        ret = OB_INVALID_DATA;
+        LOG_USER_ERROR(OB_INVALID_DATA);
+      } else {
+        FileColumnSchema file_column;
+        file_column.name_ = "file";
+        file_column.type_ = FILE_COLUMN_VARCHAR;
+        file_column.nullable_ = false;
+        file_column.max_length_ = PATH_MAX;
+        schema.push_back(file_column);
+      }
+    }
+  } else {
+    if (NULL == realpath(path.c_str(), real_path)) {
+      ret = OB_FILE_NOT_EXIST;
+      LOG_USER_ERROR(OB_FILE_NOT_EXIST);
+    } else if (!session_info_->is_inner()
+               && OB_FAIL(ObResolverUtils::check_secure_path(secure_file_priv, ObString(real_path)))) {
+    }
+    if (OB_SUCC(ret)) {
+      CsvFileReader::Status scan_status = CsvFileReader::INVALID_ARGUMENT;
+      switch (file_format) {
+        case FILE_TABLE_CSV:
+          scan_status = CsvFileReader::infer(real_path, options, schema, fingerprint, scan_error);
+          break;
+        case FILE_TABLE_JSONL:
+          scan_status = JsonlFileReader::infer(real_path, jsonl_options, schema, fingerprint, scan_error);
+          break;
+        case FILE_TABLE_PARQUET:
+          scan_status = ParquetFileReader::infer(real_path, parquet_options, schema, fingerprint, scan_error);
+          break;
+        default:
+          ret = OB_NOT_SUPPORTED;
+          break;
+      }
+      if (OB_SUCC(ret) && CsvFileReader::OK != scan_status) {
+        ret = OB_INVALID_DATA;
+        LOG_USER_ERROR(OB_INVALID_DATA);
+      }
+    }
+  }
+  if (OB_FAIL(ret)) {
+  } else if (schema.empty()) {
+    ret = OB_INVALID_DATA;
+    LOG_USER_ERROR(OB_INVALID_DATA);
+  }
+
+  if (OB_FAIL(ret)) {
+  } else if (OB_ISNULL(item = stmt->create_table_item(*allocator_))) {
+    ret = OB_ALLOCATE_MEMORY_FAILED;
+  } else if (OB_NOT_NULL(alias_node)) {
+    alias_name.assign_ptr(alias_node->str_value_, static_cast<int32_t>(alias_node->str_len_));
+  } else {
+    OZ (stmt->generate_func_table_name(*allocator_, alias_name));
+  }
+  if (OB_SUCC(ret)) {
+    item->table_name_ = alias_name;
+    item->alias_name_ = alias_name;
+    item->table_id_ = generate_table_id();
+    item->type_ = TableItem::FUNCTION_TABLE;
+    item->file_format_ = static_cast<int32_t>(file_format);
+    item->file_describe_ = is_file_describe_;
+    item->file_header_ = options.header_;
+    item->file_delimiter_ = options.delimiter_;
+    item->file_quote_ = options.quote_;
+    item->file_escape_ = options.escape_;
+    OZ (ob_write_string(*allocator_, ObString(static_cast<int32_t>(options.null_string_.size()),
+                                               options.null_string_.data()), item->file_null_string_));
+    item->file_device_ = fingerprint.device_;
+    item->file_inode_ = fingerprint.inode_;
+    item->file_size_ = fingerprint.size_;
+    item->file_mtime_sec_ = fingerprint.mtime_sec_;
+    item->file_mtime_nsec_ = fingerprint.mtime_nsec_;
+    item->file_ctime_sec_ = fingerprint.ctime_sec_;
+    item->file_ctime_nsec_ = fingerprint.ctime_nsec_;
+    if (FILE_TABLE_GLOB == file_format) {
+      OZ (ob_write_string(*allocator_, ObString(static_cast<int32_t>(path.size()), path.data()), item->file_path_));
+    } else {
+      OZ (ob_write_string(*allocator_, ObString(real_path), item->file_path_));
+    }
+    if (FILE_TABLE_GLOB == file_format) {
+      OZ (ob_write_string(*allocator_, ObString(static_cast<int32_t>(glob_secure_root.size()),
+                                                 glob_secure_root.data()), item->file_secure_root_));
+    }
+    OZ (ObRawExprUtils::build_const_int_expr(*params_.expr_factory_, ObIntType, 0, placeholder));
+    item->function_table_expr_ = placeholder;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < static_cast<int64_t>(schema.size()); ++i) {
+    ObString column_name;
+    OZ (ob_write_string(*allocator_, ObString(static_cast<int32_t>(schema[i].name_.size()),
+                                               schema[i].name_.data()), column_name));
+    OZ (item->file_column_names_.push_back(column_name));
+    OZ (item->file_column_types_.push_back(static_cast<int32_t>(schema[i].type_)));
+    OZ (item->file_column_lengths_.push_back(schema[i].max_length_));
+    OZ (item->file_column_nullable_.push_back(schema[i].nullable_));
+  }
+  OZ (stmt->add_table_item(session_info_, item));
+  static const char *DESCRIBE_NAMES[] = {
+    "column_name", "column_type", "null", "key", "default", "extra"
+  };
+  const int64_t visible_column_count = item->file_describe_
+      ? static_cast<int64_t>(ARRAYSIZEOF(DESCRIBE_NAMES))
+      : item->file_column_names_.count();
+  for (int64_t i = 0; OB_SUCC(ret) && i < visible_column_count; ++i) {
+    ObObjType obj_type = ObVarcharType;
+    ObString visible_name;
+    int64_t visible_length = 0;
+    if (item->file_describe_) {
+      visible_name = ObString(DESCRIBE_NAMES[i]);
+      visible_length = (0 == i) ? 256 : 32;
+    } else {
+      visible_name = item->file_column_names_.at(i);
+      visible_length = item->file_column_lengths_.at(i);
+      switch (static_cast<FileColumnType>(item->file_column_types_.at(i))) {
+        case FILE_COLUMN_BIGINT: obj_type = ObIntType; break;
+        case FILE_COLUMN_DOUBLE: obj_type = ObDoubleType; break;
+        case FILE_COLUMN_BOOLEAN: obj_type = ObTinyIntType; break;
+        case FILE_COLUMN_DATE: obj_type = ObDateType; break;
+        case FILE_COLUMN_DATETIME: obj_type = ObDateTimeType; break;
+        case FILE_COLUMN_NULL:
+        case FILE_COLUMN_VARCHAR:
+        default: obj_type = ObVarcharType; break;
+      }
+    }
+    ObObjMeta meta;
+    meta.set_type(obj_type);
+    ObAccuracy accuracy = ObAccuracy::DDL_DEFAULT_ACCURACY[obj_type];
+    if (ObVarcharType == obj_type) {
+      meta.set_collation_type(session_info_->get_local_collation_connection());
+      meta.set_collation_level(CS_LEVEL_IMPLICIT);
+      accuracy.set_length(static_cast<int32_t>(MAX(1L, visible_length)));
+    }
+    ColumnItem *column_item = NULL;
+    OZ (resolve_function_table_column_item(*item, meta, accuracy,
+                                           visible_name,
+                                           OB_APP_MIN_COLUMN_ID + i,
+                                           column_item));
+  }
+  if (OB_SUCC(ret)) {
+    params_.query_ctx_->get_query_hint_for_update().get_global_hint().merge_plan_cache_hint(OB_USE_PLAN_CACHE_NONE);
+    tbl_item = item;
+  }
   return ret;
 }
 

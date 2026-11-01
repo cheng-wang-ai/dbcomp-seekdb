@@ -150,6 +150,22 @@ struct TableItem
     snapshot_query_expr_ = nullptr;
     snapshot_query_type_ = SnapshotQueryType::NOT_USING;
     function_table_expr_ = nullptr;
+    file_path_.reset();
+    file_secure_root_.reset();
+    file_format_ = 0;
+    file_describe_ = false;
+    file_header_ = true;
+    file_delimiter_ = ',';
+    file_quote_ = '"';
+    file_escape_ = '"';
+    file_null_string_.reset();
+    file_device_ = 0;
+    file_inode_ = 0;
+    file_size_ = 0;
+    file_mtime_sec_ = 0;
+    file_mtime_nsec_ = 0;
+    file_ctime_sec_ = 0;
+    file_ctime_nsec_ = 0;
     ddl_schema_version_ = 0;
     ddl_table_id_ = common::OB_INVALID_ID;
     json_table_def_ = nullptr;
@@ -222,6 +238,7 @@ struct TableItem
   bool is_has_sample_info() const { return sample_info_ != nullptr; }
   bool is_joined_table() const { return JOINED_TABLE == type_; }
   bool is_function_table() const { return FUNCTION_TABLE == type_; }
+  bool is_file_table() const { return is_function_table() && 0 != file_format_; }
   bool is_json_table() const { return JSON_TABLE == type_; }  // json_table_def_->table_type_ == MulModeTableType::OB_ORA_JSON_TABLE_TYPE
   bool is_values_table() const { return VALUES_TABLE == type_; }//used to mark values statement: values row(1,2), row(3,4);
 
@@ -293,6 +310,26 @@ struct TableItem
   ObRawExpr *snapshot_query_expr_;
   SnapshotQueryType snapshot_query_type_;
   ObRawExpr *function_table_expr_;
+  common::ObString file_path_;
+  common::ObString file_secure_root_;
+  int32_t file_format_;
+  bool file_describe_;
+  common::ObSEArray<common::ObString, 16, common::ModulePageAllocator, true> file_column_names_;
+  common::ObSEArray<int32_t, 16, common::ModulePageAllocator, true> file_column_types_;
+  common::ObSEArray<int64_t, 16, common::ModulePageAllocator, true> file_column_lengths_;
+  common::ObSEArray<bool, 16, common::ModulePageAllocator, true> file_column_nullable_;
+  bool file_header_;
+  char file_delimiter_;
+  char file_quote_;
+  char file_escape_;
+  common::ObString file_null_string_;
+  uint64_t file_device_;
+  uint64_t file_inode_;
+  int64_t file_size_;
+  int64_t file_mtime_sec_;
+  int64_t file_mtime_nsec_;
+  int64_t file_ctime_sec_;
+  int64_t file_ctime_nsec_;
   int64_t ddl_schema_version_;
   int64_t ddl_table_id_;
   // table partition

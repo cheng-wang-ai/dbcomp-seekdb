@@ -1011,6 +1011,7 @@ int ObSelectResolver::resolve(const ParseNode &parse_tree)
   } else if (OB_UNLIKELY(is_stack_overflow)) {
     ret = OB_SIZE_OVERFLOW;
   } else {
+    is_file_describe_ = (1 == parse_tree.value_);
     {
       
     }
@@ -3048,7 +3049,46 @@ int ObSelectResolver::resolve_into_outfile_without_format(const ParseNode *node,
                                                           ObSelectIntoItem &into_item)
 {
   int ret = OB_SUCCESS;
-  if (node->num_child_ != 5) {
+  if (6 == node->num_child_) {
+    ParseNode *options = node->children_[5];
+    into_item.field_str_.set_varchar(",");
+    into_item.field_str_.set_collation_type(ObCharset::get_system_collation());
+    into_item.closed_cht_.set_char_value("\"", 1);
+    into_item.escaped_cht_.set_char_value("\"", 1);
+    if (OB_FAIL(resolve_into_const_node(node->children_[0], into_item.outfile_name_))) {
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && OB_NOT_NULL(options) && i < options->num_child_; ++i) {
+      ParseNode *option = options->children_[i];
+      ParseNode *value = NULL;
+      ObString name;
+      if (OB_ISNULL(option)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (T_ALIAS == option->type_ && 2 == option->num_child_
+                 && OB_NOT_NULL(value = option->children_[0]) && OB_NOT_NULL(option->children_[1])) {
+        name.assign_ptr(option->children_[1]->str_value_, option->children_[1]->str_len_);
+        if (0 == name.case_compare("format")) {
+          ObString format(value->str_len_, value->str_value_);
+          if (0 != format.case_compare("csv")) {
+            ret = OB_NOT_SUPPORTED;
+            LOG_USER_ERROR(OB_NOT_SUPPORTED, "COPY format other than CSV");
+          }
+        } else if (0 == name.case_compare("nullstr")) {
+          OZ (resolve_into_const_node(value, into_item.copy_null_string_));
+        } else {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "unknown COPY option");
+        }
+      } else {
+        name.assign_ptr(option->str_value_, option->str_len_);
+        if (0 == name.case_compare("header")) {
+          into_item.copy_header_ = true;
+        } else {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "unknown COPY option");
+        }
+      }
+    }
+  } else if (node->num_child_ != 5) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(resolve_into_const_node(node->children_[0], into_item.outfile_name_))) {
   }
