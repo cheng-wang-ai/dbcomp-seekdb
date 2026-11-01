@@ -89,6 +89,7 @@ public:
     glob_files_(),
     glob_idx_(0),
     describe_idx_(0),
+    file_resources_destroyed_(false),
     next_row_func_(NULL)
   {}
 
@@ -118,6 +119,7 @@ private:
   std::vector<std::string> glob_files_;
   int64_t glob_idx_;
   int64_t describe_idx_;
+  bool file_resources_destroyed_;
   int (ObFunctionTableOp::*next_row_func_)();
 };
 

@@ -223,10 +223,19 @@ int ObFunctionTableOp::inner_close()
 
 void ObFunctionTableOp::destroy()
 {
-  std::string ignored;
-  (void)file_reader_.close(ignored);
-  (void)jsonl_reader_.close(ignored);
-  (void)parquet_reader_.close(ignored);
+  if (!file_resources_destroyed_) {
+    std::string ignored;
+    (void)file_reader_.close(ignored);
+    (void)jsonl_reader_.close(ignored);
+    (void)parquet_reader_.close(ignored);
+    file_reader_.~CsvFileReader();
+    jsonl_reader_.~JsonlFileReader();
+    parquet_reader_.~ParquetFileReader();
+    std::vector<std::string>().swap(file_fields_);
+    std::vector<bool>().swap(file_nulls_);
+    std::vector<std::string>().swap(glob_files_);
+    file_resources_destroyed_ = true;
+  }
   ObOperator::destroy();
 }
 
@@ -252,6 +261,7 @@ int ObFunctionTableOp::inner_get_next_row_file()
 {
   int ret = OB_SUCCESS;
   std::string error;
+  ObEvalCtx::TempAllocGuard tmp_alloc_guard(eval_ctx_);
   clear_evaluated_flag();
   if (OB_FAIL(ctx_.check_status())) {
   } else if (MY_SPEC.file_describe_) {
@@ -317,7 +327,7 @@ int ObFunctionTableOp::inner_get_next_row_file()
         src.set_varchar(ObString(static_cast<int32_t>(field.size()), field.data()));
         src.set_collation_type(expr->obj_meta_.get_collation_type());
         const ObDataTypeCastParams dtc_params = ObBasicSessionInfo::create_dtc_params(GET_MY_SESSION(ctx_));
-        ObCastCtx cast_ctx(&ctx_.get_allocator(), &dtc_params, CM_NONE,
+        ObCastCtx cast_ctx(&tmp_alloc_guard.get_allocator(), &dtc_params, CM_NONE,
                            expr->obj_meta_.get_collation_type());
         ObSqlObjCastRuntime cast_runtime(&ctx_);
         cast_ctx.runtime_ = &cast_runtime;

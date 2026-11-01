@@ -40,6 +40,33 @@
 #include "../../../src/sql/parser/sql_parser_mysql_mode_lex.h"
 #include "../../../src/sql/parser/sql_parser_base.h"
 
+static int is_file_sql_function_name(const ParseNode *node)
+{
+  int match = 0;
+  if (NULL != node && NULL != node->str_value_) {
+    const char *names[] = {"read_csv", "read_json", "read_ndjson", "read_parquet", "glob"};
+    for (int64_t i = 0; !match && i < (int64_t)(sizeof(names) / sizeof(names[0])); ++i) {
+      const int64_t len = (int64_t)strlen(names[i]);
+      match = len == node->str_len_ && 0 == strncasecmp(names[i], node->str_value_, len);
+    }
+  }
+  return match;
+}
+
+static int contains_file_sql_function(const ParseNode *node)
+{
+  int match = 0;
+  if (NULL != node) {
+    if (T_FUN_SYS == node->type_ && node->num_child_ > 0) {
+      match = is_file_sql_function_name(node->children_[0]);
+    }
+    for (int64_t i = 0; !match && i < node->num_child_; ++i) {
+      match = contains_file_sql_function(node->children_[i]);
+    }
+  }
+  return match;
+}
+
 #define GEN_EXPLAN_STMT(no_use, explain_stmt, explain_type, display_type, stmt, into_table, set_statement_id) \
   (void)(no_use); \
   ParseNode *type_node = NULL; \
@@ -399,7 +426,7 @@ END_P SET_VAR DELIMITER
 %type <node> replace_with_opt_hint insert_with_opt_hint column_list opt_on_duplicate_key_clause opt_into opt_replace opt_temporary no_param_column_ref
 %type <node> insert_vals_list insert_vals value_or_values opt_insert_row_alias
 %type <node> select_with_parens select_no_parens select_clause select_into no_table_select_with_order_and_limit simple_select_with_order_and_limit select_with_parens_with_order_and_limit select_clause_set_with_order_and_limit
-%type <node> copy_stmt copy_option copy_option_list
+%type <node> copy_stmt copy_target copy_option copy_option_list
 %type <node> simple_select no_table_select limit_clause select_expr_list opt_approx
 %type <node> with_select with_clause with_list common_table_expr opt_column_alias_name_list alias_name_list column_alias_name
 %type <node> opt_where opt_hint_value opt_groupby opt_rollup opt_order_by order_by opt_having groupby_clause order_by_opt_null
@@ -8457,13 +8484,29 @@ select_no_parens opt_when
 ;
 
 copy_stmt:
-COPY select_with_parens TO STRING_VALUE '(' copy_option_list ')'
+COPY copy_target TO STRING_VALUE '(' copy_option_list ')'
 {
   ParseNode *options = NULL;
   merge_nodes(options, result, T_EXPR_LIST, $6);
   $$ = $2;
   malloc_non_terminal_node($$->children_[PARSE_SELECT_INTO_EXTRA], result->malloc_pool_,
                            T_INTO_OUTFILE, 6, $4, NULL, NULL, NULL, NULL, options);
+}
+;
+
+copy_target:
+select_with_parens { $$ = $1; }
+| relation_factor
+{
+  ParseNode *star = NULL;
+  ParseNode *project_list = NULL;
+  ParseNode *from_list = NULL;
+  malloc_terminal_node(star, result->malloc_pool_, T_STAR);
+  merge_nodes(project_list, result, T_PROJECT_LIST, star);
+  merge_nodes(from_list, result, T_FROM_LIST, $1);
+  malloc_select_node($$, result->malloc_pool_);
+  $$->children_[PARSE_SELECT_SELECT] = project_list;
+  $$->children_[PARSE_SELECT_FROM] = from_list;
 }
 ;
 
@@ -8487,6 +8530,10 @@ FORMAT column_label
   $$ = $1;
 }
 | column_label STRING_VALUE
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_ALIAS, 2, $2, $1);
+}
+| column_label BOOL_VALUE
 {
   malloc_non_terminal_node($$, result->malloc_pool_, T_ALIAS, 2, $2, $1);
 }
@@ -12376,9 +12423,10 @@ explain_or_desc relation_factor opt_desc_column_option
 
 | explain_or_desc explainable_stmt
 {
-  if (NULL != $1 && 1 == $1->value_ && T_SELECT == $2->type_) {
+  if (NULL != $1 && 1 == $1->value_ && T_SELECT == $2->type_
+      && contains_file_sql_function($2)) {
     $$ = $2;
-    $$->value_ = 1; /* DESCRIBE SELECT: resolved as a file-schema function table. */
+    $$->is_hidden_const_ = 1; /* DESCRIBE SELECT: resolved as a file-schema function table. */
   } else {
     GEN_EXPLAN_STMT($1, $$, 0, 0, $2, NULL, NULL);
   }

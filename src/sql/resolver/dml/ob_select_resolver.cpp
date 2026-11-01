@@ -1011,7 +1011,7 @@ int ObSelectResolver::resolve(const ParseNode &parse_tree)
   } else if (OB_UNLIKELY(is_stack_overflow)) {
     ret = OB_SIZE_OVERFLOW;
   } else {
-    is_file_describe_ = (1 == parse_tree.value_);
+    is_file_describe_ = (0 != parse_tree.is_hidden_const_);
     {
       
     }
@@ -3051,11 +3051,17 @@ int ObSelectResolver::resolve_into_outfile_without_format(const ParseNode *node,
   int ret = OB_SUCCESS;
   if (6 == node->num_child_) {
     ParseNode *options = node->children_[5];
+    bool enabled = false;
+    into_item.file_copy_ = true;
     into_item.field_str_.set_varchar(",");
     into_item.field_str_.set_collation_type(ObCharset::get_system_collation());
     into_item.closed_cht_.set_char_value("\"", 1);
     into_item.escaped_cht_.set_char_value("\"", 1);
-    if (OB_FAIL(resolve_into_const_node(node->children_[0], into_item.outfile_name_))) {
+    if (OB_FAIL(session_info_->get_sys_variable(share::SYS_VAR_ENABLE_FILE_SQL, enabled))) {
+    } else if (!enabled) {
+      ret = OB_NOT_SUPPORTED;
+      LOG_USER_ERROR(OB_NOT_SUPPORTED, "file SQL is disabled; set enable_file_sql to ON");
+    } else if (OB_FAIL(resolve_into_const_node(node->children_[0], into_item.outfile_name_))) {
     }
     for (int64_t i = 0; OB_SUCC(ret) && OB_NOT_NULL(options) && i < options->num_child_; ++i) {
       ParseNode *option = options->children_[i];
@@ -3073,7 +3079,35 @@ int ObSelectResolver::resolve_into_outfile_without_format(const ParseNode *node,
             LOG_USER_ERROR(OB_NOT_SUPPORTED, "COPY format other than CSV");
           }
         } else if (0 == name.case_compare("nullstr")) {
-          OZ (resolve_into_const_node(value, into_item.copy_null_string_));
+          if (T_VARCHAR != value->type_) {
+            ret = OB_INVALID_ARGUMENT;
+            LOG_USER_ERROR(OB_INVALID_ARGUMENT, "COPY nullstr must be a string literal");
+          } else {
+            OZ (resolve_into_const_node(value, into_item.copy_null_string_));
+          }
+        } else if (0 == name.case_compare("delimiter") || 0 == name.case_compare("delim")) {
+          if (T_VARCHAR != value->type_ || 1 != value->str_len_) {
+            ret = OB_INVALID_ARGUMENT;
+            LOG_USER_ERROR(OB_INVALID_ARGUMENT, "COPY delimiter must be one byte");
+          } else {
+            into_item.field_str_.set_varchar(ObString(value->str_len_, value->str_value_));
+          }
+        } else if (0 == name.case_compare("quote") || 0 == name.case_compare("escape")) {
+          if (T_VARCHAR != value->type_ || 1 != value->str_len_) {
+            ret = OB_INVALID_ARGUMENT;
+            LOG_USER_ERROR(OB_INVALID_ARGUMENT, "COPY quote and escape must be one byte");
+          } else if (0 == name.case_compare("quote")) {
+            into_item.closed_cht_.set_char_value(value->str_value_, 1);
+          } else {
+            into_item.escaped_cht_.set_char_value(value->str_value_, 1);
+          }
+        } else if (0 == name.case_compare("header")) {
+          if (T_BOOL != value->type_ && !value->is_literal_bool_) {
+            ret = OB_INVALID_ARGUMENT;
+            LOG_USER_ERROR(OB_INVALID_ARGUMENT, "COPY header must be boolean");
+          } else {
+            into_item.copy_header_ = (0 != value->value_);
+          }
         } else {
           ret = OB_INVALID_ARGUMENT;
           LOG_USER_ERROR(OB_INVALID_ARGUMENT, "unknown COPY option");

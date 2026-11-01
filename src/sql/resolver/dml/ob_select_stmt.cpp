@@ -61,6 +61,7 @@ int ObSelectIntoItem::deep_copy(ObIAllocator &allocator,
   escaped_cht_ = other.escaped_cht_;
   cs_type_ = other.cs_type_;
   buffer_size_ = other.buffer_size_;
+  file_copy_ = other.file_copy_;
   copy_header_ = other.copy_header_;
   copy_null_string_ = other.copy_null_string_;
   user_vars_.assign(other.user_vars_);

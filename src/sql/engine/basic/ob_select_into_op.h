@@ -72,6 +72,7 @@ public:
       buffer_size_(DEFAULT_BUFFER_SIZE),
       is_overwrite_(false),
       external_properties_(alloc),
+      file_copy_(false),
       copy_header_(false),
       copy_null_string_(),
       copy_column_names_(alloc)
@@ -94,6 +95,7 @@ public:
   int64_t buffer_size_;
   bool is_overwrite_;
   ObExternalFileFormat::StringData external_properties_;
+  bool file_copy_;
   bool copy_header_;
   common::ObObj copy_null_string_;
   common::ObFixedArray<common::ObString, common::ObIAllocator> copy_column_names_;
@@ -113,6 +115,12 @@ public:
       line_str_(),
       cs_type_(CS_TYPE_INVALID),
       basic_url_(),
+      copy_final_url_(),
+      copy_temp_url_(),
+      copy_final_name_(),
+      copy_temp_name_(),
+      copy_dir_fd_(-1),
+      copy_temp_owned_(false),
       data_writer_(NULL),
       char_enclose_(0),
       char_escape_('\\'),
@@ -264,6 +272,7 @@ private:
   int create_the_only_data_writer(ObExternalFileWriter *&data_writer);
   int new_data_writer(ObExternalFileWriter *&data_writer);
   int check_secure_file_path(ObString file_name);
+  int finish_file_copy(bool commit);
   char *get_json_buf() { return json_buf_; }
   int64_t get_json_buf_len() { return json_buf_len_; }
   char *get_shared_buf() { return shared_buf_; }
@@ -280,6 +289,12 @@ private:
   ObObj file_name_;
   common::ObCollationType cs_type_;
   ObString basic_url_; // url without partition expr
+  ObString copy_final_url_;
+  ObString copy_temp_url_;
+  ObString copy_final_name_;
+  ObString copy_temp_name_;
+  int copy_dir_fd_;
+  bool copy_temp_owned_;
   ObExternalFileWriter* data_writer_;
   char char_enclose_;
   char char_escape_;

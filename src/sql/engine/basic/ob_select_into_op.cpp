@@ -17,9 +17,15 @@
 #define USING_LOG_PREFIX SQL_ENG
 
 #include <cmath>
+#include <cerrno>
 #include <memory>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "ob_select_into_op.h"
+#include "sql/engine/basic/ob_file_scan_utils.h"
 #include "sql/engine/cmd/ob_variable_set_executor.h"
 #include "lib/charset/ob_charset_string_helper.h"
 #include "sql/engine/px/ob_px_sqc_handler.h"
@@ -38,7 +44,7 @@ OB_SERIALIZE_MEMBER(ObSelectIntoOpInput, task_id_, sqc_id_);
 OB_SERIALIZE_MEMBER((ObSelectIntoSpec, ObOpSpec), into_type_, user_vars_, outfile_name_,
     field_str_, line_str_, closed_cht_, is_optional_, select_exprs_, is_single_, max_file_size_,
     escaped_cht_, cs_type_, parallel_, buffer_size_, is_overwrite_,
-    external_properties_, copy_header_, copy_null_string_, copy_column_names_);
+    external_properties_, file_copy_, copy_header_, copy_null_string_, copy_column_names_);
 
 
 int ObSelectIntoOp::inner_open()
@@ -181,8 +187,46 @@ int ObSelectIntoOp::calc_outfile_path()
   if (T_INTO_OUTFILE == into_type && !MY_SPEC.is_single_ && OB_FAIL(calc_first_file_path(path))) {
   } else if (OB_FAIL(ob_write_string(ctx_.get_allocator(), path, basic_url_, true))) {
   }
-  if (OB_SUCC(ret) && (T_INTO_OUTFILE == into_type || T_INTO_DUMPFILE == into_type)
-      && OB_FAIL(check_secure_file_path(basic_url_))) {
+  if (OB_SUCC(ret) && MY_SPEC.file_copy_) {
+    const std::string requested(basic_url_.ptr(), basic_url_.length());
+    const size_t slash = requested.rfind('/');
+    const std::string parent = std::string::npos == slash ? "." : requested.substr(0, slash);
+    const std::string final_name = std::string::npos == slash ? requested : requested.substr(slash + 1);
+    char canonical_parent[PATH_MAX] = { 0 };
+    struct stat st;
+    std::string open_error;
+    ObSqlString final_path;
+    ObSqlString temp_name;
+    ObSqlString temp_path;
+    if (final_name.empty() || "." == final_name || ".." == final_name) {
+      ret = OB_INVALID_ARGUMENT;
+    } else if (NULL == realpath(parent.empty() ? "/" : parent.c_str(), canonical_parent)) {
+      ret = OB_FILE_NOT_EXIST;
+    } else if (OB_FAIL(final_path.append_fmt("%s%s%s", canonical_parent,
+                                             0 == strcmp(canonical_parent, "/") ? "" : "/",
+                                             final_name.c_str()))) {
+    } else if (OB_FAIL(ob_write_string(ctx_.get_allocator(), final_path.string(), copy_final_url_, true))) {
+    } else if (OB_FAIL(check_secure_file_path(copy_final_url_))) {
+    } else if (-1 == (copy_dir_fd_ = open_file_readonly_no_symlinks(canonical_parent, open_error))) {
+      ret = OB_IO_ERROR;
+      LOG_WARN("failed to pin COPY output directory", K(ret), KCSTRING(open_error.c_str()));
+    } else if (0 == fstatat(copy_dir_fd_, final_name.c_str(), &st, AT_SYMLINK_NOFOLLOW)) {
+      ret = OB_FILE_ALREADY_EXIST;
+      LOG_USER_ERROR(OB_FILE_ALREADY_EXIST);
+    } else if (ENOENT != errno) {
+      ret = OB_IO_ERROR;
+    } else if (OB_FAIL(temp_name.append_fmt(".%s.copy-tmp.%ld.%p", final_name.c_str(),
+                                            static_cast<long>(getpid()), this))) {
+    } else if (OB_FAIL(ob_write_string(ctx_.get_allocator(), ObString(final_name.c_str()),
+                                       copy_final_name_, true))) {
+    } else if (OB_FAIL(ob_write_string(ctx_.get_allocator(), temp_name.string(), copy_temp_name_, true))) {
+    } else if (OB_FAIL(temp_path.append_fmt("/proc/self/fd/%d/%.*s", copy_dir_fd_,
+                                            copy_temp_name_.length(), copy_temp_name_.ptr()))) {
+    } else if (OB_FAIL(ob_write_string(ctx_.get_allocator(), temp_path.string(), copy_temp_url_, true))) {
+    } else if (OB_FAIL(ob_write_string(ctx_.get_allocator(), copy_temp_url_, basic_url_, true))) {
+    }
+  } else if (OB_SUCC(ret) && (T_INTO_OUTFILE == into_type || T_INTO_DUMPFILE == into_type)
+             && OB_FAIL(check_secure_file_path(basic_url_))) {
   }
   return ret;
 }
@@ -199,7 +243,11 @@ int ObSelectIntoOp::inner_get_next_row()
   if (OB_SUCC(ret) && ObExternalFileFormat::FormatType::CSV_FORMAT == format_type_
       && T_INTO_VARIABLES != into_type
       && OB_FAIL(create_the_only_data_writer(data_writer))) {
-  } else if (OB_SUCC(ret) && MY_SPEC.copy_header_ && !copy_header_written_ && OB_NOT_NULL(data_writer)
+  }
+  if (OB_SUCC(ret) && MY_SPEC.file_copy_) {
+    copy_temp_owned_ = true;
+  }
+  if (OB_SUCC(ret) && MY_SPEC.copy_header_ && !copy_header_written_ && OB_NOT_NULL(data_writer)
              && OB_FAIL(write_copy_header(*static_cast<ObCsvFileWriter *>(data_writer)))) {
   } else if (OB_SUCC(ret) && MY_SPEC.copy_header_) {
     copy_header_written_ = true;
@@ -257,7 +305,11 @@ int ObSelectIntoOp::inner_get_next_batch(const int64_t max_row_cnt)
     if (OB_FAIL(create_the_only_data_writer(data_writer))) {
     } else if (OB_ISNULL(data_writer)) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (MY_SPEC.copy_header_ && !copy_header_written_
+    }
+    if (OB_SUCC(ret) && MY_SPEC.file_copy_) {
+      copy_temp_owned_ = true;
+    }
+    if (OB_SUCC(ret) && MY_SPEC.copy_header_ && !copy_header_written_
                && OB_FAIL(write_copy_header(*static_cast<ObCsvFileWriter *>(data_writer)))) {
     } else if (MY_SPEC.copy_header_) {
       copy_header_written_ = true;
@@ -334,6 +386,34 @@ int ObSelectIntoOp::inner_close()
 {
   int ret = OB_SUCCESS;
   if (OB_NOT_NULL(data_writer_) && OB_FAIL(data_writer_->close_data_writer())) {
+  }
+  if (MY_SPEC.file_copy_) {
+    const int finish_ret = finish_file_copy(OB_SUCC(ret) && need_commit_);
+    if (OB_SUCC(ret) && OB_SUCCESS != finish_ret) {
+      ret = finish_ret;
+    }
+  }
+  return ret;
+}
+
+int ObSelectIntoOp::finish_file_copy(bool commit)
+{
+  int ret = OB_SUCCESS;
+  if (copy_temp_owned_ && copy_dir_fd_ >= 0) {
+    if (commit && 0 != linkat(copy_dir_fd_, copy_temp_name_.ptr(),
+                              copy_dir_fd_, copy_final_name_.ptr(), 0)) {
+      ret = (EEXIST == errno) ? OB_FILE_ALREADY_EXIST : OB_IO_ERROR;
+    }
+    if (0 != unlinkat(copy_dir_fd_, copy_temp_name_.ptr(), 0)
+        && ENOENT != errno && OB_SUCC(ret)) {
+      ret = OB_IO_ERROR;
+    }
+  }
+  copy_temp_owned_ = false;
+  copy_temp_url_.reset();
+  if (copy_dir_fd_ >= 0) {
+    (void)::close(copy_dir_fd_);
+    copy_dir_fd_ = -1;
   }
   return ret;
 }
@@ -1306,7 +1386,13 @@ int ObSelectIntoOp::new_data_writer(ObExternalFileWriter *&data_writer)
 void ObSelectIntoOp::destroy()
 {
   if (OB_NOT_NULL(data_writer_)) {
+    if (MY_SPEC.file_copy_ && copy_temp_owned_) {
+      (void)data_writer_->close_data_writer();
+    }
     data_writer_->~ObExternalFileWriter();
+  }
+  if (MY_SPEC.file_copy_) {
+    (void)finish_file_copy(false);
   }
   external_properties_.~ObExternalFileFormat();
   ObOperator::destroy();

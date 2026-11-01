@@ -5493,6 +5493,7 @@ int ObStaticEngineCG::generate_spec(ObLogSelectInto &op, ObSelectIntoSpec &spec,
       spec.cs_type_ = op.get_cs_type();
       spec.parallel_ = op.get_parallel();
       spec.is_overwrite_ = op.get_is_overwrite();
+      spec.file_copy_ = op.get_file_copy();
       spec.copy_header_ = op.get_copy_header();
       spec.plan_->need_drive_dml_query_ = true;
     }

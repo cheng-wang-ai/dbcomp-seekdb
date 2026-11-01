@@ -45,6 +45,7 @@ public:
         cs_type_(CS_TYPE_INVALID),
         is_overwrite_(false),
         external_properties_(),
+        file_copy_(false),
         copy_header_(false),
         copy_null_string_(),
         copy_column_names_()
@@ -112,6 +113,7 @@ public:
     external_properties_.assign_ptr(external_properties.ptr(), external_properties.length());
   }
   inline void set_copy_header(bool copy_header) { copy_header_ = copy_header; }
+  inline void set_file_copy(bool file_copy) { file_copy_ = file_copy; }
   inline void set_copy_null_string(const common::ObObj &copy_null_string) { copy_null_string_ = copy_null_string; }
   inline common::ObIArray<common::ObString> &get_copy_column_names() { return copy_column_names_; }
   inline const common::ObIArray<common::ObString> &get_copy_column_names() const { return copy_column_names_; }
@@ -172,6 +174,7 @@ public:
     return external_properties_;
   }
   inline bool get_copy_header() const { return copy_header_; }
+  inline bool get_file_copy() const { return file_copy_; }
   inline common::ObObj get_copy_null_string() const { return copy_null_string_; }
   const common::ObIArray<ObRawExpr*> &get_select_exprs() const { return select_exprs_; }
   common::ObIArray<ObRawExpr*> &get_select_exprs() { return select_exprs_; }
@@ -197,6 +200,7 @@ private:
   common::ObCollationType cs_type_;
   bool is_overwrite_;
   common::ObString external_properties_;
+  bool file_copy_;
   bool copy_header_;
   common::ObObj copy_null_string_;
   common::ObSEArray<common::ObString, 8, common::ModulePageAllocator, true> copy_column_names_;
