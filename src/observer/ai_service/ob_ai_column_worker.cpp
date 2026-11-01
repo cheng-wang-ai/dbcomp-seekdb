@@ -525,29 +525,63 @@ int ObAiColumnWorker::try_publish_group_(const ObAiColumnTask &task)
   bool stale = false;
   if (OB_ISNULL(GCTX.sql_proxy_)) {
     ret = OB_NOT_INIT;
-  } else if (OB_FAIL(trans.start(GCTX.sql_proxy_))) {
-  } else if (OB_FAIL(ObAiColumnProxy::list_group(allocator, trans, task.table_id_,
+  } else if (OB_FAIL(get_table_schema(task.table_id_, guard, table))) {
+    if (OB_TABLE_NOT_EXIST == ret) {
+      ret = OB_SUCCESS;
+      stale = true;
+    }
+  }
+  if (OB_SUCC(ret) && OB_FAIL(trans.start(GCTX.sql_proxy_))) {
+  }
+
+  // Match the DML/DDL lock order: user row first, then task and metadata rows.
+  // This first lock deliberately carries no request/spec predicates because those
+  // columns are validated again after the task group and metadata are locked.
+  if (OB_SUCC(ret) && !stale) {
+    ObSqlString row_lock_sql;
+    if (OB_FAIL(row_lock_sql.append("SELECT 1 FROM "))) {
+    } else if (OB_FAIL(append_table(row_lock_sql, guard, *table))) {
+    } else if (OB_FAIL(row_lock_sql.append(" WHERE ("))) {
+    } else if (OB_FAIL(row_lock_sql.append(task.rowkey_predicate_))) {
+    } else if (OB_FAIL(row_lock_sql.append(") FOR UPDATE"))) {
+    }
+    if (OB_SUCC(ret)) {
+      SMART_VAR(ObMySQLProxy::MySQLResult, res) {
+        sqlclient::ObMySQLResult *mysql_result = nullptr;
+        if (OB_FAIL(trans.read(res, row_lock_sql.ptr()))) {
+          if (OB_TABLE_NOT_EXIST == ret) {
+            ret = OB_SUCCESS;
+            stale = true;
+          }
+        } else if (OB_ISNULL(mysql_result = res.get_result())) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_ITER_END == (ret = mysql_result->next())) {
+          ret = OB_SUCCESS;
+          stale = true;
+        }
+      }
+    }
+  }
+
+  if (OB_SUCC(ret) && OB_FAIL(ObAiColumnProxy::list_group(allocator, trans, task.table_id_,
                  task.rowkey_hash_, task.request_id_, tasks, true))) {
   } else if (tasks.empty()) {
   } else {
-    for (int64_t i = 0; terminal && i < tasks.count(); ++i) {
-      terminal = AI_COLUMN_TASK_STAGED_OK == tasks.at(i).state_
-          || AI_COLUMN_TASK_STAGED_FAILED == tasks.at(i).state_;
-    }
-    if (terminal && OB_FAIL(get_table_schema(task.table_id_, guard, table))) {
-      if (OB_TABLE_NOT_EXIST == ret) {
-        ret = OB_SUCCESS;
-        stale = true;
-      }
-    }
-    for (int64_t i = 0; OB_SUCC(ret) && terminal && !stale && i < tasks.count(); ++i) {
-      ObAiColumnMeta meta;
+    for (int64_t i = 0; OB_SUCC(ret) && i < tasks.count(); ++i) {
       if (tasks.at(i).table_id_ != task.table_id_
           || tasks.at(i).rowkey_hash_ != task.rowkey_hash_
           || tasks.at(i).request_id_ != task.request_id_
           || tasks.at(i).rowkey_predicate_ != task.rowkey_predicate_) {
         ret = OB_ERR_UNEXPECTED;
-      } else if (OB_FAIL(ObAiColumnProxy::get_current(allocator, trans, task.table_id_,
+      }
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && !stale && terminal && i < tasks.count(); ++i) {
+      terminal = AI_COLUMN_TASK_STAGED_OK == tasks.at(i).state_
+          || AI_COLUMN_TASK_STAGED_FAILED == tasks.at(i).state_;
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && terminal && !stale && i < tasks.count(); ++i) {
+      ObAiColumnMeta meta;
+      if (OB_FAIL(ObAiColumnProxy::get_current(allocator, trans, task.table_id_,
                      tasks.at(i).column_id_, meta, true))) {
         if (OB_ENTRY_NOT_EXIST == ret) {
           ret = OB_SUCCESS;
@@ -592,31 +626,31 @@ int ObAiColumnWorker::try_publish_group_(const ObAiColumnTask &task)
   }
 
   if (OB_SUCC(ret) && terminal && !tasks.empty() && !stale) {
-    ObSqlString lock_sql;
-    if (OB_FAIL(lock_sql.append("SELECT 1 FROM "))) {
-    } else if (OB_FAIL(append_table(lock_sql, guard, *table))) {
-    } else if (OB_FAIL(lock_sql.append(" WHERE ("))) {
-    } else if (OB_FAIL(lock_sql.append(task.rowkey_predicate_))) {
-    } else if (OB_FAIL(lock_sql.append(")"))) {
+    ObSqlString verify_sql;
+    if (OB_FAIL(verify_sql.append("SELECT 1 FROM "))) {
+    } else if (OB_FAIL(append_table(verify_sql, guard, *table))) {
+    } else if (OB_FAIL(verify_sql.append(" WHERE ("))) {
+    } else if (OB_FAIL(verify_sql.append(task.rowkey_predicate_))) {
+    } else if (OB_FAIL(verify_sql.append(")"))) {
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < tasks.count(); ++i) {
       const ObColumnSchemaV2 *request_col = table->get_column_schema(metas.at(i).request_column_id_);
       const ObColumnSchemaV2 *spec_col = table->get_column_schema(metas.at(i).result_spec_column_id_);
-      if (OB_FAIL(lock_sql.append(" AND "))) {
-      } else if (OB_FAIL(append_column(lock_sql, *request_col))) {
-      } else if (OB_FAIL(lock_sql.append("="))) {
-      } else if (OB_FAIL(sql_append_hex_escape_str(task.request_id_, lock_sql))) {
-      } else if (OB_FAIL(lock_sql.append(" AND "))) {
-      } else if (OB_FAIL(append_column(lock_sql, *spec_col))) {
-      } else if (OB_FAIL(lock_sql.append_fmt("=%ld", tasks.at(i).definition_version_))) {
+      if (OB_FAIL(verify_sql.append(" AND "))) {
+      } else if (OB_FAIL(append_column(verify_sql, *request_col))) {
+      } else if (OB_FAIL(verify_sql.append("="))) {
+      } else if (OB_FAIL(sql_append_hex_escape_str(task.request_id_, verify_sql))) {
+      } else if (OB_FAIL(verify_sql.append(" AND "))) {
+      } else if (OB_FAIL(append_column(verify_sql, *spec_col))) {
+      } else if (OB_FAIL(verify_sql.append_fmt("=%ld", tasks.at(i).definition_version_))) {
       }
     }
-    if (OB_SUCC(ret) && OB_FAIL(lock_sql.append(" FOR UPDATE"))) {
+    if (OB_SUCC(ret) && OB_FAIL(verify_sql.append(" FOR UPDATE"))) {
     }
     if (OB_SUCC(ret)) {
       SMART_VAR(ObMySQLProxy::MySQLResult, res) {
         sqlclient::ObMySQLResult *mysql_result = nullptr;
-        if (OB_FAIL(trans.read(res, lock_sql.ptr()))) {
+        if (OB_FAIL(trans.read(res, verify_sql.ptr()))) {
         } else if (OB_ISNULL(mysql_result = res.get_result())) {
           ret = OB_ERR_UNEXPECTED;
         } else if (OB_ITER_END == (ret = mysql_result->next())) {
@@ -696,7 +730,7 @@ int ObAiColumnWorker::try_publish_group_(const ObAiColumnTask &task)
     }
   }
 
-  if (OB_SUCC(ret) && terminal && !tasks.empty()) {
+  if (OB_SUCC(ret) && !tasks.empty() && (terminal || stale)) {
     for (int64_t i = 0; OB_SUCC(ret) && i < tasks.count(); ++i) {
       if (OB_FAIL(ObAiColumnProxy::delete_task(trans, tasks.at(i).request_id_, tasks.at(i).column_id_))) {
       }
