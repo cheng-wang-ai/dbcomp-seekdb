@@ -82,6 +82,9 @@ public:
 
   int64_t get_affected_rows() { return affected_rows_; }
   bool get_is_duplicated() { return is_duplicated_; }
+  void set_track_ignored_row_ordinals() { track_ignored_row_ordinals_ = true; }
+  bool is_track_ignored_row_ordinals() const { return track_ignored_row_ordinals_; }
+  bool is_row_ignored(int64_t row_ordinal) const;
 
   INHERIT_TO_STRING_KV("parent", ObIDASTaskOp,
                        KPC_(ins_ctdef),
@@ -110,6 +113,8 @@ private:
   blocksstable::ObDatumRowIterator *result_;
   int64_t affected_rows_;  // local execute result, no need to serialize
   bool is_duplicated_;  // local execute result, no need to serialize
+  bool track_ignored_row_ordinals_;
+  common::ObSEArray<int64_t, 4> ignored_row_ordinals_; // local execute result
 };
 }  // namespace sql
 }  // namespace oceanbase

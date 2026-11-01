@@ -86,7 +86,9 @@ ObDASInsertOp::ObDASInsertOp(ObIAllocator &op_alloc)
     ins_rtdef_(nullptr),
     result_(nullptr),
     affected_rows_(0),
-    is_duplicated_(false)
+    is_duplicated_(false),
+    track_ignored_row_ordinals_(false),
+    ignored_row_ordinals_()
 {
 }
 
@@ -104,6 +106,7 @@ int ObDASInsertOp::insert_rows()
 {
   int ret = OB_SUCCESS;
   int64_t affected_rows = 0;
+  ignored_row_ordinals_.reuse();
   ObDASDMLIterator dml_iter(
       ins_ctdef_, insert_buffer_, op_alloc_, srs_provider_,
       lob_read_options_);
@@ -119,6 +122,8 @@ int ObDASInsertOp::insert_rows()
   ins_adaptor.related_tablet_ids_ = &related_tablet_ids_;
   ins_adaptor.use_snapshot_opt_ = das_snapshot_opt_info_.use_specify_snapshot_;
   ins_adaptor.das_allocator_ = &op_alloc_;
+  ins_adaptor.ignored_row_ordinals_ = track_ignored_row_ordinals_
+      ? &ignored_row_ordinals_ : nullptr;
   if (OB_FAIL(ins_adaptor.write_tablet(dml_iter, affected_rows))) {
     if (OB_TRY_LOCK_ROW_CONFLICT != ret) {
     }
@@ -329,8 +334,30 @@ int ObDASInsertOp::assign_task_result(ObIDASTaskOp *other)
     ObDASInsertOp *ins_op = static_cast<ObDASInsertOp *>(other);
     affected_rows_ = ins_op->get_affected_rows();
     is_duplicated_ = ins_op->get_is_duplicated();
+    if (ins_op->is_track_ignored_row_ordinals()
+        && OB_FAIL(ignored_row_ordinals_.assign(ins_op->ignored_row_ordinals_))) {
+    }
   }
   return ret;
+}
+
+bool ObDASInsertOp::is_row_ignored(const int64_t row_ordinal) const
+{
+  bool ignored = false;
+  int64_t left = 0;
+  int64_t right = ignored_row_ordinals_.count();
+  while (!ignored && left < right) {
+    const int64_t mid = left + (right - left) / 2;
+    const int64_t ignored_ordinal = ignored_row_ordinals_.at(mid);
+    if (ignored_ordinal < row_ordinal) {
+      left = mid + 1;
+    } else if (ignored_ordinal > row_ordinal) {
+      right = mid;
+    } else {
+      ignored = true;
+    }
+  }
+  return ignored;
 }
 
 int ObDASInsertOp::init_task_info(uint32_t row_extend_size)
@@ -358,7 +385,8 @@ int ObDASInsertOp::write_row(const ExprFixedArray &row,
 OB_SERIALIZE_MEMBER((ObDASInsertOp, ObIDASTaskOp),
                     ins_ctdef_,
                     ins_rtdef_,
-                    insert_buffer_);
+                    insert_buffer_,
+                    track_ignored_row_ordinals_);
 
 void ObDASConflictIterator::reset()
 {
@@ -369,11 +397,11 @@ void ObDASConflictIterator::reset()
   duplicated_iter_list_.reset();
 }
 
-int ObDASConflictIterator::get_next_row(ObDatumRow *&row)
+int ObDASConflictIterator::get_next_row(blocksstable::ObDatumRow *&row)
 {
   int ret = OB_SUCCESS;
   bool find_next_iter = false;
-  ObDatumRow *dup_row = NULL;
+  blocksstable::ObDatumRow *dup_row = NULL;
   do {
     if (find_next_iter) {
       ++curr_iter_;

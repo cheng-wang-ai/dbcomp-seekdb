@@ -28,10 +28,20 @@ namespace oceanbase
 namespace sql
 {
 class ObTableModifyOp;
+struct ObDASBufferedRowRef
+{
+  ObDASBufferedRowRef() : task_op_(nullptr), row_ordinal_(-1) {}
+  void reset() { task_op_ = nullptr; row_ordinal_ = -1; }
+  bool is_valid() const { return nullptr != task_op_ && row_ordinal_ >= 0; }
+  ObIDASTaskOp *task_op_;
+  int64_t row_ordinal_;
+};
+
 class ObDMLService
 {
 public:
   static bool check_cascaded_reference(const ObExpr *expr, const ObExprPtrIArray &row);
+  static bool is_insert_row_ignored(const ObIDASTaskOp *das_task, int64_t row_ordinal);
 
   static int check_row_null(const ObExprPtrIArray &row,
                             ObEvalCtx &eval_ctx,
@@ -112,13 +122,15 @@ public:
                         ObInsRtDef &ins_rtdef,
                         const ObDASTabletLoc *tablet_loc,
                         ObDMLRtCtx &dml_rtctx,
-                        ObChunkDatumStore::StoredRow *&stored_row);
+                        ObChunkDatumStore::StoredRow *&stored_row,
+                        ObDASBufferedRowRef *buffered_row_ref = nullptr);
   static int insert_row(const ObDASInsCtDef &ins_ctdef,
                         ObDASInsRtDef &ins_rtdef,
                         const ObDASTabletLoc *tablet_loc,
                         ObDMLRtCtx &das_rtctx,
                         const ExprFixedArray &new_row,
-                        ObChunkDatumStore::StoredRow *&stored_row);
+                        ObChunkDatumStore::StoredRow *&stored_row,
+                        ObDASBufferedRowRef *buffered_row_ref = nullptr);
   static int delete_row(const ObDelCtDef &del_ctdef,
                         ObDelRtDef &del_rtdef,
                         const ObDASTabletLoc *tablet_loc,
@@ -281,7 +293,8 @@ private:
                                  ObDMLRtCtx &dml_rtctx,
                                  const ExprFixedArray &row,
                                  ObExpr *trans_info_expr, // debug info for 4377 defensive check
-                                 ObChunkDatumStore::StoredRow *&stored_row);
+                                 ObChunkDatumStore::StoredRow *&stored_row,
+                                 ObDASBufferedRowRef *buffered_row_ref = nullptr);
   template <typename T>
   static const ObDASTableLocMeta *get_table_loc_meta(const T *multi_ctdef);
   static int check_nested_sql_legality(ObExecContext &ctx, common::ObTableID ref_table_id);
@@ -317,6 +330,7 @@ public:
       das_allocator_(nullptr),
       ft_doc_word_infos_(nullptr),
       use_snapshot_opt_(false),
+      ignored_row_ordinals_(nullptr),
       dml_execution_()
   { }
   int write_tablet(DMLIterator &iter, int64_t &affected_rows);
@@ -339,6 +353,7 @@ public:
   common::ObIAllocator *das_allocator_;
   common::ObIArray<ObFTDocWordInfo> *ft_doc_word_infos_;
   bool use_snapshot_opt_;
+  common::ObIArray<int64_t> *ignored_row_ordinals_;
 private:
   data_plane::ObDmlExecution dml_execution_;
 };
@@ -413,6 +428,7 @@ int ObDASIndexDMLAdaptor<N, DMLIterator>::write_tablet_with_ignore(DMLIterator &
   data_plane::ObIWriteContextService *as =
       ::oceanbase::share::server_service<::oceanbase::data_plane::ObIWriteContextService>();
   const bool with_local_index = related_ctdefs_ != nullptr && !related_ctdefs_->empty();
+  int64_t row_ordinal = 0;
   if (OB_FAIL(iter.get_write_buffer().begin(write_iter))) {
   }
   while (OB_SUCC(ret) && OB_SUCC(write_iter.get_next_row(dml_row))) {
@@ -499,10 +515,13 @@ int ObDASIndexDMLAdaptor<N, DMLIterator>::write_tablet_with_ignore(DMLIterator &
       if (OB_FAIL(ObDMLService::rollback_local_savepoint(*tx_desc_,
                                                          savepoint_no,
                                                          dml_execution_.timeout()))) {
+      } else if (nullptr != ignored_row_ordinals_
+                 && OB_FAIL(ignored_row_ordinals_->push_back(row_ordinal))) {
       }
     } else if (OB_SUCC(ret)) {
       ++affected_rows;
     }
+    ++row_ordinal;
   }
   if (OB_ITER_END == ret) {
     ret = OB_SUCCESS;

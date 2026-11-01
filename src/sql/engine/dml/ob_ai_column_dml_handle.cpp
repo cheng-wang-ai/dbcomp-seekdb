@@ -481,6 +481,69 @@ int ObAiColumnDmlHandle::finalize_update_rowkey(ObTableModifyOp &op,
   return ret;
 }
 
+int ObAiColumnDmlHandle::bind_insert_row(ObTableModifyOp &op,
+                                          ObIDASTaskOp *das_task,
+                                          const int64_t row_ordinal,
+                                          const int64_t task_begin,
+                                          const int64_t task_end)
+{
+  int ret = OB_SUCCESS;
+  if (task_begin == task_end) {
+  } else if (OB_ISNULL(das_task)
+             || OB_UNLIKELY(DAS_OP_TABLE_INSERT != das_task->get_type())
+             || OB_UNLIKELY(row_ordinal < 0 || task_begin < 0
+                            || task_begin > task_end
+                            || task_end > op.ai_column_tasks_.count())) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_FAIL(op.ai_column_insert_spans_.push_back(
+      ObAiColumnInsertTaskSpan(das_task, row_ordinal, task_begin, task_end)))) {
+  }
+  return ret;
+}
+
+int ObAiColumnDmlHandle::drop_ignored_insert_tasks(ObTableModifyOp &op)
+{
+  int ret = OB_SUCCESS;
+  ObSEArray<bool, 8> drop_tasks;
+  if (op.ai_column_insert_spans_.empty()) {
+    return ret;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < op.ai_column_tasks_.count(); ++i) {
+    if (OB_FAIL(drop_tasks.push_back(false))) {
+    }
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < op.ai_column_insert_spans_.count(); ++i) {
+    const ObAiColumnInsertTaskSpan &span = op.ai_column_insert_spans_.at(i);
+    if (OB_ISNULL(span.das_task_)
+        || OB_UNLIKELY(DAS_OP_TABLE_INSERT != span.das_task_->get_type())
+        || OB_UNLIKELY(span.row_ordinal_ < 0 || span.task_begin_ < 0
+                       || span.task_begin_ > span.task_end_
+                       || span.task_end_ > drop_tasks.count())) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (ObDMLService::is_insert_row_ignored(span.das_task_, span.row_ordinal_)) {
+      for (int64_t j = span.task_begin_; j < span.task_end_; ++j) {
+        drop_tasks.at(j) = true;
+      }
+    }
+  }
+  int64_t write_idx = 0;
+  for (int64_t read_idx = 0; OB_SUCC(ret) && read_idx < op.ai_column_tasks_.count(); ++read_idx) {
+    if (!drop_tasks.at(read_idx)) {
+      if (write_idx != read_idx) {
+        op.ai_column_tasks_.at(write_idx) = op.ai_column_tasks_.at(read_idx);
+      }
+      ++write_idx;
+    }
+  }
+  if (OB_SUCC(ret)) {
+    while (op.ai_column_tasks_.count() > write_idx) {
+      op.ai_column_tasks_.pop_back();
+    }
+    op.ai_column_insert_spans_.reset();
+  }
+  return ret;
+}
+
 void ObAiColumnDmlHandle::rollback_to(ObTableModifyOp &op,
                                       const int64_t task_count,
                                       const int64_t delete_count)
@@ -490,6 +553,19 @@ void ObAiColumnDmlHandle::rollback_to(ObTableModifyOp &op,
   }
   while (op.ai_column_deletes_.count() > delete_count) {
     op.ai_column_deletes_.pop_back();
+  }
+  int64_t write_idx = 0;
+  for (int64_t read_idx = 0; read_idx < op.ai_column_insert_spans_.count(); ++read_idx) {
+    ObAiColumnInsertTaskSpan span = op.ai_column_insert_spans_.at(read_idx);
+    if (span.task_begin_ < task_count) {
+      span.task_end_ = span.task_end_ < task_count ? span.task_end_ : task_count;
+      if (span.task_begin_ < span.task_end_) {
+        op.ai_column_insert_spans_.at(write_idx++) = span;
+      }
+    }
+  }
+  while (op.ai_column_insert_spans_.count() > write_idx) {
+    op.ai_column_insert_spans_.pop_back();
   }
 }
 

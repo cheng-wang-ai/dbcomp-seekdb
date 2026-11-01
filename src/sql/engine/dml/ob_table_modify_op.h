@@ -224,6 +224,7 @@ public:
     last_store_row_.reset();
     ai_column_tasks_.reset();
     ai_column_deletes_.reset();
+    ai_column_insert_spans_.reset();
     ai_column_allocator_.reset();
     ObOperator::destroy();
   }
@@ -320,6 +321,7 @@ public:
   common::ObArenaAllocator ai_column_allocator_;
   common::ObSEArray<share::ObAiColumnTask, 4> ai_column_tasks_;
   common::ObSEArray<ObAiColumnPendingDelete, 4> ai_column_deletes_;
+  common::ObSEArray<ObAiColumnInsertTaskSpan, 4> ai_column_insert_spans_;
 private:
   ObSQLSessionInfo::StmtSavedValue *saved_session_;
   char saved_session_buf_[sizeof(ObSQLSessionInfo::StmtSavedValue)] __attribute__((aligned (16)));;

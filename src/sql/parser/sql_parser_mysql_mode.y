@@ -11002,6 +11002,7 @@ function_name '(' opt_file_table_arg_list ')'
   ParseNode *function = NULL;
   if (NULL != $3) {
     merge_nodes(params, result, T_EXPR_LIST, $3);
+    params->is_tree_not_param_ = is_file_sql_function_name($1);
   }
   malloc_non_terminal_node(function, result->malloc_pool_, T_FUN_SYS, 2, $1, params);
   malloc_non_terminal_node($$, result->malloc_pool_, T_TABLE_COLLECTION_EXPRESSION, 2, function, NULL);
@@ -11012,6 +11013,7 @@ function_name '(' opt_file_table_arg_list ')'
   ParseNode *function = NULL;
   if (NULL != $3) {
     merge_nodes(params, result, T_EXPR_LIST, $3);
+    params->is_tree_not_param_ = is_file_sql_function_name($1);
   }
   malloc_non_terminal_node(function, result->malloc_pool_, T_FUN_SYS, 2, $1, params);
   malloc_non_terminal_node($$, result->malloc_pool_, T_TABLE_COLLECTION_EXPRESSION, 2, function, $5);
@@ -11022,6 +11024,7 @@ function_name '(' opt_file_table_arg_list ')'
   ParseNode *function = NULL;
   if (NULL != $3) {
     merge_nodes(params, result, T_EXPR_LIST, $3);
+    params->is_tree_not_param_ = is_file_sql_function_name($1);
   }
   malloc_non_terminal_node(function, result->malloc_pool_, T_FUN_SYS, 2, $1, params);
   malloc_non_terminal_node($$, result->malloc_pool_, T_TABLE_COLLECTION_EXPRESSION, 2, function, $6);

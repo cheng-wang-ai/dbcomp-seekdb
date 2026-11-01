@@ -42,6 +42,30 @@ using namespace transaction;
 namespace sql
 {
 
+template <int N>
+struct ObDASIgnoredRowTracker
+{
+  typedef typename das_reg::ObDASOpTypeTraits<N>::DASOp OpType;
+  static void enable(OpType *) {}
+};
+
+template <>
+struct ObDASIgnoredRowTracker<DAS_OP_TABLE_INSERT>
+{
+  static void enable(ObDASInsertOp *insert_op)
+  {
+    insert_op->set_track_ignored_row_ordinals();
+  }
+};
+
+bool ObDMLService::is_insert_row_ignored(const ObIDASTaskOp *das_task,
+                                         const int64_t row_ordinal)
+{
+  return nullptr != das_task
+      && DAS_OP_TABLE_INSERT == das_task->get_type()
+      && static_cast<const ObDASInsertOp *>(das_task)->is_row_ignored(row_ordinal);
+}
+
 bool ObDMLService::check_cascaded_reference(const ObExpr *expr, const ObExprPtrIArray &row)
 {
   bool bret = false;
@@ -855,7 +879,8 @@ int ObDMLService::insert_row(const ObInsCtDef &ins_ctdef,
                              ObInsRtDef &ins_rtdef,
                              const ObDASTabletLoc *tablet_loc,
                              ObDMLRtCtx &dml_rtctx,
-                             ObChunkDatumStore::StoredRow *&stored_row)
+                             ObChunkDatumStore::StoredRow *&stored_row,
+                             ObDASBufferedRowRef *buffered_row_ref)
 {
   int ret = OB_SUCCESS;
   if (OB_FAIL(check_dml_tablet_validity(dml_rtctx,
@@ -868,7 +893,8 @@ int ObDMLService::insert_row(const ObInsCtDef &ins_ctdef,
                                 tablet_loc,
                                 dml_rtctx,
                                 ins_ctdef.new_row_,
-                                stored_row))) {
+                                stored_row,
+                                buffered_row_ref))) {
   }
   return ret;
 }
@@ -878,7 +904,8 @@ int ObDMLService::insert_row(const ObDASInsCtDef &ins_ctdef,
                              const ObDASTabletLoc *tablet_loc,
                              ObDMLRtCtx &dml_rtctx,
                              const ExprFixedArray &new_row,
-                             ObChunkDatumStore::StoredRow *&stored_row)
+                             ObChunkDatumStore::StoredRow *&stored_row,
+                             ObDASBufferedRowRef *buffered_row_ref)
 {
   int ret = OB_SUCCESS;
   ret = write_row_to_das_op<DAS_OP_TABLE_INSERT>(ins_ctdef,
@@ -887,7 +914,8 @@ int ObDMLService::insert_row(const ObDASInsCtDef &ins_ctdef,
                                                  dml_rtctx,
                                                  new_row,
                                                  nullptr,
-                                                 stored_row);
+                                                 stored_row,
+                                                 buffered_row_ref);
   return ret;
 }
 
@@ -1725,11 +1753,15 @@ int ObDMLService::write_row_to_das_op(const ObDASDMLBaseCtDef &ctdef,
                                       ObDMLRtCtx &dml_rtctx,
                                       const ExprFixedArray &row,
                                       ObExpr *trans_info_expr,
-                                      ObChunkDatumStore::StoredRow *&stored_row)
+                                      ObChunkDatumStore::StoredRow *&stored_row,
+                                      ObDASBufferedRowRef *buffered_row_ref)
 {
   int ret = OB_SUCCESS;
   bool need_retry = false;
   bool reach_agg_mem_limit = false;
+  if (nullptr != buffered_row_ref) {
+    buffered_row_ref->reset();
+  }
   bool is_strict_defensive_check = trans_info_expr == nullptr ? false : true;
   typedef typename das_reg::ObDASOpTypeTraits<N>::DASCtDef CtDefType;
   typedef typename das_reg::ObDASOpTypeTraits<N>::DASRtDef RtDefType;
@@ -1776,6 +1808,8 @@ int ObDMLService::write_row_to_das_op(const ObDASDMLBaseCtDef &ctdef,
   // 2. add row to das dml buffer
   if (OB_FAIL(ret)) {
     // do nothing
+  } else if (nullptr != buffered_row_ref
+             && FALSE_IT(ObDASIgnoredRowTracker<N>::enable(dml_op))) {
   } else if (OB_FAIL(dml_op->write_row(row, dml_rtctx.get_eval_ctx(), stored_row))) {
   } else if (OB_ISNULL(stored_row)) {
     ret = OB_ERR_UNEXPECTED;
@@ -1793,6 +1827,10 @@ int ObDMLService::write_row_to_das_op(const ObDASDMLBaseCtDef &ctdef,
     }
   } else {
     // serialize submit
+  }
+  if (OB_SUCC(ret) && nullptr != buffered_row_ref) {
+    buffered_row_ref->task_op_ = dml_op;
+    buffered_row_ref->row_ordinal_ = dml_op->get_row_cnt() - 1;
   }
   return ret;
 }

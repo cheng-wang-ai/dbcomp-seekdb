@@ -209,12 +209,16 @@ OB_INLINE int ObTableInsertOp::insert_row_to_das()
   for (int64_t i = 0; OB_SUCC(ret) && i < MY_SPEC.ins_ctdefs_.count(); ++i) {
     const ObTableInsertSpec::InsCtDefArray &ctdefs = MY_SPEC.ins_ctdefs_.at(i);
     InsRtDefArray &rtdefs = ins_rtdefs_.at(i);
+    const int64_t logical_row_task_begin = ai_column_tasks_.count();
+    common::ObSEArray<ObDASBufferedRowRef, 4> buffered_row_refs;
     is_skipped = false;
     for (int64_t j = 0; OB_SUCC(ret) && j < ctdefs.count(); ++j) {
       // insert each table with fetched row
       const ObInsCtDef &ins_ctdef = *(ctdefs.at(j));
       ObInsRtDef &ins_rtdef = rtdefs.at(j);
       ObDASTabletLoc *tablet_loc = nullptr;
+      ObDASBufferedRowRef buffered_row_ref;
+      ObDASBufferedRowRef *buffered_row_ref_ptr = nullptr;
       ObDMLModifyRowNode modify_row(this, &ins_ctdef, &ins_rtdef, ObDmlEventType::DE_INSERTING);
       const int64_t ai_task_checkpoint = ai_column_tasks_.count();
       ++ins_rtdef.cur_row_num_;
@@ -228,13 +232,30 @@ OB_INLINE int ObTableInsertOp::insert_row_to_das()
                                                                 eval_ctx_))) {
       } else if (OB_FAIL(ObAiColumnDmlHandle::rebind_insert_rowkey(
           *this, ins_ctdef, ai_task_checkpoint))) {
-      } else if (OB_FAIL(ObDMLService::insert_row(ins_ctdef, ins_rtdef, tablet_loc, dml_rtctx_, modify_row.new_row_))) {
+      } else if (FALSE_IT(buffered_row_ref_ptr =
+                   ins_ctdef.das_ctdef_.is_ignore_
+                       && ai_column_tasks_.count() > logical_row_task_begin
+                     ? &buffered_row_ref : nullptr)) {
+      } else if (OB_FAIL(ObDMLService::insert_row(ins_ctdef, ins_rtdef, tablet_loc, dml_rtctx_,
+                                                  modify_row.new_row_, buffered_row_ref_ptr))) {
+      } else if (nullptr != buffered_row_ref_ptr
+                 && OB_UNLIKELY(!buffered_row_ref.is_valid())) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (nullptr != buffered_row_ref_ptr
+                 && OB_FAIL(buffered_row_refs.push_back(buffered_row_ref))) {
       } else if (need_after_row_process(ins_ctdef) && OB_FAIL(dml_modify_rows_.push_back(modify_row))) {
       }
       if (OB_FAIL(ret)) {
         record_err_for_load_data(ret, ins_rtdef.cur_row_num_);
       }
     } // end for global index ctdef loop
+    for (int64_t j = 0; OB_SUCC(ret) && j < buffered_row_refs.count(); ++j) {
+      const ObDASBufferedRowRef &row_ref = buffered_row_refs.at(j);
+      if (OB_FAIL(ObAiColumnDmlHandle::bind_insert_row(
+          *this, row_ref.task_op_, row_ref.row_ordinal_,
+          logical_row_task_begin, ai_column_tasks_.count()))) {
+      }
+    }
     if (OB_SUCC(ret)) {
       int64_t insert_rows = is_skipped ? 0 : 1;
       if (OB_FAIL(merge_implict_cursor(insert_rows, 0, 0, 0))) {

@@ -5508,16 +5508,19 @@ int ObStaticEngineCG::generate_spec(ObLogFunctionTable &op, ObFunctionTableSpec 
   ObIAllocator &alloc = phy_plan_->get_allocator();
   ObRawExpr *value_raw_expr = nullptr;
   ObExpr *value_expr = nullptr;
+  const TableItem *file_table = op.get_file_table();
+  const int64_t file_schema_size = nullptr == file_table
+      ? 0 : file_table->file_column_names_.count();
   int ret = OB_SUCCESS;
   if (OB_ISNULL(op.get_stmt())) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(spec.column_exprs_.init(op.get_stmt()->get_column_size()))) {
   } else if (OB_FAIL(spec.file_column_types_.init(op.get_stmt()->get_column_size()))) {
   } else if (OB_FAIL(spec.file_column_idxs_.init(op.get_stmt()->get_column_size()))) {
-  } else if (OB_FAIL(spec.file_schema_names_.init(op.get_stmt()->get_column_size()))) {
-  } else if (OB_FAIL(spec.file_schema_types_.init(op.get_stmt()->get_column_size()))) {
-  } else if (OB_FAIL(spec.file_schema_lengths_.init(op.get_stmt()->get_column_size()))) {
-  } else if (OB_FAIL(spec.file_schema_nullable_.init(op.get_stmt()->get_column_size()))) {
+  } else if (OB_FAIL(spec.file_schema_names_.init(file_schema_size))) {
+  } else if (OB_FAIL(spec.file_schema_types_.init(file_schema_size))) {
+  } else if (OB_FAIL(spec.file_schema_lengths_.init(file_schema_size))) {
+  } else if (OB_FAIL(spec.file_schema_nullable_.init(file_schema_size))) {
   } else if (OB_UNLIKELY(op.get_num_of_child() > 1)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_ISNULL(value_raw_expr = op.get_value_expr())) {
@@ -5526,7 +5529,6 @@ int ObStaticEngineCG::generate_spec(ObLogFunctionTable &op, ObFunctionTableSpec 
   } else {
     spec.has_correlated_expr_ = value_raw_expr->has_flag(CNT_DYNAMIC_PARAM);
     spec.value_expr_ = value_expr;
-    const TableItem *file_table = op.get_file_table();
     if (OB_NOT_NULL(file_table)) {
       OZ (ob_write_string(alloc, file_table->file_path_, spec.file_path_));
       OZ (ob_write_string(alloc, file_table->file_secure_root_, spec.file_secure_root_));

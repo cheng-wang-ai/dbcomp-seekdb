@@ -626,6 +626,7 @@ ObTableModifyOp::ObTableModifyOp(ObExecContext &ctx,
     ai_column_allocator_("AiColumnDML"),
     ai_column_tasks_(),
     ai_column_deletes_(),
+    ai_column_insert_spans_(),
     saved_session_(NULL)
 {
   obj_print_params_ = CREATE_OBJ_PRINT_PARAM(ctx_.get_my_session());
@@ -814,6 +815,7 @@ int ObTableModifyOp::inner_close()
     }
   }
   dml_modify_rows_.clear();
+  ai_column_insert_spans_.reset();
   return ret;
 }
 
@@ -847,6 +849,7 @@ int ObTableModifyOp::inner_rescan()
   }
   if (OB_SUCC(ret)) {
     dml_modify_rows_.clear();
+    ai_column_insert_spans_.reset();
     if (OB_FAIL(calc_single_table_loc())) {
     }
   }
@@ -1058,6 +1061,7 @@ int ObTableModifyOp::submit_all_dml_task()
     if (dml_rtctx_.need_pick_del_task_first() &&
                 OB_FAIL(dml_rtctx_.das_ref_.pick_del_task_to_first())) {
     } else if (OB_FAIL(dml_rtctx_.das_ref_.execute_all_task())) {
+    } else if (OB_FAIL(ObAiColumnDmlHandle::drop_ignored_insert_tasks(*this))) {
     } else if (OB_FAIL(dml_rtctx_.das_ref_.close_all_task())) {
     } else if (OB_FAIL(ObDMLService::handle_after_row_processing(this, &get_dml_modify_row_list()))) {
     } else if (OB_FAIL(ObAiColumnDmlHandle::flush(*this))) {
