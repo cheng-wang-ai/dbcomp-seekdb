@@ -212,13 +212,16 @@ int ObAddWord::groupby_word(const ObFTWord &word, const int64_t word_freq)
   } else {
     struct AddWordFrequency
     {
-      explicit AddWordFrequency(const int64_t frequency) : frequency_(frequency) {}
+      AddWordFrequency(const ObFTWord &word, const int64_t frequency)
+        : word_(word), frequency_(frequency) {}
       void operator()(common::hash::HashMapPair<ObFTWord, int64_t> &entry)
       {
+        entry.first = word_;
         entry.second += frequency_;
       }
+      const ObFTWord &word_;
       int64_t frequency_;
-    } add_frequency(word_freq);
+    } add_frequency(word, word_freq);
     if (OB_FAIL(word_map_.set_or_update(word, 1/*first word count*/, add_frequency))) {
     }
   }

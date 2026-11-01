@@ -56,5 +56,18 @@ int main()
 
   assert(OB_INVALID_ARGUMENT == add_word.process_word("beta", 4, 4, 0));
   assert(15 == add_word.get_add_word_count());
+
+  // Collation-equivalent input keeps the latest spelling, even without casedown.
+  ObFTWordMap ci_word_map;
+  assert(OB_SUCCESS == ci_word_map.create(17, "TestFTSGroupCI"));
+  meta.set_collation_type(CS_TYPE_UTF8MB4_GENERAL_CI);
+  ObAddWord ci_add_word(property, meta, flag, allocator, ci_word_map);
+  assert(OB_SUCCESS == ci_add_word.process_word("Alpha", 5, 5, 2));
+  assert(OB_SUCCESS == ci_add_word.process_word("aLPHa", 5, 5, 3));
+  assert(1 == ci_word_map.size());
+  const auto latest = ci_word_map.begin();
+  assert(ObString("aLPHa") == latest->first.get_word().get_string());
+  assert(4 == latest->second);
+  assert(5 == ci_add_word.get_add_word_count());
   return 0;
 }
