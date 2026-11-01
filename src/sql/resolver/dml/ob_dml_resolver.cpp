@@ -4414,6 +4414,9 @@ int ObDMLResolver::resolve_file_table_item(const ParseNode &parse_tree,
       meta.set_collation_type(session_info_->get_local_collation_connection());
       meta.set_collation_level(CS_LEVEL_IMPLICIT);
       accuracy.set_length(static_cast<int32_t>(MAX(1L, visible_length)));
+    } else if (ObDateTimeType == obj_type) {
+      accuracy.set_scale(static_cast<ObScale>(
+          visible_length > 19 ? MIN(6L, visible_length - 20) : 0));
     }
     ColumnItem *column_item = NULL;
     OZ (resolve_function_table_column_item(*item, meta, accuracy,
