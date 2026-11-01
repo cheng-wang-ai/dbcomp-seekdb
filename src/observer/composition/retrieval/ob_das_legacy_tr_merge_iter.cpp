@@ -1126,9 +1126,10 @@ int ObDASLegacyTRMergeIter::build_query_tokens(const ObDASIRScanCtDef *ir_ctdef,
           OB_SUCC(ret) && iter != token_map.end();
           ++iter) {
         const ObFTWord &token = iter->first;
-        ObString token_string;
-        if (OB_FAIL(ob_write_string(alloc, token.get_word().get_string(), token_string))) {
-        } else if (OB_FAIL(query_tokens.push_back(token_string))) {
+        // All built-in parsers leave accepted token bytes in alloc: casedown
+        // parsers allocate in ObCharset::tolower(), and BEng copies in its
+        // token iterator. Keep that ownership instead of copying in alloc again.
+        if (OB_FAIL(query_tokens.push_back(token.get_word().get_string()))) {
         }
       }
     }

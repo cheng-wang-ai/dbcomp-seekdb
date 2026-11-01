@@ -69,5 +69,19 @@ int main()
   assert(ObString("aLPHa") == latest->first.get_word().get_string());
   assert(4 == latest->second);
   assert(5 == ci_add_word.get_add_word_count());
+
+  // Casedown parser paths must detach accepted key bytes from parser input.
+  ObFTWordMap normalized_word_map;
+  assert(OB_SUCCESS == normalized_word_map.create(17, "TestFTSCasedown"));
+  ObAddWordFlag normalized_flag;
+  normalized_flag.set_casedown();
+  normalized_flag.set_groupby_word();
+  ObAddWord normalized_add_word(property, meta, normalized_flag, allocator, normalized_word_map);
+  char parser_input[] = "MiXeD";
+  assert(OB_SUCCESS == normalized_add_word.process_word(parser_input, 5, 5, 1));
+  parser_input[0] = 'X';
+  const auto normalized = normalized_word_map.begin();
+  assert(normalized->first.get_word().get_string().ptr() != parser_input);
+  assert(ObString("mixed") == normalized->first.get_word().get_string());
   return 0;
 }
