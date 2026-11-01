@@ -8543,6 +8543,7 @@ COPY copy_target TO STRING_VALUE '(' copy_option_list ')'
 {
   ParseNode *options = NULL;
   merge_nodes(options, result, T_EXPR_LIST, $6);
+  options->is_tree_not_param_ = true;
   $$ = $2;
   malloc_non_terminal_node($$->children_[PARSE_SELECT_INTO_EXTRA], result->malloc_pool_,
                            T_INTO_OUTFILE, 6, $4, NULL, NULL, NULL, NULL, options);
