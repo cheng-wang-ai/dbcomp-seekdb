@@ -33,25 +33,6 @@ using namespace common;
 namespace sql
 {
 
-namespace
-{
-const char *file_column_type_name(const FileColumnType type)
-{
-  const char *name = "VARCHAR";
-  switch (type) {
-    case FILE_COLUMN_NULL: name = "NULL"; break;
-    case FILE_COLUMN_BIGINT: name = "BIGINT"; break;
-    case FILE_COLUMN_DOUBLE: name = "DOUBLE"; break;
-    case FILE_COLUMN_BOOLEAN: name = "BOOLEAN"; break;
-    case FILE_COLUMN_DATE: name = "DATE"; break;
-    case FILE_COLUMN_DATETIME: name = "DATETIME"; break;
-    case FILE_COLUMN_VARCHAR:
-    default: name = "VARCHAR"; break;
-  }
-  return name;
-}
-} // namespace
-
 OB_SERIALIZE_MEMBER((ObFunctionTableSpec, ObOpSpec), value_expr_, column_exprs_, has_correlated_expr_,
                     file_path_, file_secure_root_, file_format_, file_column_types_, file_column_idxs_, file_schema_names_,
                     file_schema_types_, file_schema_lengths_, file_schema_nullable_, file_header_, file_delimiter_,
