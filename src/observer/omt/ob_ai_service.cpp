@@ -62,7 +62,8 @@ int ObAiService::init()
 
 int ObAiService::start()
 {
-  return !is_inited_ ? OB_NOT_INIT : ai_column_worker_.start();
+  // Diagnostic branch: isolate model DDL from the background column worker.
+  return !is_inited_ ? OB_NOT_INIT : OB_SUCCESS;
 }
 
 void ObAiService::stop()
