@@ -4183,15 +4183,20 @@ int ObDMLResolver::resolve_file_table_item(const ParseNode &parse_tree,
   }
   for (int64_t i = 1; OB_SUCC(ret) && OB_NOT_NULL(params) && i < params->num_child_; ++i) {
     const ParseNode *arg = params->children_[i];
+    const ParseNode *lhs = NULL;
+    const ParseNode *name_node = NULL;
     const ParseNode *value = NULL;
     ObString name;
-    if (OB_ISNULL(arg) || T_ALIAS != arg->type_ || 2 != arg->num_child_
-        || OB_ISNULL(value = arg->children_[0]) || OB_ISNULL(arg->children_[1])) {
+    if (OB_ISNULL(arg) || T_OP_EQ != arg->type_ || 2 != arg->num_child_
+        || OB_ISNULL(lhs = arg->children_[0]) || T_COLUMN_REF != lhs->type_
+        || 3 != lhs->num_child_ || OB_NOT_NULL(lhs->children_[0])
+        || OB_NOT_NULL(lhs->children_[1]) || OB_ISNULL(name_node = lhs->children_[2])
+        || OB_ISNULL(value = arg->children_[1])) {
       ret = OB_ERR_PARSE_SQL;
       LOG_USER_ERROR(OB_ERR_PARSE_SQL, ob_errpkt_strerror(OB_ERR_PARSER_SYNTAX),
                      8, "read_csv", 1);
     } else {
-      name.assign_ptr(arg->children_[1]->str_value_, static_cast<int32_t>(arg->children_[1]->str_len_));
+      name.assign_ptr(name_node->str_value_, static_cast<int32_t>(name_node->str_len_));
       if (FILE_TABLE_CSV == file_format && 0 == name.case_compare("header")) {
         OZ (parse_file_bool(*value, options.header_));
       } else if (FILE_TABLE_CSV == file_format

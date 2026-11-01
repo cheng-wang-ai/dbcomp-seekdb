@@ -11054,13 +11054,9 @@ file_table_arg
 ;
 
 file_table_arg:
-simple_expr
+expr
 {
   $$ = $1;
-}
-| relation_name '=' simple_expr
-{
-  malloc_non_terminal_node($$, result->malloc_pool_, T_ALIAS, 2, $3, $1);
 }
 ;
 
