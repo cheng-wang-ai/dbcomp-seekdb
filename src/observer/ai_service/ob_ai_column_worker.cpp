@@ -629,7 +629,7 @@ int ObAiColumnWorker::try_publish_group_(const ObAiColumnTask &task)
 
   if (OB_SUCC(ret) && terminal && !tasks.empty() && !stale) {
     ObSqlString update_sql;
-    if (OB_FAIL(update_sql.append("UPDATE "))) {
+    if (OB_FAIL(update_sql.append("UPDATE /*+ USE_PLAN_CACHE(NONE) NO_PARALLEL */ "))) {
     } else if (OB_FAIL(append_table(update_sql, guard, *table))) {
     } else if (OB_FAIL(update_sql.append(" SET "))) {
     }
