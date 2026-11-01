@@ -353,6 +353,7 @@ END_P SET_VAR DELIMITER
         PACK_KEYS PAGE PARALLEL PARAMETERS PARSER PARSER_PROPERTIES PARTIAL PARTITIONING PARTITIONS PASSWORD
         PATH PAUSE PER PERCENTAGE PERCENT_RANK PERCENTILE_CONT PHASE PHRASE PLAN PHYSICAL
         PLANREGRESS POINT POLYGON PERFORMANCE PROTECTION PROJECT_NAME PRIORITY PL POSITION PREPARE
+        RETRY
         PRETTY PRETTY_COLOR PREV PRIVILEGES PROCESS PROCESSLIST PROFILE PROFILES PROPERTIES PRECEDING
         PCTFREE P_ENTITY P_CHUNK PUBLIC PROGRESSIVE_MERGE_NUM PREVIEW PS PLUS PATTERN PARTITION_TYPE
         FILES ON_ERROR
@@ -422,6 +423,8 @@ END_P SET_VAR DELIMITER
 %type <node> update_basic_stmt delete_basic_stmt
 %type <node> table_element_list table_element column_definition column_definition_ref column_definition_list column_name_list
 %type <node> opt_generated_keyname opt_generated_option_list opt_generated_column_attribute_list generated_column_attribute opt_storage_type
+%type <node> opt_ai_column_options ai_column_option_list ai_column_option
+%type <node> opt_ai_retry_where
 %type <node> data_type special_table_type opt_if_not_exists opt_if_exists opt_charset collation opt_collation cast_data_type
 %type <node> replace_with_opt_hint insert_with_opt_hint column_list opt_on_duplicate_key_clause opt_into opt_replace opt_temporary no_param_column_ref
 %type <node> insert_vals_list insert_vals value_or_values opt_insert_row_alias
@@ -4904,6 +4907,58 @@ column_definition_ref data_type opt_column_attribute_list opt_column_reference o
   malloc_non_terminal_node(attributes, result->malloc_pool_, T_LINK_NODE, 2, attributes, unique_attr);
   merge_nodes(attributes, result, T_COLUMN_ATTRIBUTES, attributes);
   malloc_non_terminal_node($$, result->malloc_pool_, T_COLUMN_DEFINITION, 4, $1, unsigned_bigint_type, attributes, $4);
+}
+| column_definition_ref data_type AI COLUMN '(' expr ')' opt_ai_column_options opt_position_column
+{
+  ParseNode *attributes = NULL;
+  ParseNode *options = NULL;
+  ParseNode *ai_ident = NULL;
+  set_data_type_collation($2, attributes, false, true);
+  dup_expr_string($6, result, @6.first_column, @6.last_column);
+  merge_nodes(options, result, T_EXPR_LIST, $8);
+  get_non_reserved_node(ai_ident, result->malloc_pool_, @3.first_column, @3.last_column);
+  malloc_non_terminal_node($$, result->malloc_pool_, T_COLUMN_DEFINITION, 8,
+                           $1, $2, attributes, $9, $6, options, ai_ident, NULL);
+}
+;
+
+opt_ai_column_options:
+{
+  $$ = NULL;
+}
+| WITH '(' ai_column_option_list ')'
+{
+  $$ = $3;
+}
+;
+
+ai_column_option_list:
+ai_column_option
+{
+  $$ = $1;
+}
+| ai_column_option_list ',' ai_column_option
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_LINK_NODE, 2, $1, $3);
+}
+;
+
+ai_column_option:
+relation_name COMP_EQ expr
+{
+  malloc_non_terminal_node($$, result->malloc_pool_, T_ASSIGN_ITEM, 2, $1, $3);
+}
+;
+
+opt_ai_retry_where:
+{
+  $$ = NULL;
+}
+| WHERE expr
+{
+  dup_expr_string($2, result, @2.first_column, @2.last_column);
+  malloc_non_terminal_node($$, result->malloc_pool_, T_WHERE_CLAUSE, 2, $2, NULL);
+  setup_token_pos_info($$, @1.first_column - 1, 5);
 }
 ;
 
@@ -15388,6 +15443,19 @@ ADD COLUMN column_definition
 {
   malloc_non_terminal_node($$, result->malloc_pool_, T_COLUMN_MODIFY, 1, $2);
 }
+| RETRY relation_name COLUMN column_name opt_ai_retry_where
+{
+  ParseNode *column_ref = NULL;
+  ParseNode *retry_node = NULL;
+  ParseNode *retry_ident = NULL;
+  get_non_reserved_node(retry_ident, result->malloc_pool_, @1.first_column, @1.last_column);
+  malloc_non_terminal_node(column_ref, result->malloc_pool_, T_COLUMN_REF, 3, NULL, NULL, $4);
+  dup_node_string($4, column_ref, result->malloc_pool_);
+  malloc_non_terminal_node(retry_node, result->malloc_pool_, T_COLUMN_ALTER, 4,
+                           column_ref, $5, retry_ident, $2);
+  retry_node->int16_values_[0] = 0x41;
+  malloc_non_terminal_node($$, result->malloc_pool_, T_ALTER_COLUMN_OPTION, 1, retry_node);
+}
 | RENAME COLUMN column_definition_ref TO column_name
 {
   malloc_non_terminal_node($$, result->malloc_pool_, T_COLUMN_RENAME, 2, $3, $5);
@@ -18080,6 +18148,7 @@ ACCOUNT
 |       POSITION
 |       PRECEDING
 |       PREPARE
+|       RETRY
 |       PRETTY
 |       PRETTY_COLOR
 |       PREV

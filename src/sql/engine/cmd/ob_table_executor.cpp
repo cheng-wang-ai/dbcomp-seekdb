@@ -39,6 +39,8 @@
 #include "sql/resolver/ddl/ob_optimize_stmt.h"
 #include "sql/resolver/dml/ob_delete_resolver.h"
 #include "sql/engine/cmd/ob_partition_executor_utils.h"
+#include "sql/engine/cmd/ob_ai_column_retry_utils.h"
+#include "sql/session/ob_inner_sql_connection.h"
 
 #include "sql/printer/ob_select_stmt_printer.h"
 #include "share/ob_structured_event_logger.h"
@@ -751,6 +753,130 @@ int ObAlterTableExecutor::alter_table_exchange_partition_rpc(obcall::ObExchangeP
   return ret;
 }
 
+namespace ai_column_retry_execution
+{
+int append_identifier(ObSqlString &sql, const ObString &name)
+{
+  int ret = OB_SUCCESS;
+  OZ (sql.append("`"));
+  for (int64_t i = 0; OB_SUCC(ret) && i < name.length(); ++i) {
+    if ('\0' == name.ptr()[i]) {
+      ret = OB_INVALID_ARGUMENT;
+    } else {
+      OZ (sql.append(name.ptr() + i, 1));
+      if ('`' == name.ptr()[i]) {
+        OZ (sql.append("`"));
+      }
+    }
+  }
+  OZ (sql.append("`"));
+  return ret;
+}
+
+int execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
+{
+  int ret = OB_SUCCESS;
+  ObSQLSessionInfo *session = ctx.get_my_session();
+  const ObTableSchema *table = NULL;
+  const ObColumnSchemaV2 *column = NULL;
+  const ObColumnSchemaV2 *state_column = NULL;
+  ObSqlString update;
+  std::string predicate;
+  bool no_backslash_escapes = false;
+  if (OB_ISNULL(session) || OB_ISNULL(ctx.get_sql_ctx())
+      || OB_ISNULL(ctx.get_sql_ctx()->schema_guard_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(ctx.get_sql_ctx()->schema_guard_->get_table_schema(
+                 stmt.get_org_database_name(), stmt.get_org_table_name(), false, table))) {
+  } else if (OB_ISNULL(table)) {
+    ret = OB_TABLE_NOT_EXIST;
+  } else if (OB_ISNULL(column = table->get_column_schema(stmt.get_retry_ai_column_name()))
+             || !column->is_ai_result_column()) {
+    ret = OB_NOT_SUPPORTED;
+    LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY requires an AI result column");
+  } else if (OB_ISNULL(state_column = table->get_column_schema(column->get_ai_state_column_id()))
+             || !state_column->is_ai_companion_column()) {
+    ret = OB_SCHEMA_ERROR;
+  } else {
+    IS_NO_BACKSLASH_ESCAPES(session->get_sql_mode(), no_backslash_escapes);
+    const ObString &raw = stmt.get_retry_ai_predicate();
+    const std::string input(raw.empty() ? "" : std::string(raw.ptr(), raw.length()));
+    const ObString &state_name = state_column->get_column_name_str();
+    if (!rewrite_ai_retry_status(input, std::string(state_name.ptr(), state_name.length()),
+                                 no_backslash_escapes, predicate)) {
+      ret = OB_NOT_SUPPORTED;
+      LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY predicate contains unsupported quoted or executable text");
+    }
+  }
+  if (OB_SUCC(ret)) {
+    OZ (update.append("UPDATE /*+ USE_PLAN_CACHE(NONE) NO_PARALLEL */ "));
+    OZ (append_identifier(update, stmt.get_org_database_name()));
+    OZ (update.append("."));
+    OZ (append_identifier(update, table->get_table_name_str()));
+    OZ (update.append(" SET "));
+    OZ (append_identifier(update, column->get_column_name_str()));
+    OZ (update.append(" = "));
+    OZ (append_identifier(update, column->get_column_name_str()));
+    if (OB_SUCC(ret) && !predicate.empty()) {
+      OZ (update.append(" WHERE ("));
+      OZ (update.append(predicate.data(), predicate.size()));
+      // A final SQL line comment must end before the enclosing parenthesis.
+      OZ (update.append("\n)"));
+    }
+  }
+  if (OB_SUCC(ret)) {
+    common::sqlclient::ObISQLConnectionGuard connection_guard;
+    ObIInnerSQLConnection *connection = NULL;
+    bool owns_connection = false;
+    bool nested = false;
+    bool old_check_priv = false;
+    bool changed_check_priv = false;
+    ObSQLSessionInfo::StmtSavedValue saved_session;
+    ObIInnerSQLConnection::SavedValue saved_connection;
+    int64_t affected_rows = 0;
+    ObSQLSessionInfo::AiColumnDmlModeGuard retry_mode(
+        *session, false, column->get_column_id(), table->get_table_id());
+    if (NULL == session->get_inner_conn()) {
+      if (OB_FAIL(query::ObInnerSQLConnectionAccess::create_connection_with_external_session(
+                      session, connection_guard))) {
+      } else if (OB_ISNULL(connection_guard.get_ptr())) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        session->set_inner_conn(connection_guard.get_ptr());
+        owns_connection = true;
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_ISNULL(connection = as_inner_sql_connection(session->get_inner_conn()))) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(connection->begin_nested_session(saved_session, saved_connection, true))) {
+    } else {
+      nested = true;
+      old_check_priv = connection->is_check_priv();
+      connection->set_check_priv(true);
+      changed_check_priv = true;
+      OZ (connection->execute_write(update.ptr(), affected_rows));
+    }
+    if (changed_check_priv) {
+      connection->set_check_priv(old_check_priv);
+    }
+    if (nested) {
+      const int restore_ret = connection->end_nested_session(saved_session, saved_connection);
+      if (OB_SUCC(ret)) {
+        ret = restore_ret;
+      }
+    }
+    if (owns_connection) {
+      session->set_inner_conn(NULL);
+    }
+    if (OB_SUCC(ret) && OB_NOT_NULL(ctx.get_physical_plan_ctx())) {
+      ctx.get_physical_plan_ctx()->set_affected_rows(affected_rows);
+    }
+  }
+  return ret;
+}
+}
+
 int ObAlterTableExecutor::execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
 {
   int ret = OB_SUCCESS;
@@ -762,6 +888,8 @@ int ObAlterTableExecutor::execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
   OV (OB_NOT_NULL(task_exec_ctx = GET_SQL_EXECUTOR_CTX(ctx)), OB_NOT_INIT);
   if (OB_FAIL(ret)) {
     // do nothing
+  } else if (stmt.is_retry_ai_column()) {
+    ret = ai_column_retry_execution::execute(ctx, stmt);
   } else if (stmt.is_alter_triggers()) {
     if (stmt.get_tg_arg().trigger_infos_.count() > 0) {
       stmt.get_tg_arg().ddl_stmt_str_ = first_stmt;

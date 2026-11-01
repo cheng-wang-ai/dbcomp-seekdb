@@ -417,6 +417,7 @@ int ObTableReplaceOp::insert_row_to_das(bool &is_skipped)
     ObInsRtDef &ins_rtdef = replace_rtdef.ins_rtdef_;
     ObDASTabletLoc *tablet_loc = nullptr;
     ObDMLModifyRowNode modify_row(this, &ins_ctdef, &ins_rtdef, ObDmlEventType::DE_INSERTING);
+    const int64_t ai_task_checkpoint = ai_column_tasks_.count();
     ++ins_rtdef.cur_row_num_;
     if (OB_FAIL(ObDMLService::init_heap_table_pk_for_ins(ins_ctdef, eval_ctx_))) {
     } else if (OB_FAIL(ObDMLService::process_insert_row(ins_ctdef, ins_rtdef, *this, is_skipped))) {
@@ -424,6 +425,8 @@ int ObTableReplaceOp::insert_row_to_das(bool &is_skipped)
       break;
     } else if (OB_FAIL(calc_insert_tablet_loc(ins_ctdef, ins_rtdef, tablet_loc))) {
     } else if (OB_FAIL(ObDMLService::set_heap_table_hidden_pk(ins_ctdef, tablet_loc->tablet_id_, eval_ctx_))) {
+    } else if (OB_FAIL(ObAiColumnDmlHandle::rebind_insert_rowkey(
+        *this, ins_ctdef, ai_task_checkpoint))) {
     } else if (OB_FAIL(ObDMLService::insert_row(ins_ctdef, ins_rtdef, tablet_loc, dml_rtctx_, modify_row.new_row_))) {
     } else if (need_after_row_process(ins_ctdef) && OB_FAIL(dml_modify_rows_.push_back(modify_row))) {
     } else {
@@ -595,6 +598,8 @@ int ObTableReplaceOp::do_replace_into()
   bool is_iter_end = false;
   while (OB_SUCC(ret) && !is_iter_end) {
     transaction::ObTxSEQ savepoint_no;
+    const int64_t ai_task_checkpoint = ai_column_tasks_.count();
+    const int64_t ai_delete_checkpoint = ai_column_deletes_.count();
     int64_t start_time = 0;
     int64_t end_time = 0;
     // must set conflict_row fetch flag
@@ -602,17 +607,21 @@ int ObTableReplaceOp::do_replace_into()
     if (OB_FAIL(load_all_replace_row(is_iter_end, savepoint_no))) {
     } else if (OB_FAIL(post_all_try_insert_das_task(dml_rtctx_))) {
     } else if (!check_is_duplicated() && OB_FAIL(ObDMLService::handle_after_row_processing(this, &dml_modify_rows_))) {
+    } else if (!check_is_duplicated() && OB_FAIL(ObAiColumnDmlHandle::flush(*this))) {
     } else if (!check_is_duplicated()) {
     }
     if (OB_FAIL(ret) || !check_is_duplicated()) {
     } else if (OB_FAIL(fetch_conflict_rowkey(replace_row_store_.get_row_cnt()))) {
     } else if (OB_FAIL(reset_das_env())) {
     } else if (OB_FAIL(rollback_savepoint(savepoint_no))) {
+    } else if (FALSE_IT(ObAiColumnDmlHandle::rollback_to(
+        *this, ai_task_checkpoint, ai_delete_checkpoint))) {
     } else if (OB_FAIL(conflict_checker_.do_lookup_and_build_base_map(replace_row_store_.get_row_cnt()))) {
     } else if (OB_FAIL(replace_conflict_row_cache())) {
     } else if (OB_FAIL(prepare_final_replace_task())) {
     } else if (OB_FAIL(post_all_dml_das_task(replace_rtctx_))) {
     } else if (OB_FAIL(ObDMLService::handle_after_row_processing(this, &dml_modify_rows_))) {
+    } else if (OB_FAIL(ObAiColumnDmlHandle::flush(*this))) {
     }
     if (OB_SUCC(ret) && !is_iter_end) {
       // Only need to do reuse if there is a next batch, if there is no next batch, memory will be released in close and destroy

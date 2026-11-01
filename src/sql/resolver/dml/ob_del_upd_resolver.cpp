@@ -532,6 +532,7 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
         } else if (OB_FAIL(check_need_assignment(assigns.at(i).assignments_,
                                                  table_item->table_id_,
                                                  trigger_exist,
+                                                 *table_schema,
                                                  *column_schema,
                                                  need_assigned))) {
         } else if (FALSE_IT(need_assigned = need_assigned || 
@@ -563,7 +564,9 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                                            col_item->expr_->get_dependant_expr(),
                                            assignment.expr_))) {
               }
-            } else if (trigger_exist) {
+            } else if (column_schema->is_ai_result_column()
+                       || column_schema->is_ai_companion_column()
+                       || trigger_exist) {
               assignment.expr_ = col_item->expr_;
             }
             if (OB_FAIL(ret)) {
@@ -703,6 +706,7 @@ int ObDelUpdResolver::add_assignment(common::ObIArray<ObTableAssignment> &assign
 int ObDelUpdResolver::check_need_assignment(const common::ObIArray<ObAssignment> &assigns,
                                             uint64_t table_id,
                                             bool before_update_row_trigger_exist,
+                                            const ObTableSchema &table_schema,
                                             const ObColumnSchemaV2 &column,
                                             bool &need_assign)
 {
@@ -727,6 +731,79 @@ int ObDelUpdResolver::check_need_assignment(const common::ObIArray<ObAssignment>
         //so assign the generated column
         need_assign = true;
       }
+    }
+  } else if (column.is_ai_result_column()) {
+    const ObQueryCtx *query_ctx = stmt->get_query_ctx();
+    const uint64_t base_table_id = table_schema.get_table_id();
+    if (before_update_row_trigger_exist) {
+      need_assign = true;
+    } else if (OB_NOT_NULL(query_ctx) && query_ctx->is_ai_column_publish_mode(base_table_id)) {
+    } else if (OB_NOT_NULL(query_ctx)
+               && query_ctx->get_ai_column_retry_column_id(base_table_id) == column.get_column_id()) {
+      need_assign = true;
+    } else {
+      ObArray<uint64_t> dependency_columns;
+      if (OB_FAIL(column.get_cascaded_column_ids(dependency_columns))) {
+      }
+      for (int64_t i = 0; OB_SUCC(ret) && !exist && i < dependency_columns.count(); ++i) {
+        if (OB_FAIL(ObResolverUtils::check_whether_assigned(
+                stmt, assigns, table_id, dependency_columns.at(i), exist))) {
+        }
+      }
+      if (OB_SUCC(ret) && !exist) {
+        ObSEArray<uint64_t, 4> rowkey_column_ids;
+        if (OB_FAIL(table_schema.get_rowkey_column_ids(rowkey_column_ids))) {
+        }
+        for (int64_t i = 0; OB_SUCC(ret) && !exist && i < rowkey_column_ids.count(); ++i) {
+          if (OB_FAIL(ObResolverUtils::check_whether_assigned(
+                  stmt, assigns, table_id, rowkey_column_ids.at(i), exist))) {
+          }
+        }
+      }
+      need_assign = OB_SUCC(ret) && exist;
+    }
+  } else if (column.is_ai_companion_column()) {
+    const ObColumnSchemaV2 *result_column = nullptr;
+    for (ObTableSchema::const_column_iterator iter = table_schema.column_begin();
+         OB_ISNULL(result_column) && iter != table_schema.column_end(); ++iter) {
+      const ObColumnSchemaV2 *candidate = *iter;
+      if (OB_NOT_NULL(candidate) && candidate->is_ai_result_column()
+          && (candidate->get_ai_state_column_id() == column.get_column_id()
+              || candidate->get_ai_request_column_id() == column.get_column_id()
+              || candidate->get_ai_result_spec_column_id() == column.get_column_id())) {
+        result_column = candidate;
+      }
+    }
+    if (OB_ISNULL(result_column)) {
+      ret = OB_SCHEMA_ERROR;
+    } else if (before_update_row_trigger_exist) {
+      need_assign = true;
+    } else if (OB_NOT_NULL(stmt->get_query_ctx())
+               && stmt->get_query_ctx()->is_ai_column_publish_mode(table_schema.get_table_id())) {
+    } else if (OB_NOT_NULL(stmt->get_query_ctx())
+               && stmt->get_query_ctx()->get_ai_column_retry_column_id(table_schema.get_table_id())
+                  == result_column->get_column_id()) {
+      need_assign = true;
+    } else {
+      ObArray<uint64_t> dependency_columns;
+      if (OB_FAIL(result_column->get_cascaded_column_ids(dependency_columns))) {
+      }
+      for (int64_t i = 0; OB_SUCC(ret) && !exist && i < dependency_columns.count(); ++i) {
+        if (OB_FAIL(ObResolverUtils::check_whether_assigned(
+                stmt, assigns, table_id, dependency_columns.at(i), exist))) {
+        }
+      }
+      if (OB_SUCC(ret) && !exist) {
+        ObSEArray<uint64_t, 4> rowkey_column_ids;
+        if (OB_FAIL(table_schema.get_rowkey_column_ids(rowkey_column_ids))) {
+        }
+        for (int64_t i = 0; OB_SUCC(ret) && !exist && i < rowkey_column_ids.count(); ++i) {
+          if (OB_FAIL(ObResolverUtils::check_whether_assigned(
+                  stmt, assigns, table_id, rowkey_column_ids.at(i), exist))) {
+          }
+        }
+      }
+      need_assign = OB_SUCC(ret) && exist;
     }
   } else if (column.is_on_update_current_timestamp() || before_update_row_trigger_exist) {
     if (column.get_column_id() == OB_HIDDEN_PK_INCREMENT_COLUMN_ID) {

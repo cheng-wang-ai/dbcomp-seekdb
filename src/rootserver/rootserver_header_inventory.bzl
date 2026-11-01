@@ -32,6 +32,7 @@ ROOTSERVER_PUBLIC_HEADERS = [
     "freeze/ob_major_merge_progress_util.h",
     "freeze/ob_major_merge_scheduler.h",
     "ob_bootstrap.h",
+    "ob_ai_column_ddl_helper.h",
     "ob_ddl_operator.h",
     "ob_ddl_service.h",
     "ob_ddl_service_launcher.h",

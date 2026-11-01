@@ -77,6 +77,11 @@ int ObColumnSchemaV2::assign(const ObColumnSchemaV2 &src_schema)
     sub_type_ = src_schema.sub_type_;
     skip_index_attr_ = src_schema.skip_index_attr_;
     lob_chunk_size_ = src_schema.lob_chunk_size_;
+    ai_state_column_id_ = src_schema.ai_state_column_id_;
+    ai_request_column_id_ = src_schema.ai_request_column_id_;
+    ai_result_spec_column_id_ = src_schema.ai_result_spec_column_id_;
+    ai_definition_version_ = src_schema.ai_definition_version_;
+    ai_max_retries_ = src_schema.ai_max_retries_;
 
     if (OB_FAIL(deep_copy_obj(src_schema.orig_default_value_, orig_default_value_))) {
     } else if (OB_FAIL(deep_copy_obj(src_schema.cur_default_value_, cur_default_value_))) {
@@ -188,6 +193,11 @@ void ObColumnSchemaV2::reset()
   skip_index_attr_.reset();
   lob_chunk_size_ = OB_DEFAULT_LOB_CHUNK_SIZE;
   local_session_vars_.reset();
+  ai_state_column_id_ = OB_INVALID_ID;
+  ai_request_column_id_ = OB_INVALID_ID;
+  ai_result_spec_column_id_ = OB_INVALID_ID;
+  ai_definition_version_ = 0;
+  ai_max_retries_ = 0;
   ObSchema::reset();
 }
 
@@ -237,6 +247,12 @@ OB_DEF_SERIALIZE(ObColumnSchemaV2)
                 lob_chunk_size_,
                 local_session_vars_);
   }
+  LST_DO_CODE(OB_UNIS_ENCODE,
+              ai_state_column_id_,
+              ai_request_column_id_,
+              ai_result_spec_column_id_,
+              ai_definition_version_,
+              ai_max_retries_);
 
   return ret;
 }
@@ -249,6 +265,11 @@ OB_DEF_DESERIALIZE(ObColumnSchemaV2)
   ObString column_name;
   ObString comment;
   bool has_column_ref = false;
+  ai_state_column_id_ = OB_INVALID_ID;
+  ai_request_column_id_ = OB_INVALID_ID;
+  ai_result_spec_column_id_ = OB_INVALID_ID;
+  ai_definition_version_ = 0;
+  ai_max_retries_ = 0;
 
   LST_DO_CODE(OB_UNIS_DECODE,
               table_id_,
@@ -297,6 +318,14 @@ OB_DEF_DESERIALIZE(ObColumnSchemaV2)
                 lob_chunk_size_,
                 local_session_vars_);
   }
+  if (OB_SUCC(ret) && pos < data_len) {
+    LST_DO_CODE(OB_UNIS_DECODE,
+                ai_state_column_id_,
+                ai_request_column_id_,
+                ai_result_spec_column_id_,
+                ai_definition_version_,
+                ai_max_retries_);
+  }
   return ret;
 }
 
@@ -340,7 +369,12 @@ OB_DEF_SERIALIZE_SIZE(ObColumnSchemaV2)
               sub_type_,
               skip_index_attr_,
               lob_chunk_size_,
-              local_session_vars_);
+              local_session_vars_,
+              ai_state_column_id_,
+              ai_request_column_id_,
+              ai_result_spec_column_id_,
+              ai_definition_version_,
+              ai_max_retries_);
   return len;
 }
 
@@ -408,6 +442,11 @@ int64_t ObColumnSchemaV2::to_string(char *buf, const int64_t buf_len) const
     K_(sub_type),
     K_(skip_index_attr),
     K_(lob_chunk_size),
+    K_(ai_state_column_id),
+    K_(ai_request_column_id),
+    K_(ai_result_spec_column_id),
+    K_(ai_definition_version),
+    K_(ai_max_retries),
     KPC_(column_ref_idxs),
     K(local_session_vars_));
   J_OBJ_END();

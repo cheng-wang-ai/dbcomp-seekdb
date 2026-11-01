@@ -22,6 +22,7 @@
 #include "sql/session/ob_inner_sql_connection.h"
 #include "sql/engine/ob_exec_context.h"
 #include "sql/engine/dml/ob_fk_checker.h"
+#include "sql/engine/dml/ob_ai_column_dml_handle.h"
 
 namespace oceanbase
 {
@@ -221,6 +222,9 @@ public:
     trigger_clear_exprs_.reset();
     fk_checkers_.reset();
     last_store_row_.reset();
+    ai_column_tasks_.reset();
+    ai_column_deletes_.reset();
+    ai_column_allocator_.reset();
     ObOperator::destroy();
   }
 
@@ -313,6 +317,9 @@ public:
   ObDMLModifyRowsList dml_modify_rows_;
   ObSEArray<ObForeignKeyChecker *, 4> fk_checkers_;
   ObChunkDatumStore::ShadowStoredRow last_store_row_;
+  common::ObArenaAllocator ai_column_allocator_;
+  common::ObSEArray<share::ObAiColumnTask, 4> ai_column_tasks_;
+  common::ObSEArray<ObAiColumnPendingDelete, 4> ai_column_deletes_;
 private:
   ObSQLSessionInfo::StmtSavedValue *saved_session_;
   char saved_session_buf_[sizeof(ObSQLSessionInfo::StmtSavedValue)] __attribute__((aligned (16)));;

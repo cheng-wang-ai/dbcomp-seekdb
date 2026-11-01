@@ -29,6 +29,47 @@ class ObTableModifyOp;
 class ObForeignKeyChecker;
 typedef common::ObArrayWrap<ObForeignKeyChecker*> FkCheckerArray;
 
+struct ObAiColumnDmlCtDef
+{
+  OB_UNIS_VERSION(1);
+public:
+  ObAiColumnDmlCtDef()
+    : result_column_id_(OB_INVALID_ID),
+      state_column_id_(OB_INVALID_ID),
+      request_column_id_(OB_INVALID_ID),
+      result_spec_column_id_(OB_INVALID_ID),
+      definition_version_(0),
+      max_retries_(0),
+      dependency_column_ids_()
+  {}
+  TO_STRING_KV(K_(result_column_id), K_(state_column_id), K_(request_column_id),
+               K_(result_spec_column_id), K_(definition_version), K_(max_retries),
+               K_(dependency_column_ids));
+  uint64_t result_column_id_;
+  uint64_t state_column_id_;
+  uint64_t request_column_id_;
+  uint64_t result_spec_column_id_;
+  int64_t definition_version_;
+  int64_t max_retries_;
+  common::ObSEArray<uint64_t, 4> dependency_column_ids_;
+};
+typedef common::ObFixedArray<ObAiColumnDmlCtDef, common::ObIAllocator> ObAiColumnDmlCtDefArray;
+
+struct ObAiColumnRowkeyCtDef
+{
+  OB_UNIS_VERSION(1);
+public:
+  ObAiColumnRowkeyCtDef()
+    : column_id_(OB_INVALID_ID), column_name_(), column_type_(common::ObNullType),
+      column_collation_(common::CS_TYPE_INVALID) {}
+  TO_STRING_KV(K_(column_id), K_(column_name), K_(column_type), K_(column_collation));
+  uint64_t column_id_;
+  common::ObString column_name_;
+  common::ObObjType column_type_;
+  common::ObCollationType column_collation_;
+};
+typedef common::ObFixedArray<ObAiColumnRowkeyCtDef, common::ObIAllocator> ObAiColumnRowkeyCtDefArray;
+
 class ObTriggerColumnsInfo
 {
   OB_UNIS_VERSION(1);
@@ -411,6 +452,10 @@ public:
                        K_(old_row),
                        K_(new_row),
                        K_(full_row),
+                       K_(ai_columns),
+                       K_(ai_rowkey_columns),
+                       K_(ai_publish_mode),
+                       K_(ai_retry_column_id),
                        K_(view_check_exprs),
                        K_(is_primary_index),
                        K_(is_table_without_pk),
@@ -425,6 +470,10 @@ public:
   ExprFixedArray old_row_;
   ExprFixedArray new_row_;
   ExprFixedArray full_row_;
+  ObAiColumnDmlCtDefArray ai_columns_;
+  ObAiColumnRowkeyCtDefArray ai_rowkey_columns_;
+  bool ai_publish_mode_;
+  uint64_t ai_retry_column_id_;
   //reference the das base ctdef to facilitate
   //some modules to access the das ctdef
   //don't need to serialize
@@ -450,6 +499,10 @@ protected:
       old_row_(alloc),
       new_row_(alloc),
       full_row_(alloc),
+      ai_columns_(alloc),
+      ai_rowkey_columns_(alloc),
+      ai_publish_mode_(false),
+      ai_retry_column_id_(OB_INVALID_ID),
       das_base_ctdef_(das_base_ctdef),
       view_check_exprs_(alloc),
       is_primary_index_(false),

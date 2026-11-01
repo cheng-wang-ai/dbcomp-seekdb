@@ -139,6 +139,11 @@ ObSQLSessionInfo::ObSQLSessionInfo() :
       pl_query_sender_(NULL),
       pl_ps_protocol_(false),
       inner_conn_(NULL),
+      ai_column_publish_mode_(false),
+      ai_column_retry_column_id_(OB_INVALID_ID),
+      ai_column_target_table_id_(OB_INVALID_ID),
+      ai_column_bound_query_ctx_(nullptr),
+      ai_column_completion_instruction_(),
       enable_role_array_(),
       in_definer_named_proc_(false),
       priv_user_id_(OB_INVALID_ID),
@@ -287,6 +292,11 @@ void ObSQLSessionInfo::reset(bool skip_sys_var)
       pl_cursor_cache_.reset();
     }
     inner_conn_ = NULL;
+    ai_column_publish_mode_ = false;
+    ai_column_retry_column_id_ = OB_INVALID_ID;
+    ai_column_target_table_id_ = OB_INVALID_ID;
+    ai_column_bound_query_ctx_ = nullptr;
+    ai_column_completion_instruction_.reset();
     session_stat_.reset();
     cached_schema_guard_info_.reset();
     enable_role_array_.reset();

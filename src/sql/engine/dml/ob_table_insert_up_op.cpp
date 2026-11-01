@@ -386,6 +386,8 @@ int ObTableInsertUpOp::do_insert_up_cache()
       ObChunkDatumStore::StoredRow *upd_new_row = NULL;
       const ObChunkDatumStore::StoredRow *upd_old_row = constraint_values.at(0).current_datum_row_;
       ObDMLModifyRowNode modify_row(this, &upd_ctdef, &upd_rtdef, ObDmlEventType::DE_UPDATING);
+      int64_t ai_task_checkpoint = 0;
+      int64_t ai_delete_checkpoint = 0;
       audit_record.insert_update_or_replace_duplicate_row_count_++;
       clear_evaluated_flag();
       found_rows++;
@@ -401,9 +403,13 @@ int ObTableInsertUpOp::do_insert_up_cache()
                                                                 ins_ctdef.das_base_ctdef_,
                                                                 ins_ctdef.trig_ctdef_,
                                                                 ins_rtdef.trig_rtdef_))) {
+      } else if (FALSE_IT(ai_task_checkpoint = ai_column_tasks_.count())) {
+      } else if (FALSE_IT(ai_delete_checkpoint = ai_column_deletes_.count())) {
       } else if (OB_FAIL(ObDMLService::process_update_row(upd_ctdef, upd_rtdef, is_skipped, *this))) {
       } else if (upd_ctdef.is_table_without_pk_ &&
           OB_FAIL(set_heap_table_new_pk(upd_ctdef, upd_rtdef))) {
+      } else if (OB_FAIL(ObAiColumnDmlHandle::finalize_update_rowkey(
+          *this, upd_ctdef, ai_task_checkpoint, ai_delete_checkpoint))) {
       } else if (OB_FAIL(conflict_checker_.convert_exprs_to_stored_row(get_primary_table_upd_new_row(),
                                                                        upd_new_row))) {
       } else if (OB_FAIL(calc_auto_increment(upd_ctdef))) {
@@ -541,6 +547,7 @@ int ObTableInsertUpOp::try_insert_row(bool &is_skipped)
     ObInsRtDef &ins_rtdef = insert_up_rtdef.ins_rtdef_;
     ObDASTabletLoc *tablet_loc = nullptr;
     ObDMLModifyRowNode modify_row(this, const_cast<ObInsCtDef *>(&ins_ctdef), &ins_rtdef, ObDmlEventType::DE_INSERTING);
+    const int64_t ai_task_checkpoint = ai_column_tasks_.count();
     ++ins_rtdef.cur_row_num_;
     if (OB_FAIL(ObDMLService::process_insert_row(ins_ctdef, ins_rtdef, *this, is_skipped))) {
     } else if (OB_UNLIKELY(is_skipped)) {
@@ -548,6 +555,8 @@ int ObTableInsertUpOp::try_insert_row(bool &is_skipped)
     } else if (OB_FAIL(calc_insert_tablet_loc(ins_ctdef, ins_rtdef, tablet_loc))) {
     } else if (ins_ctdef.is_table_without_pk_ &&
         OB_FAIL(ObDMLService::set_heap_table_hidden_pk(ins_ctdef, tablet_loc->tablet_id_, eval_ctx_))) {
+    } else if (OB_FAIL(ObAiColumnDmlHandle::rebind_insert_rowkey(
+        *this, ins_ctdef, ai_task_checkpoint))) {
     } else if (OB_FAIL(insert_row_to_das(ins_ctdef, ins_rtdef, tablet_loc, modify_row))) {
     } else if (need_after_row_process(ins_ctdef) && OB_FAIL(dml_modify_rows_.push_back(modify_row))) {
     } 
@@ -865,12 +874,15 @@ int ObTableInsertUpOp::do_insert_up()
     int64_t insert_rows = 0;
     bool has_record_last_insert_id = false;
     transaction::ObTxSEQ savepoint_no;
+    const int64_t ai_task_checkpoint = ai_column_tasks_.count();
+    const int64_t ai_delete_checkpoint = ai_column_deletes_.count();
     // must set conflict_row fetch flag
     add_need_conflict_result_flag();
     if (OB_FAIL(ObSqlTransControl::create_anonymous_savepoint(ctx_, savepoint_no))) {
     } else if (OB_FAIL(load_batch_insert_up_rows(is_iter_end, insert_rows))) {
     } else if (OB_FAIL(post_all_try_insert_das_task(dml_rtctx_))) {
     } else if (!check_is_duplicated() && OB_FAIL(ObDMLService::handle_after_row_processing(this, &dml_modify_rows_))) {
+    } else if (!check_is_duplicated() && OB_FAIL(ObAiColumnDmlHandle::flush(*this))) {
     } else if (!check_is_duplicated()) {
       insert_rows_ += insert_rows;
       guarantee_session_last_insert_id();
@@ -879,11 +891,14 @@ int ObTableInsertUpOp::do_insert_up()
     } else if (OB_FAIL(fetch_conflict_rowkey(insert_up_row_store_.get_row_cnt()))) {
     } else if (OB_FAIL(reset_das_env())) {
     } else if (OB_FAIL(rollback_savepoint(savepoint_no))) {
+    } else if (FALSE_IT(ObAiColumnDmlHandle::rollback_to(
+        *this, ai_task_checkpoint, ai_delete_checkpoint))) {
     } else if (OB_FAIL(conflict_checker_.do_lookup_and_build_base_map(insert_up_row_store_.get_row_cnt()))) {
     } else if (OB_FAIL(do_insert_up_cache())) {
     } else if (!is_ignore_ && OB_FAIL(prepare_final_insert_up_task())) {
     } else if (OB_FAIL(post_all_dml_das_task(upd_rtctx_))) {
     } else if (OB_FAIL(ObDMLService::handle_after_row_processing(this, &dml_modify_rows_))) {
+    } else if (OB_FAIL(ObAiColumnDmlHandle::flush(*this))) {
     }
     if (OB_SUCC(ret) && !is_iter_end) {
       // Only need to do reuse if there is a next batch, if there is no next batch, memory will be released in close and destroy

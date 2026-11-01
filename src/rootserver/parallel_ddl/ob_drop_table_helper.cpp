@@ -19,12 +19,16 @@
 
 #include "rootserver/ob_snapshot_info_manager.h"
 #include "rootserver/ob_tablet_drop.h"
+#include "rootserver/ob_ai_column_ddl_helper.h"
+#include "query/vector/ob_vector_index_util.h"
 #include "share/autoincrement/ob_i_tablet_autoincrement_admin.h"
 #include "share/ob_autoincrement_service.h"
 #include "share/ob_rpc_struct.h"
 #include "share/rc/ob_server_runtime.h"
 #include "share/schema/ob_schema_service.h"
 #include "share/schema/ob_table_sql_service.h"
+#include "share/schema/ob_trigger_sql_service.h"
+#include "share/schema/ob_priv_sql_service.h"
 #include "storage/tablelock/ob_lock_inner_connection_util.h"
 
 using namespace oceanbase::rootserver;
@@ -1151,6 +1155,8 @@ int ObDropTableHelper::drop_table_(const ObTableSchema &table_schema, const ObSt
                        false/*is_force_drop_lonely_lob_aux_table*/,
                        NULL/*schema_guard*/,
                        &drop_table_ids_))) {
+    } else if (OB_FAIL(AiColumnDDLHelper::persist_drop(
+                   allocator_, get_trans_(), table_schema, new_schema_version, false))) {
     } else if (OB_FAIL(ddl_operator.sync_version_for_cascade_table(table_schema.get_depend_table_ids(), get_trans_()))) {
     } else if (OB_FAIL(sync_version_for_cascade_mock_fk_parent_table_(table_schema.get_depend_mock_fk_parent_table_ids()))) {
     }
@@ -1227,6 +1233,8 @@ int ObDropTableHelper::drop_table_to_recyclebin_(const ObTableSchema &table_sche
                            new_table_schema,
                            OB_DDL_DROP_TABLE_TO_RECYCLEBIN,
                            ddl_stmt_str))) {
+        } else if (OB_FAIL(AiColumnDDLHelper::persist_drop(
+                       allocator_, get_trans_(), table_schema, new_schema_version, true))) {
         }
       }
     }

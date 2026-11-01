@@ -85,6 +85,7 @@ public:
       ObReducedVisibleColSet &reduced_visible_col_set,
       ObReducedVisibleColSet &drop_column_names_set);
   int resolve_alter_table_force(const ParseNode &node);
+  int resolve_retry_ai_column(const ParseNode &node);
   int resolve_drop_unused_columns(const ParseNode &node);
   int resolve_rename_column(const ParseNode &node);
   int fill_table_option(const share::schema::ObTableSchema *table_schema);
@@ -213,6 +214,7 @@ private:
   int64_t modify_constraint_times_;
   bool add_not_null_constraint_;
   int64_t add_column_cnt_;
+  uint64_t next_add_column_placeholder_id_;
   DISALLOW_COPY_AND_ASSIGN(ObAlterTableResolver);
 };
 

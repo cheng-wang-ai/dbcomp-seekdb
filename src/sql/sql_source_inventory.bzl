@@ -146,6 +146,7 @@ SQL_UNITY_GROUPS = [
         name = "ob_sql_engine_0",
         language = "c++",
         srcs = [
+            "src/sql/engine/ob_ai_column_strict_check.cpp",
             "src/sql/engine/ob_des_exec_context.cpp",
             "src/sql/engine/ob_exec_context.cpp",
             "src/sql/engine/ob_exec_feedback_info.cpp",
@@ -303,6 +304,7 @@ SQL_UNITY_GROUPS = [
         name = "ob_sql_engine_cmd_1",
         language = "c++",
         srcs = [
+            "src/sql/engine/cmd/ob_ai_column_retry_utils.cpp",
             "src/sql/engine/cmd/ob_table_executor.cpp",
             "src/sql/engine/cmd/ob_tcl_executor.cpp",
             "src/sql/engine/cmd/ob_trigger_executor.cpp",
@@ -320,6 +322,7 @@ SQL_UNITY_GROUPS = [
         name = "ob_sql_engine_dml_0",
         language = "c++",
         srcs = [
+            "src/sql/engine/dml/ob_ai_column_dml_handle.cpp",
             "src/sql/engine/dml/ob_conflict_checker.cpp",
             "src/sql/engine/dml/ob_dml_ctx_define.cpp",
             "src/sql/engine/dml/ob_dml_service.cpp",

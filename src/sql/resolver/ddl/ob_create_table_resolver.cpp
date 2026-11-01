@@ -670,6 +670,9 @@ int ObCreateTableResolver::resolve_table_elements(const ParseNode *node,
     }
 
     int64_t resolved_cols_count = resolved_cols.count();
+    if (OB_SUCC(ret) && OB_FAIL(resolved_cols.reserve(
+            resolved_cols_count + node->num_child_ * 3))) {
+    }
     // Second pass traversal, use resolved_cols to parse out all column schema and save to table_schema
     // And parse index etc
     for (int32_t i = 0, ele_pos = 0; OB_SUCC(ret) && i < node->num_child_; ++i) {
@@ -686,6 +689,8 @@ int ObCreateTableResolver::resolve_table_elements(const ParseNode *node,
         if (OB_SUCC(ret)) {
           ObColumnSchemaV2 &column = resolved_cols.at(ele_pos);
           ObColumnResolveStat stat;
+          ObAiColumnDDLArg ai_arg;
+          const bool is_ai_column = AI_COLUMN_DEFINITION_NUM_CHILD == element->num_child_;
           common::ObString pk_name;
           // ele_pos + 1, points to the next column_schema
           ++ele_pos;
@@ -695,7 +700,21 @@ int ObCreateTableResolver::resolve_table_elements(const ParseNode *node,
                                                 table_schema,
                                                 false,
                                                 is_create_table_as))) {
-          } else if (OB_FAIL(check_default_value(column.get_cur_default_value(),
+          }
+          if (OB_SUCC(ret) && is_ai_column) {
+            ObSEArray<ObColumnSchemaV2 *, SEARRAY_INIT_NUM> resolved_col_ptrs;
+            for (int64_t j = 0; OB_SUCC(ret) && j < resolved_cols_count; ++j) {
+              if (OB_FAIL(resolved_col_ptrs.push_back(&resolved_cols.at(j)))) {
+              }
+            }
+            if (OB_SUCC(ret) && OB_FAIL(resolve_ai_column_arg(
+                    *element, table_schema, resolved_col_ptrs, column, ai_arg))) {
+            } else if (OB_SUCC(ret) && OB_FAIL(append_ai_column_companions(
+                    column, ai_arg, resolved_cols))) {
+            }
+          }
+          if (OB_SUCC(ret) && !is_ai_column
+              && OB_FAIL(check_default_value(column.get_cur_default_value(),
                                           session_info_->get_tz_info_wrap(),
                                           NULL,
                                           *allocator_,
@@ -709,7 +728,9 @@ int ObCreateTableResolver::resolve_table_elements(const ParseNode *node,
                                           params_.srs_provider_,
                                           params_.lob_read_service_,
                                           NULL == element->children_[1]))) {
-          } else if (column.is_string_type() || is_lob_storage(column.get_data_type())) {
+          }
+          if (OB_SUCC(ret)
+              && (column.is_string_type() || is_lob_storage(column.get_data_type()))) {
             int64_t length = 0;
             if (OB_FAIL(column.get_byte_length(length, false))) {
             } else if (ob_is_string_tc(column.get_data_type()) && length > OB_MAX_VARCHAR_LENGTH) {
@@ -840,6 +861,8 @@ int ObCreateTableResolver::resolve_table_elements(const ParseNode *node,
 
           if (OB_SUCC(ret)) {
             if (OB_FAIL(stats.push_back(stat))) {
+            } else if (is_ai_column
+                       && OB_FAIL(create_table_stmt->get_create_table_arg().ai_column_args_.push_back(ai_arg))) {
             }
           }
         }
@@ -949,6 +972,48 @@ int ObCreateTableResolver::resolve_table_elements(const ParseNode *node,
       // todo@lanyi This function should be placed in a separate document
       } else if (OB_FAIL(resolve_primary_key_node_in_heap_table(primary_node_in_heap_table, stats, resolved_cols))) {
       }
+    }
+  }
+  return ret;
+}
+
+int ObCreateTableResolver::append_ai_column_companions(
+    ObColumnSchemaV2 &result_column,
+    ObAiColumnDDLArg &arg,
+    ObSEArray<ObColumnSchemaV2, SEARRAY_INIT_NUM> &resolved_cols)
+{
+  int ret = OB_SUCCESS;
+  ObColumnSchemaV2 state_column;
+  ObColumnSchemaV2 request_column;
+  ObColumnSchemaV2 result_spec_column;
+  ObSqlString state_name;
+  ObSqlString request_name;
+  ObSqlString result_spec_name;
+  const uint64_t result_id = result_column.get_column_id();
+  const uint64_t state_id = gen_column_id();
+  const uint64_t request_id = gen_column_id();
+  const uint64_t result_spec_id = gen_column_id();
+  if (OB_FAIL(state_name.assign_fmt("__ai_state_%lu", result_id))) {
+  } else if (OB_FAIL(request_name.assign_fmt("__ai_request_%lu", result_id))) {
+  } else if (OB_FAIL(result_spec_name.assign_fmt("__ai_spec_%lu", result_id))) {
+  } else if (OB_FAIL(build_ai_companion_column(
+                 state_name.string(), state_id, ObVarcharType, 16, state_column))) {
+  } else if (OB_FAIL(build_ai_companion_column(
+                 request_name.string(), request_id, ObVarcharType, 64, request_column))) {
+  } else if (OB_FAIL(build_ai_companion_column(
+                 result_spec_name.string(), result_spec_id, ObIntType, 0, result_spec_column))) {
+  } else {
+    result_column.set_ai_state_column_id(state_id);
+    result_column.set_ai_request_column_id(request_id);
+    result_column.set_ai_result_spec_column_id(result_spec_id);
+    result_column.set_ai_definition_version(1);
+    result_column.set_ai_max_retries(arg.max_retries_);
+    arg.state_column_id_ = state_id;
+    arg.request_column_id_ = request_id;
+    arg.result_spec_column_id_ = result_spec_id;
+    if (OB_FAIL(resolved_cols.push_back(state_column))) {
+    } else if (OB_FAIL(resolved_cols.push_back(request_column))) {
+    } else if (OB_FAIL(resolved_cols.push_back(result_spec_column))) {
     }
   }
   return ret;

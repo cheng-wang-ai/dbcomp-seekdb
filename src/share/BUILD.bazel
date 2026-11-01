@@ -86,6 +86,8 @@ cc_library(
     hdrs = [
         "ai_service/ob_ai_model_info.h",
         "ai_service/ob_ai_service_struct.h",
+        "ai_service/ob_ai_column_struct.h",
+        "ai_service/ob_ai_column_proxy.h",
     ],
     deps = [
         ":schema_model_interface",

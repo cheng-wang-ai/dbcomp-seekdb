@@ -2161,6 +2161,92 @@ int ObDmlCgService::generate_dml_base_ctdef(ObLogDelUpd &op,
     if (OB_FAIL(convert_triggers(op, index_dml_info, dml_base_ctdef, dml_event))) {
     }
   }
+  if (OB_SUCC(ret) && index_dml_info.is_primary_index_) {
+    if (OB_FAIL(convert_ai_columns(op, index_dml_info, dml_base_ctdef))) {
+    }
+  }
+  return ret;
+}
+
+int ObDmlCgService::convert_ai_columns(ObLogDelUpd &log_op,
+                                       const IndexDMLInfo &dml_info,
+                                       ObDMLBaseCtDef &dml_ctdef)
+{
+  int ret = OB_SUCCESS;
+  ObLogPlan *log_plan = log_op.get_plan();
+  ObSchemaGetterGuard *schema_guard = nullptr;
+  const ObTableSchema *table_schema = nullptr;
+  if (OB_ISNULL(log_plan)
+      || OB_ISNULL(schema_guard = log_plan->get_optimizer_context().get_schema_guard())) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(schema_guard->get_table_schema(dml_info.ref_table_id_, table_schema))) {
+  } else if (OB_ISNULL(table_schema)) {
+    ret = OB_TABLE_NOT_EXIST;
+  } else {
+    const ObQueryCtx *query_ctx = log_plan->get_stmt()->get_query_ctx();
+    if (OB_NOT_NULL(query_ctx)) {
+      dml_ctdef.ai_publish_mode_ = query_ctx->is_ai_column_publish_mode(dml_info.ref_table_id_);
+      dml_ctdef.ai_retry_column_id_ =
+          query_ctx->get_ai_column_retry_column_id(dml_info.ref_table_id_);
+    }
+    int64_t ai_column_count = 0;
+    for (ObTableSchema::const_column_iterator iter = table_schema->column_begin();
+         iter != table_schema->column_end(); ++iter) {
+      if (OB_NOT_NULL(*iter) && (*iter)->is_ai_result_column()) {
+        ++ai_column_count;
+      }
+    }
+    dml_ctdef.ai_columns_.set_capacity(ai_column_count);
+    for (ObTableSchema::const_column_iterator iter = table_schema->column_begin();
+         OB_SUCC(ret) && iter != table_schema->column_end(); ++iter) {
+      const ObColumnSchemaV2 *column = *iter;
+      if (OB_NOT_NULL(column) && column->is_ai_result_column()) {
+        ObAiColumnDmlCtDef ai_column;
+        ai_column.result_column_id_ = column->get_column_id();
+        ai_column.state_column_id_ = column->get_ai_state_column_id();
+        ai_column.request_column_id_ = column->get_ai_request_column_id();
+        ai_column.result_spec_column_id_ = column->get_ai_result_spec_column_id();
+        ai_column.definition_version_ = column->get_ai_definition_version();
+        ai_column.max_retries_ = column->get_ai_max_retries();
+        if (OB_UNLIKELY(OB_INVALID_ID == ai_column.state_column_id_
+                        || OB_INVALID_ID == ai_column.request_column_id_
+                        || OB_INVALID_ID == ai_column.result_spec_column_id_
+                        || ai_column.definition_version_ <= 0
+                        || ai_column.max_retries_ < 0)) {
+          ret = OB_ERR_UNEXPECTED;
+          LOG_WARN("invalid ai column schema metadata", K(ret), KPC(column));
+        } else if (OB_FAIL(column->get_cascaded_column_ids(ai_column.dependency_column_ids_))) {
+          LOG_WARN("get ai column dependencies failed", K(ret), KPC(column));
+        } else if (OB_FAIL(dml_ctdef.ai_columns_.push_back(ai_column))) {
+          LOG_WARN("add ai column ctdef failed", K(ret), K(ai_column));
+        }
+      }
+    }
+    if (OB_SUCC(ret) && ai_column_count > 0) {
+      ObSEArray<uint64_t, 4> rowkey_column_ids;
+      if (OB_FAIL(table_schema->get_rowkey_column_ids(rowkey_column_ids))) {
+        LOG_WARN("get ai table rowkey columns failed", K(ret), K(dml_info.ref_table_id_));
+      } else {
+        dml_ctdef.ai_rowkey_columns_.set_capacity(rowkey_column_ids.count());
+        for (int64_t i = 0; OB_SUCC(ret) && i < rowkey_column_ids.count(); ++i) {
+          const ObColumnSchemaV2 *rowkey_column = table_schema->get_column_schema(rowkey_column_ids.at(i));
+          ObAiColumnRowkeyCtDef rowkey_ctdef;
+          if (OB_ISNULL(rowkey_column)) {
+            ret = OB_ERR_UNEXPECTED;
+          } else {
+            rowkey_ctdef.column_id_ = rowkey_column->get_column_id();
+            rowkey_ctdef.column_type_ = rowkey_column->get_data_type();
+            rowkey_ctdef.column_collation_ = rowkey_column->get_collation_type();
+            if (OB_FAIL(ob_write_string(cg_.phy_plan_->get_allocator(),
+                                        rowkey_column->get_column_name_str(),
+                                        rowkey_ctdef.column_name_))) {
+            } else if (OB_FAIL(dml_ctdef.ai_rowkey_columns_.push_back(rowkey_ctdef))) {
+            }
+          }
+        }
+      }
+    }
+  }
   return ret;
 }
 

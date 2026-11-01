@@ -18,6 +18,7 @@
 #include "ob_expr_ai_complete.h"
 #include "query/ai/ob_ai_endpoint_resolver.h"
 #include "share/rc/ob_server_runtime.h"
+#include "sql/session/ob_sql_session_info.h"
 
 using namespace oceanbase::common;
 using namespace oceanbase::sql;
@@ -176,7 +177,14 @@ int ObExprAIComplete::eval_ai_complete(const ObExpr &expr,
     } else {
       ObAIFuncModel model(temp_allocator, *info, *endpoint_info);
       ObString result;
-      if (OB_FAIL(model.call_completion(prompt, config, result))) {
+      ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+      const bool ai_column_mode = OB_NOT_NULL(session)
+          && session->is_ai_column_completion_mode();
+      const ObString system_instruction = ai_column_mode
+          ? session->get_ai_column_completion_instruction()
+          : ObString();
+      if (OB_FAIL(model.call_completion(
+              prompt, config, result, system_instruction, ai_column_mode))) {
       } else if (OB_FAIL(ObAIFuncUtils::set_string_result(expr, ctx, res, result))) {
       }
     }

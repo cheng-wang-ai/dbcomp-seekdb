@@ -185,6 +185,21 @@ OB_SERIALIZE_MEMBER(ColumnContent,
                     is_predicate_column_,
                     srs_id_);
 
+OB_SERIALIZE_MEMBER(ObAiColumnDmlCtDef,
+                    result_column_id_,
+                    state_column_id_,
+                    request_column_id_,
+                    result_spec_column_id_,
+                    definition_version_,
+                    max_retries_,
+                    dependency_column_ids_);
+
+OB_SERIALIZE_MEMBER(ObAiColumnRowkeyCtDef,
+                    column_id_,
+                    column_name_,
+                    column_type_,
+                    column_collation_);
+
 
 
 
@@ -201,7 +216,11 @@ OB_SERIALIZE_MEMBER(ObDMLBaseCtDef,
                     is_table_without_pk_, // FARM COMPAT WHITELIST, renamed
                     reserved_advanced_trigger_,
                     trans_info_expr_,
-                    is_vec_hnsw_index_vid_opt_);
+                    is_vec_hnsw_index_vid_opt_,
+                    ai_columns_,
+                    ai_rowkey_columns_,
+                    ai_publish_mode_,
+                    ai_retry_column_id_);
 
 OB_SERIALIZE_MEMBER(ObMultiInsCtDef,
                     calc_part_id_expr_,

@@ -98,6 +98,7 @@ class ObSQLSessionInfo;
 class ObPieceCache;
 class ObIQueryResultSender;
 class ObPlanItemMgr;
+struct ObQueryCtx;
 
 class SessionInfoKey
 {
@@ -185,6 +186,60 @@ class ObSQLSessionInfo: public common::ObVersionProvider, public ObBasicSessionI
   OB_UNIS_VERSION(1);
 public:
   friend class LinkExecCtxGuard;
+  class AiColumnDmlModeGuard
+  {
+  public:
+    AiColumnDmlModeGuard(ObSQLSessionInfo &session,
+                         const bool publish_mode,
+                         const uint64_t retry_column_id = OB_INVALID_ID,
+                         const uint64_t target_table_id = OB_INVALID_ID)
+      : session_(session),
+        old_publish_mode_(session.ai_column_publish_mode_),
+        old_retry_column_id_(session.ai_column_retry_column_id_),
+        old_target_table_id_(session.ai_column_target_table_id_),
+        old_bound_query_ctx_(session.ai_column_bound_query_ctx_)
+    {
+      session_.ai_column_publish_mode_ = publish_mode;
+      session_.ai_column_retry_column_id_ = retry_column_id;
+      session_.ai_column_target_table_id_ = target_table_id;
+      session_.ai_column_bound_query_ctx_ = nullptr;
+    }
+    ~AiColumnDmlModeGuard()
+    {
+      session_.ai_column_publish_mode_ = old_publish_mode_;
+      session_.ai_column_retry_column_id_ = old_retry_column_id_;
+      session_.ai_column_target_table_id_ = old_target_table_id_;
+      session_.ai_column_bound_query_ctx_ = old_bound_query_ctx_;
+    }
+    AiColumnDmlModeGuard(const AiColumnDmlModeGuard &) = delete;
+    AiColumnDmlModeGuard &operator=(const AiColumnDmlModeGuard &) = delete;
+  private:
+    ObSQLSessionInfo &session_;
+    bool old_publish_mode_;
+    uint64_t old_retry_column_id_;
+    uint64_t old_target_table_id_;
+    const ObQueryCtx *old_bound_query_ctx_;
+  };
+  class AiColumnCompletionInstructionGuard
+  {
+  public:
+    AiColumnCompletionInstructionGuard(ObSQLSessionInfo &session,
+                                       const common::ObString &system_instruction)
+      : session_(session),
+        old_instruction_(session.ai_column_completion_instruction_)
+    {
+      session_.ai_column_completion_instruction_ = system_instruction;
+    }
+    ~AiColumnCompletionInstructionGuard()
+    {
+      session_.ai_column_completion_instruction_ = old_instruction_;
+    }
+    AiColumnCompletionInstructionGuard(const AiColumnCompletionInstructionGuard &) = delete;
+    AiColumnCompletionInstructionGuard &operator=(const AiColumnCompletionInstructionGuard &) = delete;
+  private:
+    ObSQLSessionInfo &session_;
+    common::ObString old_instruction_;
+  };
   // notice!!! register exec ctx to session for later access
   // used for temp session, such as session for rpc processor, px worker, das processor, etc
   // not used for main session
@@ -594,6 +649,25 @@ public:
   {
     inner_conn_ = inner_conn;
   }
+  bool is_ai_column_publish_mode() const { return ai_column_publish_mode_; }
+  uint64_t get_ai_column_retry_column_id() const { return ai_column_retry_column_id_; }
+  uint64_t get_ai_column_target_table_id() const { return ai_column_target_table_id_; }
+  bool try_bind_ai_column_dml_query(const ObQueryCtx *query_ctx, const uint64_t table_id)
+  {
+    bool bound = false;
+    if (OB_NOT_NULL(query_ctx) && OB_INVALID_ID != table_id
+        && table_id == ai_column_target_table_id_) {
+      if (OB_ISNULL(ai_column_bound_query_ctx_)) {
+        ai_column_bound_query_ctx_ = query_ctx;
+      }
+      bound = ai_column_bound_query_ctx_ == query_ctx;
+    }
+    return bound;
+  }
+  const common::ObString &get_ai_column_completion_instruction() const
+  { return ai_column_completion_instruction_; }
+  bool is_ai_column_completion_mode() const
+  { return !ai_column_completion_instruction_.empty(); }
 
   // show trace
 
@@ -970,6 +1044,13 @@ private:
   bool pl_ps_protocol_; // send query result use this protocol
 
   common::sqlclient::ObISQLConnection *inner_conn_;
+  // Private execution modes entered only by trusted in-process workers/executors.
+  // They are deliberately not backed by SQL hints or user-visible session variables.
+  bool ai_column_publish_mode_;
+  uint64_t ai_column_retry_column_id_;
+  uint64_t ai_column_target_table_id_;
+  const ObQueryCtx *ai_column_bound_query_ctx_;
+  common::ObString ai_column_completion_instruction_;
 
   ObSessionStat session_stat_;
 

@@ -5747,7 +5747,17 @@ int ObStaticEngineCG::set_properties_post(const ObLogPlan &log_plan, ObPhysicalP
              || OB_ISNULL(exec_ctx->get_stmt_factory()->get_query_ctx())) {
     ret = OB_ERR_UNEXPECTED;
   } else {
-    ret = phy_plan.set_params_info(*(log_plan.get_optimizer_context().get_params()));
+    if (OB_FAIL(phy_plan.set_params_info(*(log_plan.get_optimizer_context().get_params())))) {
+    } else if (OB_FAIL(phy_plan.set_ai_column_strict_checks(
+            log_plan.get_stmt()->get_query_ctx()->get_ai_column_strict_checks()))) {
+      LOG_WARN("set ai column strict checks failed", K(ret));
+    } else {
+      const ObQueryCtx *query_ctx = log_plan.get_stmt()->get_query_ctx();
+      phy_plan.set_ai_column_dml_mode(
+          query_ctx->is_ai_column_publish_mode(query_ctx->get_ai_column_target_table_id()),
+          query_ctx->get_ai_column_target_table_id(),
+          query_ctx->get_ai_column_retry_column_id(query_ctx->get_ai_column_target_table_id()));
+    }
   }
 
   if (OB_SUCC(ret)) {

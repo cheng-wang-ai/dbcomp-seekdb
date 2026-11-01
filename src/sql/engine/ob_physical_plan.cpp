@@ -43,6 +43,10 @@ ObPhysicalPlan::ObPhysicalPlan(MemoryContext &mem_context /* = CURRENT_CONTEXT *
     autoinc_params_(allocator_),
     stmt_need_privs_(allocator_),
     vars_(allocator_),
+    ai_column_strict_checks_(allocator_),
+    ai_column_publish_mode_(false),
+    ai_column_target_table_id_(OB_INVALID_ID),
+    ai_column_retry_column_id_(OB_INVALID_ID),
     sql_expression_factory_(allocator_),
     expr_op_factory_(allocator_),
     literal_stmt_type_(stmt::T_NONE),
@@ -132,6 +136,10 @@ void ObPhysicalPlan::reset()
   autoinc_params_.reset();
   stmt_need_privs_.reset();
   vars_.reset();
+  ai_column_strict_checks_.reset();
+  ai_column_publish_mode_ = false;
+  ai_column_target_table_id_ = OB_INVALID_ID;
+  ai_column_retry_column_id_ = OB_INVALID_ID;
   sql_expression_factory_.destroy();
   expr_op_factory_.destroy();
   literal_stmt_type_ = stmt::T_NONE;
@@ -217,6 +225,22 @@ int ObPhysicalPlan::set_vars(const common::ObIArray<ObVarInfo> &vars)
     ObVarInfo clone_var_info;
     if (OB_FAIL(var_info.deep_copy(allocator_, clone_var_info))) {
     } else if (OB_FAIL(vars_.push_back(clone_var_info))) {
+    }
+  }
+  return ret;
+}
+
+int ObPhysicalPlan::set_ai_column_strict_checks(
+    const common::ObIArray<ObAiColumnStrictCheck> &checks)
+{
+  int ret = OB_SUCCESS;
+  ai_column_strict_checks_.reset();
+  if (!checks.empty() && OB_FAIL(ai_column_strict_checks_.reserve(checks.count()))) {
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < checks.count(); ++i) {
+    if (!checks.at(i).is_valid()) {
+      ret = OB_INVALID_ARGUMENT;
+    } else if (OB_FAIL(ai_column_strict_checks_.push_back(checks.at(i)))) {
     }
   }
   return ret;
@@ -649,7 +673,11 @@ OB_SERIALIZE_MEMBER(ObPhysicalPlan,
                     need_switch_to_table_lock_worker_,
                     data_complement_gen_doc_id_,
                     px_parallel_rule_,
-                    px_worker_share_plan_enabled_);
+                    px_worker_share_plan_enabled_,
+                    ai_column_strict_checks_,
+                    ai_column_publish_mode_,
+                    ai_column_target_table_id_,
+                    ai_column_retry_column_id_);
 
 int ObPhysicalPlan::set_table_locations(const ObTablePartitionInfoArray &infos,
                                         ObSchemaGetterGuard &schema_guard)

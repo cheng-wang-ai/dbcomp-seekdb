@@ -2447,6 +2447,35 @@ all_ai_model_endpoint_def = dict(
 def_table_schema(**all_ai_model_endpoint_def)
 
 
+all_ai_column_def = dict(
+    owner = 'seekdb',
+    table_name = '__all_ai_column',
+    table_id = '1131',
+    table_type = 'SYSTEM_TABLE',
+    gm_columns = ['gmt_create', 'gmt_modified'],
+    rowkey_columns = [('table_id', 'int'), ('column_id', 'int')],
+    is_cluster_private = False,
+    meta_record_in_sys = False,
+    normal_columns = [
+        ('column_name', 'varchar:OB_MAX_COLUMN_NAME_LENGTH', 'false'),
+        ('normalized_expr', 'longtext', 'false'),
+        ('dependency_column_ids', 'longtext', 'false'),
+        ('sync_mode', 'varchar:16', 'false', 'async'),
+        ('max_retries', 'int', 'false', 3),
+        ('state_column_id', 'int', 'false'),
+        ('request_column_id', 'int', 'false'),
+        ('result_spec_column_id', 'int', 'false'),
+        ('definition_version', 'int', 'false'),
+        ('result_type', 'int', 'false'),
+        ('vector_dim', 'int', 'false', 0),
+        ('schema_version', 'int', 'false')
+    ]
+)
+def_table_schema(**all_ai_column_def)
+def_table_schema(**gen_history_table_def(1132, all_ai_column_def))
+
+
+
 all_objauth_mysql_def = dict(
     owner = 'cjl476581',
     table_name     = '__all_objauth_mysql',
@@ -2466,6 +2495,34 @@ all_objauth_mysql_def = dict(
   )
 def_table_schema(**all_objauth_mysql_def)
 def_table_schema(**gen_history_table_def(1134, all_objauth_mysql_def))
+
+all_ai_column_task_def = dict(
+    owner = 'seekdb',
+    table_name = '__all_ai_column_task',
+    table_id = '1135',
+    table_type = 'SYSTEM_TABLE',
+    gm_columns = ['gmt_create', 'gmt_modified'],
+    rowkey_columns = [('request_id', 'varchar:64'), ('column_id', 'int')],
+    is_cluster_private = False,
+    meta_record_in_sys = False,
+    normal_columns = [
+        ('table_id', 'int', 'false'),
+        ('rowkey_hash', 'uint', 'false'),
+        ('rowkey_predicate', 'longtext', 'false'),
+        ('definition_version', 'int', 'false'),
+        ('state', 'int', 'false', 0),
+        ('retry_count', 'int', 'false', 0),
+        ('max_retries', 'int', 'false', 3),
+        ('eligible_ts', 'timestamp:6', 'false'),
+        ('lease_owner', 'varchar:128', 'true'),
+        ('lease_expire_ts', 'timestamp:6', 'true'),
+        ('staged_result', 'longtext', 'true'),
+        ('staged_is_null', 'bool', 'false', 0),
+        ('last_error', 'varchar:2048', 'true')
+    ]
+)
+def_table_schema(**all_ai_column_task_def)
+
 
 
 # Reserved position (placeholder before this line)
@@ -14416,6 +14473,22 @@ def_sys_index_table(
   index_type = 'INDEX_TYPE_NORMAL_LOCAL',
   keywords = all_def_keywords['__all_objauth_mysql'])
 
+
+def_sys_index_table(
+  index_name = 'idx_ai_column_eligible',
+  index_table_id = 102060,
+  index_columns = ['state', 'eligible_ts'],
+  index_using_type = 'USING_BTREE',
+  index_type = 'INDEX_TYPE_NORMAL_LOCAL',
+  keywords = all_def_keywords['__all_ai_column_task'])
+
+def_sys_index_table(
+  index_name = 'idx_ai_column_rowkey',
+  index_table_id = 102061,
+  index_columns = ['table_id', 'rowkey_hash'],
+  index_using_type = 'USING_BTREE',
+  index_type = 'INDEX_TYPE_NORMAL_LOCAL',
+  keywords = all_def_keywords['__all_ai_column_task'])
 
 # Reserved position (placeholder before this line)
 # Index table placeholder suggestion: based on the base table (data table) name for placeholder, other methods include: index name (index_name), index table name

@@ -314,6 +314,7 @@ int ObOllamaUtils::ObOllamaComplete::get_body(common::ObIAllocator &allocator,
     ObJsonObject *body_obj = nullptr;
     ObJsonString *model_str = nullptr;
     ObJsonString *content_str = nullptr;
+    ObJsonString *system_str = nullptr;
     ObJsonBoolean *stream = nullptr;
     if (OB_FAIL(ObAIFuncJsonUtils::get_json_object(allocator, body_obj))) {
     } else if (OB_FAIL(ObAIFuncJsonUtils::get_json_string(allocator, model, model_str))) {
@@ -321,6 +322,11 @@ int ObOllamaUtils::ObOllamaComplete::get_body(common::ObIAllocator &allocator,
     } else if (OB_FAIL(ObAIFuncJsonUtils::get_json_string(allocator, content, content_str))) {
     } else if (OB_FAIL(body_obj->add("prompt", content_str))) {
     } else if (OB_FAIL(ObAIFuncJsonUtils::compact_json_object(allocator, config, body_obj))) {
+    } else if (!prompt.empty()
+               && OB_FAIL(ObAIFuncJsonUtils::get_json_string(allocator, prompt, system_str))) {
+    } else if (OB_NOT_NULL(system_str) && OB_NOT_NULL(body_obj->get_value("system"))
+               && OB_FAIL(body_obj->remove("system"))) {
+    } else if (OB_NOT_NULL(system_str) && OB_FAIL(body_obj->add("system", system_str))) {
     } else if (OB_NOT_NULL(body_obj->get_value("stream")) && OB_FAIL(body_obj->remove("stream"))) {
     } else if (OB_FAIL(ObAIFuncJsonUtils::get_json_boolean(allocator, false, stream))) {
     } else if (OB_FAIL(body_obj->add("stream", stream))) {
@@ -1346,7 +1352,11 @@ int ObAIFuncUtils::get_ai_func_info(ObIAllocator &allocator, const ObString &mod
   return ret;
 }
 
-int ObAIFuncModel::call_completion(ObString &prompt, ObJsonObject *config, ObString &result)
+int ObAIFuncModel::call_completion(ObString &prompt,
+                                   ObJsonObject *config,
+                                   ObString &result,
+                                   const ObString &system_prompt,
+                                   const bool raw_content)
 {
   int ret = OB_SUCCESS;
   ObArray<ObString> headers;
@@ -1354,7 +1364,7 @@ int ObAIFuncModel::call_completion(ObString &prompt, ObJsonObject *config, ObStr
   ObJsonObject *response = nullptr;
   ObIJsonBase *result_base = nullptr;
   ObAIFuncIComplete *complete_provider = nullptr;
-  ObString prompt_str;
+  ObString prompt_str = system_prompt;
   ObString result_str;
   ObAIFuncClient client;
   ObString unencrypted_access_key;
@@ -1368,8 +1378,16 @@ int ObAIFuncModel::call_completion(ObString &prompt, ObJsonObject *config, ObStr
   } else if (OB_FAIL(complete_provider->get_body(*allocator_, request_model_name, prompt_str, prompt, config, body))) {
   } else if (OB_FAIL(client.send_post(*allocator_, endpoint_info_.get_url(), headers, body, response))) {
   } else if (OB_FAIL(complete_provider->parse_output(*allocator_, response, result_base))) {
+  } else if (raw_content && ObJsonNodeType::J_STRING == result_base->json_type()) {
+    if (result_base->get_data_length() > INT32_MAX) {
+      ret = OB_SIZE_OVERFLOW;
+    } else {
+      result_str.assign_ptr(result_base->get_data(),
+                            static_cast<int32_t>(result_base->get_data_length()));
+    }
   } else if (OB_FAIL(ObAIFuncJsonUtils::print_json_to_str(*allocator_, result_base, result_str))) {
-  } else {
+  }
+  if (OB_SUCC(ret)) {
     result = result_str;
   }
   if (ret == OB_INVALID_DATA) {
@@ -1386,7 +1404,11 @@ int ObAIFuncModel::call_completion(ObString &prompt, ObJsonObject *config, ObStr
   return ret;
 }
 
-int ObAIFuncModel::call_completion_vector(ObArray<ObString> &prompts, ObJsonObject *config, ObArray<ObString> &results)
+int ObAIFuncModel::call_completion_vector(ObArray<ObString> &prompts,
+                                          ObJsonObject *config,
+                                          ObArray<ObString> &results,
+                                          const ObString &system_prompt,
+                                          const bool raw_content)
 {
   int ret = OB_SUCCESS;
   ObArray<ObString> headers;
@@ -1395,7 +1417,7 @@ int ObAIFuncModel::call_completion_vector(ObArray<ObString> &prompts, ObJsonObje
   ObArray<ObJsonObject *> response_array;
   ObIJsonBase *result_base = nullptr;
   ObAIFuncIComplete *complete_provider = nullptr;
-  ObString prompt_str;
+  ObString prompt_str = system_prompt;
   ObString result_str;
   ObAIFuncClient client;
   ObString unencrypted_access_key;
@@ -1421,10 +1443,20 @@ int ObAIFuncModel::call_completion_vector(ObArray<ObString> &prompts, ObJsonObje
     for (int i = 0; OB_SUCC(ret) && i < response_array.count(); i++) {
       ObJsonObject *response = response_array[i];
       ObStringBuffer result_buf(allocator_);
+      result_str.reset();
       if (OB_FAIL(complete_provider->parse_output(*allocator_, response, result_base))) {
+      } else if (raw_content && ObJsonNodeType::J_STRING == result_base->json_type()) {
+        if (result_base->get_data_length() > INT32_MAX) {
+          ret = OB_SIZE_OVERFLOW;
+        } else {
+          result_str.assign_ptr(result_base->get_data(),
+                                static_cast<int32_t>(result_base->get_data_length()));
+        }
       } else if (OB_FAIL(result_base->print(result_buf, 0))) {
       } else {
-        results.push_back(result_buf.string());
+        result_str = result_buf.string();
+      }
+      if (OB_SUCC(ret) && OB_FAIL(results.push_back(result_str))) {
       }
     }
   }

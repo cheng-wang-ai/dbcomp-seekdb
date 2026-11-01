@@ -30,6 +30,7 @@
 #include "sql/monitor/ob_sql_stat_record.h"
 #include "query/optimizer/ob_optimizer_location_defs.h"
 #include "query/optimizer/stat/ob_opt_ds_stat.h"
+#include "sql/engine/ob_ai_column_strict_check.h"
 
 namespace oceanbase
 {
@@ -585,7 +586,11 @@ public:
       injected_random_status_(false),
       ori_question_marks_count_(0),
       type_demotion_flag_(0),
-      has_hybrid_search_(false)
+      has_hybrid_search_(false),
+      ai_column_publish_mode_(false),
+      ai_column_target_table_id_(common::OB_INVALID_ID),
+      ai_column_retry_column_id_(common::OB_INVALID_ID),
+      ai_column_strict_checks_()
   {
   }
   TO_STRING_KV(N_PARAM_NUM, question_marks_count_,
@@ -629,6 +634,10 @@ public:
     filter_ds_stat_cache_.reuse();
     type_demotion_flag_ = 0;
     has_hybrid_search_ = false;
+    ai_column_publish_mode_ = false;
+    ai_column_target_table_id_ = common::OB_INVALID_ID;
+    ai_column_retry_column_id_ = common::OB_INVALID_ID;
+    ai_column_strict_checks_.reset();
   }
 
   int64_t get_new_stmt_id() { return stmt_count_++; }
@@ -666,6 +675,36 @@ public:
     question_marks_count_ = count;
   };
   bool has_hybrid_search() const { return has_hybrid_search_; }
+  int add_ai_column_strict_check(const ObAiColumnStrictCheck &check)
+  {
+    int ret = common::OB_SUCCESS;
+    bool found = false;
+    if (!check.is_valid()) {
+      ret = common::OB_INVALID_ARGUMENT;
+    }
+    for (int64_t i = 0; common::OB_SUCCESS == ret && !found
+         && i < ai_column_strict_checks_.count(); ++i) {
+      found = ai_column_strict_checks_.at(i) == check;
+    }
+    if (common::OB_SUCCESS == ret && !found) {
+      ret = ai_column_strict_checks_.push_back(check);
+    }
+    return ret;
+  }
+  const common::ObIArray<ObAiColumnStrictCheck> &get_ai_column_strict_checks() const
+  { return ai_column_strict_checks_; }
+  void set_ai_column_dml_mode(const bool publish_mode, const uint64_t target_table_id,
+                              const uint64_t retry_column_id)
+  {
+    ai_column_publish_mode_ = publish_mode;
+    ai_column_target_table_id_ = target_table_id;
+    ai_column_retry_column_id_ = retry_column_id;
+  }
+  bool is_ai_column_publish_mode(const uint64_t table_id) const
+  { return ai_column_publish_mode_ && ai_column_target_table_id_ == table_id; }
+  uint64_t get_ai_column_retry_column_id(const uint64_t table_id) const
+  { return ai_column_target_table_id_ == table_id ? ai_column_retry_column_id_ : common::OB_INVALID_ID; }
+  uint64_t get_ai_column_target_table_id() const { return ai_column_target_table_id_; }
 
 public:
   static const int64_t CALCULABLE_EXPR_NUM = 1;
@@ -739,6 +778,11 @@ public:
     };
   };
   bool has_hybrid_search_;
+  bool ai_column_publish_mode_;
+  uint64_t ai_column_target_table_id_;
+  uint64_t ai_column_retry_column_id_;
+  common::ObSEArray<ObAiColumnStrictCheck, 4, common::ModulePageAllocator, true>
+      ai_column_strict_checks_;
 };
 
 } /* ns sql*/

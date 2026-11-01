@@ -1014,6 +1014,8 @@ int ObInsertResolver::resolve_column_ref_expr(const ObQualifiedName &q_name, ObR
       // related issue: 
     }
   }
+  if (OB_SUCC(ret) && OB_FAIL(collect_ai_column_strict_check(real_ref_expr))) {
+  }
   return ret;
 }
 

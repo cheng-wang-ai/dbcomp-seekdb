@@ -729,6 +729,8 @@ int ObSchemaServiceSQLImpl::get_not_core_table_schemas(
     for (int64_t i = 0; OB_SUCC(ret) && i < not_core_schemas.count(); ++i) {
       if (OB_ISNULL(not_core_schemas.at(i))) {
         ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(fetch_ai_column_dependencies(
+                     schema_status, schema_version, sql_client, *not_core_schemas.at(i)))) {
       } else if (OB_FAIL(ObSchemaRetrieveUtils::cascaded_generated_column(*not_core_schemas.at(i)))) {
       }
     }
@@ -4082,6 +4084,8 @@ int ObSchemaServiceSQLImpl::get_not_core_table_schema(
                                       sql_client, allocator, table_schema))) {
   } else if (OB_FAIL(fetch_column_info(schema_status, table_id, schema_version,
                                        sql_client, table_schema))) {
+  } else if (OB_FAIL(fetch_ai_column_dependencies(
+                 schema_status, schema_version, sql_client, *table_schema))) {
   } else if (!is_schema_fetch_dependency
              && OB_FAIL(fetch_partition_info(schema_status, table_id, schema_version,
                                              sql_client, table_schema))) {
@@ -4166,6 +4170,116 @@ int ObSchemaServiceSQLImpl::fetch_column_info(const ObRefreshSchemaStatus &schem
       } else if (OB_UNLIKELY(NULL == (result = res.get_result()))) {
         ret = OB_ERR_UNEXPECTED;
       } else if (OB_FAIL(ObSchemaRetrieveUtils::retrieve_column_schema(check_deleted, *result, table_schema))) {
+      }
+    }
+  }
+  return ret;
+}
+
+int ObSchemaServiceSQLImpl::fetch_ai_column_dependencies(
+    const ObRefreshSchemaStatus &schema_status,
+    const int64_t schema_version,
+    ObISQLClient &sql_client,
+    ObTableSchema &table_schema)
+{
+  int ret = OB_SUCCESS;
+  bool has_ai_result_column = false;
+  for (ObTableSchema::const_column_iterator iter = table_schema.column_begin();
+       !has_ai_result_column && iter != table_schema.column_end(); ++iter) {
+    has_ai_result_column = OB_NOT_NULL(*iter) && (*iter)->is_ai_result_column();
+  }
+  if (GCTX.in_bootstrap_ || !has_ai_result_column) {
+  } else {
+    ObSqlString sql;
+    const int64_t snapshot_timestamp = schema_status.snapshot_timestamp_;
+    if (OB_FAIL(sql.assign_fmt(
+            "SELECT column_id,dependency_column_ids,state_column_id,request_column_id,"
+            "result_spec_column_id,definition_version,max_retries,is_deleted FROM "
+            "(SELECT column_id,dependency_column_ids,state_column_id,request_column_id,"
+            "result_spec_column_id,definition_version,max_retries,is_deleted,"
+            "ROW_NUMBER() OVER (PARTITION BY column_id ORDER BY schema_version DESC) rn "
+            "FROM __all_ai_column_history WHERE table_id=%lu AND schema_version<=%ld) ai "
+            "WHERE rn=1 ORDER BY column_id",
+            table_schema.get_table_id(), schema_version))) {
+    } else {
+      SMART_VAR(ObMySQLProxy::MySQLResult, res) {
+        ObMySQLResult *result = nullptr;
+        DEFINE_SQL_CLIENT_RETRY_WEAK_WITH_SNAPSHOT(sql_client, snapshot_timestamp);
+        if (OB_FAIL(sql_client_retry_weak.read(res, sql.ptr()))) {
+        } else if (OB_ISNULL(result = res.get_result())) {
+          ret = OB_ERR_UNEXPECTED;
+        } else {
+          while (OB_SUCC(ret)) {
+            uint64_t column_id = OB_INVALID_ID;
+            uint64_t state_column_id = OB_INVALID_ID;
+            uint64_t request_column_id = OB_INVALID_ID;
+            uint64_t result_spec_column_id = OB_INVALID_ID;
+            int64_t definition_version = 0;
+            int64_t max_retries = 0;
+            ObString dependency_ids;
+            bool is_deleted = false;
+            if (OB_FAIL(result->next())) {
+              if (OB_ITER_END == ret) {
+                ret = OB_SUCCESS;
+              }
+            } else {
+              EXTRACT_UINT_FIELD_MYSQL(*result, "column_id", column_id, uint64_t);
+              EXTRACT_VARCHAR_FIELD_MYSQL(*result, "dependency_column_ids", dependency_ids);
+              EXTRACT_UINT_FIELD_MYSQL(*result, "state_column_id", state_column_id, uint64_t);
+              EXTRACT_UINT_FIELD_MYSQL(*result, "request_column_id", request_column_id, uint64_t);
+              EXTRACT_UINT_FIELD_MYSQL(
+                  *result, "result_spec_column_id", result_spec_column_id, uint64_t);
+              EXTRACT_INT_FIELD_MYSQL(*result, "definition_version", definition_version, int64_t);
+              EXTRACT_INT_FIELD_MYSQL(*result, "max_retries", max_retries, int64_t);
+              EXTRACT_BOOL_FIELD_MYSQL(*result, "is_deleted", is_deleted);
+              ObColumnSchemaV2 *column = table_schema.get_column_schema(column_id);
+              const ObColumnSchemaV2 *state_column =
+                  table_schema.get_column_schema(state_column_id);
+              const ObColumnSchemaV2 *request_column =
+                  table_schema.get_column_schema(request_column_id);
+              const ObColumnSchemaV2 *result_spec_column =
+                  table_schema.get_column_schema(result_spec_column_id);
+              if (OB_FAIL(ret)) {
+              } else if (is_deleted) {
+              } else if (OB_ISNULL(column) || !column->is_ai_result_column()) {
+                ret = OB_ERR_UNEXPECTED;
+              } else if (OB_ISNULL(state_column) || !state_column->is_ai_companion_column()
+                         || OB_ISNULL(request_column) || !request_column->is_ai_companion_column()
+                         || OB_ISNULL(result_spec_column)
+                         || !result_spec_column->is_ai_companion_column()
+                         || definition_version < 0 || max_retries < 0) {
+                ret = OB_INVALID_DATA;
+              } else {
+                column->set_ai_state_column_id(state_column_id);
+                column->set_ai_request_column_id(request_column_id);
+                column->set_ai_result_spec_column_id(result_spec_column_id);
+                column->set_ai_definition_version(definition_version);
+                column->set_ai_max_retries(max_retries);
+                int64_t begin = 0;
+                while (OB_SUCC(ret) && begin < dependency_ids.length()) {
+                  int64_t end = begin;
+                  uint64_t dependency_id = 0;
+                  while (end < dependency_ids.length() && dependency_ids.ptr()[end] != ',') {
+                    const char digit = dependency_ids.ptr()[end++];
+                    if (digit < '0' || digit > '9'
+                        || dependency_id > (UINT64_MAX - static_cast<uint64_t>(digit - '0')) / 10) {
+                      ret = OB_INVALID_DATA;
+                    } else {
+                      dependency_id = dependency_id * 10 + static_cast<uint64_t>(digit - '0');
+                    }
+                  }
+                  if (OB_FAIL(ret)) {
+                  } else if (dependency_id < OB_APP_MIN_COLUMN_ID
+                             || OB_ISNULL(table_schema.get_column_schema(dependency_id))) {
+                    ret = OB_INVALID_DATA;
+                  } else if (OB_FAIL(column->add_cascaded_column_id(dependency_id))) {
+                  }
+                  begin = end + 1;
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

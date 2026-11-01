@@ -2307,6 +2307,45 @@ int ObDMLResolver::resolve_column_ref_expr(const ObQualifiedName &q_name, ObRawE
   int ret = OB_SUCCESS;
   if (OB_FAIL(resolve_table_column_expr(q_name, real_ref_expr))) {
     LOG_WARN_IGNORE_COL_NOTFOUND(ret, "resolve table column failed", K(q_name), K(ret));
+  } else if (OB_FAIL(collect_ai_column_strict_check(real_ref_expr))) {
+  }
+  return ret;
+}
+
+int ObDMLResolver::collect_ai_column_strict_check(ObRawExpr *real_ref_expr)
+{
+  int ret = OB_SUCCESS;
+  ObDMLStmt *dml_stmt = get_stmt();
+  if (OB_NOT_NULL(real_ref_expr) && real_ref_expr->is_column_ref_expr()
+      && OB_NOT_NULL(dml_stmt) && OB_NOT_NULL(dml_stmt->get_query_ctx())) {
+    const ObColumnRefRawExpr *column_expr = static_cast<const ObColumnRefRawExpr *>(real_ref_expr);
+    const ColumnItem *column_item = dml_stmt->get_column_item_by_id(
+        column_expr->get_table_id(), column_expr->get_column_id());
+    const TableItem *table_item = dml_stmt->get_table_item_by_id(column_expr->get_table_id());
+    const ObColumnSchemaV2 *column_schema = nullptr;
+    uint64_t base_table_id = OB_INVALID_ID;
+    uint64_t base_column_id = OB_INVALID_ID;
+    if (OB_NOT_NULL(column_item) && OB_INVALID_ID != column_item->base_tid_
+        && OB_INVALID_ID != column_item->base_cid_) {
+      base_table_id = column_item->base_tid_;
+      base_column_id = column_item->base_cid_;
+    } else if (OB_NOT_NULL(table_item)) {
+      base_table_id = table_item->get_base_table_item().ref_id_;
+      base_column_id = column_expr->get_column_id();
+    }
+    if (OB_INVALID_ID != base_table_id && OB_INVALID_ID != base_column_id
+        && OB_NOT_NULL(schema_checker_)
+        && OB_FAIL(schema_checker_->get_column_schema(
+            base_table_id, base_column_id, column_schema, true))) {
+      LOG_WARN("get referenced column schema failed", K(ret), K(base_table_id), K(base_column_id));
+    } else if (OB_SUCC(ret) && OB_NOT_NULL(column_schema)
+               && column_schema->is_ai_result_column()) {
+      ObAiColumnStrictCheck check(base_table_id, base_column_id,
+                                  column_schema->get_ai_state_column_id());
+      if (OB_FAIL(dml_stmt->get_query_ctx()->add_ai_column_strict_check(check))) {
+        LOG_WARN("add ai column strict check failed", K(ret), K(check));
+      }
+    }
   }
   return ret;
 }
@@ -4336,9 +4375,12 @@ int ObDMLResolver::resolve_file_table_item(const ParseNode &parse_tree,
   static const char *DESCRIBE_NAMES[] = {
     "column_name", "column_type", "null", "key", "default", "extra"
   };
-  const int64_t visible_column_count = item->file_describe_
-      ? static_cast<int64_t>(ARRAYSIZEOF(DESCRIBE_NAMES))
-      : item->file_column_names_.count();
+  int64_t visible_column_count = 0;
+  if (OB_SUCC(ret)) {
+    visible_column_count = item->file_describe_
+        ? static_cast<int64_t>(ARRAYSIZEOF(DESCRIBE_NAMES))
+        : item->file_column_names_.count();
+  }
   for (int64_t i = 0; OB_SUCC(ret) && i < visible_column_count; ++i) {
     ObObjType obj_type = ObVarcharType;
     ObString visible_name;
@@ -6025,6 +6067,8 @@ int ObDMLResolver::check_basic_column_generated(const ObColumnRefRawExpr *col_ex
   is_generated = false;
   const TableItem *table_item = NULL;
   const ColumnItem *view_column_item = NULL;
+  uint64_t base_table_id = OB_INVALID_ID;
+  uint64_t base_column_id = OB_INVALID_ID;
   if (OB_ISNULL(col_expr) || OB_ISNULL(dml_stmt)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (col_expr->is_generated_column()) {
@@ -6033,7 +6077,8 @@ int ObDMLResolver::check_basic_column_generated(const ObColumnRefRawExpr *col_ex
     ret = OB_ERR_UNEXPECTED;
   } else if (false == ((table_item->is_generated_table() || table_item->is_temp_table())
                         && OB_NOT_NULL(table_item->view_base_item_))) {
-    //do thing
+    base_table_id = table_item->ref_id_;
+    base_column_id = col_expr->get_column_id();
   } else if (OB_ISNULL(view_column_item = dml_stmt->get_column_item_by_id(
                                                                       col_expr->get_table_id(),
                                                                       col_expr->get_column_id()))) {
@@ -6055,6 +6100,35 @@ int ObDMLResolver::check_basic_column_generated(const ObColumnRefRawExpr *col_ex
       ret = OB_ERR_UNEXPECTED;
     } else if (basic_column_item->expr_->is_generated_column()) {
       is_generated = true;
+    } else {
+      base_table_id = table_item->ref_id_;
+      base_column_id = basic_column_item->expr_->get_column_id();
+    }
+  }
+  if (OB_SUCC(ret) && !is_generated && OB_INVALID_ID != base_table_id
+      && OB_INVALID_ID != base_column_id) {
+    const ObColumnSchemaV2 *column_schema = nullptr;
+    ObQueryCtx *query_ctx = dml_stmt->get_query_ctx();
+    if (OB_ISNULL(schema_checker_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(schema_checker_->get_column_schema(
+            base_table_id, base_column_id, column_schema))) {
+    } else if (OB_ISNULL(column_schema)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (column_schema->is_ai_result_column()) {
+      if (OB_NOT_NULL(session_info_) && OB_NOT_NULL(query_ctx)
+          && session_info_->try_bind_ai_column_dml_query(query_ctx, base_table_id)) {
+        query_ctx->set_ai_column_dml_mode(
+            session_info_->is_ai_column_publish_mode(), base_table_id,
+            session_info_->get_ai_column_retry_column_id());
+      }
+      const bool authorized = OB_NOT_NULL(query_ctx)
+          && (query_ctx->is_ai_column_publish_mode(base_table_id)
+              || query_ctx->get_ai_column_retry_column_id(base_table_id) == base_column_id);
+      if (!authorized) {
+        ret = OB_NOT_SUPPORTED;
+        LOG_USER_ERROR(OB_NOT_SUPPORTED, "direct assignment to an AI result column is");
+      }
     }
   }
   return ret;

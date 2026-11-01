@@ -10988,5 +10988,18 @@
     "info_cn": "控制是否允许通过文件表函数查询本地文件",
     "background_cn": "",
     "ref_url": ""
+  },
+  "ai_column_strict_read": {
+    "id": 10755,
+    "name": "ai_column_strict_read",
+    "default_value": "0",
+    "base_value": "0",
+    "data_type": "bool",
+    "info": "Reject reads and writes that reference AI columns until all values are ready.",
+    "flags": "SESSION | GLOBAL | MYSQL_ONLY | INFLUENCE_PLAN",
+    "publish_version": "1.0.0.0",
+    "info_cn": "AI 列存在未就绪值时拒绝引用该列的读写语句",
+    "background_cn": "",
+    "ref_url": ""
   }
 }

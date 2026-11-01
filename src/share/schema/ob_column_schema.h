@@ -71,6 +71,11 @@ int assign(const ObColumnSchemaV2 &src_schema);
   inline void set_table_id(const uint64_t id) { table_id_ = id; }
   inline void set_column_id(const uint64_t id) { column_id_ = id; }
   inline void set_schema_version(const int64_t schema_version) { schema_version_ = schema_version; }
+  inline void set_ai_state_column_id(const uint64_t id) { ai_state_column_id_ = id; }
+  inline void set_ai_request_column_id(const uint64_t id) { ai_request_column_id_ = id; }
+  inline void set_ai_result_spec_column_id(const uint64_t id) { ai_result_spec_column_id_ = id; }
+  inline void set_ai_definition_version(const int64_t version) { ai_definition_version_ = version; }
+  inline void set_ai_max_retries(const int64_t max_retries) { ai_max_retries_ = max_retries; }
   inline void set_rowkey_position(const int64_t rowkey_position) { rowkey_position_ = rowkey_position; }
   inline void set_order_in_rowkey(const common::ObOrderType order_in_rowkey) { order_in_rowkey_ = order_in_rowkey; }
   inline void set_udt_set_id(const uint64_t id) { udt_set_id_ = id; }
@@ -168,6 +173,11 @@ int assign(const ObColumnSchemaV2 &src_schema);
   inline uint64_t get_sub_data_type() const { return sub_type_; }
   inline int64_t get_lob_chunk_size() const { return lob_chunk_size_; }
   inline int64_t get_schema_version() const { return schema_version_; }
+  inline uint64_t get_ai_state_column_id() const { return ai_state_column_id_; }
+  inline uint64_t get_ai_request_column_id() const { return ai_request_column_id_; }
+  inline uint64_t get_ai_result_spec_column_id() const { return ai_result_spec_column_id_; }
+  inline int64_t get_ai_definition_version() const { return ai_definition_version_; }
+  inline int64_t get_ai_max_retries() const { return ai_max_retries_; }
   inline int64_t get_rowkey_position() const { return rowkey_position_; }
   inline int64_t get_index_position() const { return index_position_; }
   inline common::ObOrderType get_order_in_rowkey() const { return order_in_rowkey_; }
@@ -239,6 +249,8 @@ int assign(const ObColumnSchemaV2 &src_schema);
   inline bool is_stored_generated_column() const { return column_flags_ & STORED_GENERATED_COLUMN_FLAG; }
   inline bool is_cte_generated_column() const { return column_flags_ & CTE_GENERATED_COLUMN_FLAG; }
   inline bool is_default_expr_v2_column() const { return column_flags_ & DEFAULT_EXPR_V2_COLUMN_FLAG; }
+  inline bool is_ai_result_column() const { return column_flags_ & AI_RESULT_COLUMN_FLAG; }
+  inline bool is_ai_companion_column() const { return column_flags_ & AI_COMPANION_COLUMN_FLAG; }
   inline bool is_generated_column() const { return (is_virtual_generated_column() || is_stored_generated_column()); }
   inline bool is_generated_column_using_udf() const { return /*is_generated_column() && global index table clean the virtual gen col flag*/ !!(column_flags_ & GENERATED_COLUMN_UDF_EXPR); }
   // to check whether storing column in index table is specified by user.
@@ -398,6 +410,11 @@ private:
   ObSkipIndexColumnAttr skip_index_attr_;
   int64_t lob_chunk_size_;
   share::ObLocalSessionVar local_session_vars_;
+  uint64_t ai_state_column_id_;
+  uint64_t ai_request_column_id_;
+  uint64_t ai_result_spec_column_id_;
+  int64_t ai_definition_version_;
+  int64_t ai_max_retries_;
 };
 
 inline int32_t ObColumnSchemaV2::get_data_length() const

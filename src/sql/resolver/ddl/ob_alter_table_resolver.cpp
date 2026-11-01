@@ -43,7 +43,8 @@ ObAlterTableResolver::ObAlterTableResolver(ObResolverParams &params)
       add_or_modify_check_cst_times_(0),
       modify_constraint_times_(0),
       add_not_null_constraint_(false),
-      add_column_cnt_(0)
+      add_column_cnt_(0),
+      next_add_column_placeholder_id_(OB_INVALID_ID)
 {
 }
 
@@ -147,6 +148,7 @@ int ObAlterTableResolver::resolve(const ParseNode &parse_tree)
       alter_table_stmt->set_table_id(table_schema_->get_table_id());
       alter_table_stmt->get_alter_table_arg().alter_table_schema_.set_charset_type(table_schema_->get_charset_type());
       alter_table_stmt->get_alter_table_arg().alter_table_schema_.set_collation_type(table_schema_->get_collation_type());
+      next_add_column_placeholder_id_ = table_schema_->get_max_used_column_id() + 1;
     }
     //resolve action list
     if (OB_SUCCESS == ret && NULL != parse_tree.children_[ACTION_LIST]){
@@ -425,6 +427,19 @@ int ObAlterTableResolver::resolve_action_list(const ParseNode &node)
         }
         //deal with add column, alter column, drop column, change column, modify column
         case T_ALTER_COLUMN_OPTION: {
+            const bool is_retry_ai_column = 1 == action_node->num_child_
+                && OB_NOT_NULL(action_node->children_)
+                && OB_NOT_NULL(action_node->children_[0])
+                && T_COLUMN_ALTER == action_node->children_[0]->type_
+                && 0x41 == action_node->children_[0]->int16_values_[0];
+            if (is_retry_ai_column) {
+              if (1 != node.num_child_) {
+                ret = OB_NOT_SUPPORTED;
+                LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY AI COLUMN with other ALTER actions");
+              } else if (OB_FAIL(resolve_retry_ai_column(*action_node->children_[0]))) {
+              }
+              break;
+            }
             alter_table_stmt->set_alter_table_column();
             bool temp_is_modify_column_visibility = false;
             bool is_mysql_drop_column = false;
@@ -745,6 +760,49 @@ int ObAlterTableResolver::resolve_action_list(const ParseNode &node)
       }
     }
     } // end for heap_vars_2.
+  }
+  return ret;
+}
+
+int ObAlterTableResolver::resolve_retry_ai_column(const ParseNode &node)
+{
+  int ret = OB_SUCCESS;
+  ObAlterTableStmt *stmt = get_alter_table_stmt();
+  if (OB_ISNULL(stmt) || OB_ISNULL(table_schema_) || T_COLUMN_ALTER != node.type_
+      || 0x41 != node.int16_values_[0] || 4 != node.num_child_
+      || OB_ISNULL(node.children_) || OB_ISNULL(node.children_[0])
+      || OB_ISNULL(node.children_[2]) || OB_ISNULL(node.children_[3])) {
+    ret = OB_ERR_UNEXPECTED;
+  } else {
+    const ParseNode *column_ref = node.children_[0];
+    const ObString retry_name(node.children_[2]->str_len_, node.children_[2]->str_value_);
+    const ObString ai_name(node.children_[3]->str_len_, node.children_[3]->str_value_);
+    ObString column_name(column_ref->str_len_, column_ref->str_value_);
+    const ObColumnSchemaV2 *column = table_schema_->get_column_schema(column_name);
+    if (0 != retry_name.case_compare("RETRY") || 0 != ai_name.case_compare("AI")) {
+      ret = OB_NOT_SUPPORTED;
+      LOG_USER_ERROR(OB_NOT_SUPPORTED, "invalid RETRY AI COLUMN syntax");
+    } else if (OB_ISNULL(column) || !column->is_ai_result_column()) {
+      ret = OB_NOT_SUPPORTED;
+      LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY target is not an AI column");
+    } else {
+      stmt->set_retry_ai_column_name(column_name);
+      ObString predicate;
+      const ParseNode *where = node.children_[1];
+      if (OB_NOT_NULL(where)) {
+        if (T_WHERE_CLAUSE != where->type_ || OB_ISNULL(where->children_)
+            || OB_ISNULL(where->children_[0])) {
+          ret = OB_ERR_UNEXPECTED;
+        } else {
+          const ParseNode *expr = where->children_[0];
+          predicate.assign_ptr(expr->str_value_, static_cast<int32_t>(expr->str_len_));
+        }
+      }
+      if (OB_SUCC(ret)) {
+        stmt->set_retry_ai_predicate(predicate);
+        stmt->set_retry_ai_column(true);
+      }
+    }
   }
   return ret;
 }
@@ -3406,11 +3464,17 @@ int ObAlterTableResolver::resolve_add_column(const ParseNode &node, ObColumnName
     for (int i = 0; OB_SUCC(ret) && i < node.num_child_; ++i) {
       alter_column_schema.reset();
       alter_column_schema.alter_type_ = OB_DDL_ADD_COLUMN;
+      const uint64_t result_placeholder_id = next_add_column_placeholder_id_++;
       alter_table_stmt->get_alter_table_arg().alter_algorithm_ = obcall::ObAlterTableArg::AlterAlgorithm::INSTANT;
       if (OB_ISNULL(node.children_[i])) {
         ret = OB_ERR_UNEXPECTED;
         SQL_RESV_LOG(WARN, "invalid parse tree", K(ret));
       } else {
+        const bool is_ai_column = AI_COLUMN_DEFINITION_NUM_CHILD == node.children_[i]->num_child_;
+        if (is_ai_column) {
+          // Rootserver remaps this stable placeholder and the companion IDs by name.
+          alter_column_schema.set_column_id(result_placeholder_id);
+        }
         //resolve column definition
         stat.reset();
         bool is_modify_column_visibility = false;
@@ -3424,6 +3488,50 @@ int ObAlterTableResolver::resolve_add_column(const ParseNode &node, ObColumnName
                                                           false))) {
         } else if (OB_FAIL(fill_column_schema_according_stat(stat, alter_column_schema))) {
         } else if (OB_FAIL(set_column_collation(alter_column_schema))) {
+        }
+
+        share::ObAiColumnDDLArg ai_arg;
+        AlterColumnSchema state_column;
+        AlterColumnSchema request_column;
+        AlterColumnSchema result_spec_column;
+        if (OB_SUCC(ret) && is_ai_column) {
+          ObTableSchema ai_resolve_schema;
+          if (OB_FAIL(ai_resolve_schema.assign(*table_schema_))) {
+          } else if (OB_FAIL(resolve_ai_column_arg(*node.children_[i],
+                         ai_resolve_schema, resolved_cols, alter_column_schema, ai_arg))) {
+          } else {
+            const uint64_t state_id = next_add_column_placeholder_id_++;
+            const uint64_t request_id = next_add_column_placeholder_id_++;
+            const uint64_t result_spec_id = next_add_column_placeholder_id_++;
+            ObSqlString state_name;
+            ObSqlString request_name;
+            ObSqlString result_spec_name;
+            state_column.alter_type_ = OB_DDL_ADD_COLUMN;
+            request_column.alter_type_ = OB_DDL_ADD_COLUMN;
+            result_spec_column.alter_type_ = OB_DDL_ADD_COLUMN;
+            if (OB_FAIL(state_name.assign_fmt("__ai_state_%lu", result_placeholder_id))) {
+            } else if (OB_FAIL(request_name.assign_fmt("__ai_request_%lu", result_placeholder_id))) {
+            } else if (OB_FAIL(result_spec_name.assign_fmt("__ai_spec_%lu", result_placeholder_id))) {
+            } else if (OB_FAIL(build_ai_companion_column(
+                           state_name.string(), state_id, ObVarcharType, 16, state_column))) {
+            } else if (OB_FAIL(build_ai_companion_column(
+                           request_name.string(), request_id, ObVarcharType, 64, request_column))) {
+            } else if (OB_FAIL(build_ai_companion_column(
+                           result_spec_name.string(), result_spec_id, ObIntType, 0, result_spec_column))) {
+            } else {
+              state_column.alter_type_ = OB_DDL_ADD_COLUMN;
+              request_column.alter_type_ = OB_DDL_ADD_COLUMN;
+              result_spec_column.alter_type_ = OB_DDL_ADD_COLUMN;
+              alter_column_schema.set_ai_state_column_id(state_id);
+              alter_column_schema.set_ai_request_column_id(request_id);
+              alter_column_schema.set_ai_result_spec_column_id(result_spec_id);
+              alter_column_schema.set_ai_definition_version(1);
+              alter_column_schema.set_ai_max_retries(ai_arg.max_retries_);
+              ai_arg.state_column_id_ = state_id;
+              ai_arg.request_column_id_ = request_id;
+              ai_arg.result_spec_column_id_ = result_spec_id;
+            }
+          }
         }
 
         //do some check
@@ -3456,6 +3564,11 @@ int ObAlterTableResolver::resolve_add_column(const ParseNode &node, ObColumnName
         //add column
         if (OB_SUCC(ret)) {
           if (OB_FAIL(alter_table_stmt->add_column(alter_column_schema))) {
+          } else if (is_ai_column && OB_FAIL(alter_table_stmt->add_column(state_column))) {
+          } else if (is_ai_column && OB_FAIL(alter_table_stmt->add_column(request_column))) {
+          } else if (is_ai_column && OB_FAIL(alter_table_stmt->add_column(result_spec_column))) {
+          } else if (is_ai_column && OB_FAIL(
+                         alter_table_stmt->get_alter_table_arg().ai_column_args_.push_back(ai_arg))) {
           } else if (FALSE_IT(alter_table_stmt->set_sql_mode(session_info_->get_sql_mode()))) {
           }
         }
@@ -4197,6 +4310,7 @@ int ObAlterTableResolver::resolve_drop_column(
   } else {
     AlterColumnSchema alter_column_schema;
     for (int i = 0; OB_SUCC(ret) && i < node.num_child_; ++i) {
+      const ObColumnSchemaV2 *dropped_column = NULL;
       alter_column_schema.reset();
       if (OB_ISNULL(node.children_[i])) {
         ret = OB_ERR_UNEXPECTED;
@@ -4205,6 +4319,11 @@ int ObAlterTableResolver::resolve_drop_column(
                                                         node.children_[i], true))) {
       } else if (OB_FAIL(alter_column_schema.set_column_name(alter_column_schema.get_origin_column_name()))) {
       } else {
+        dropped_column = table_schema_->get_column_schema(alter_column_schema.get_origin_column_name());
+        if (OB_NOT_NULL(dropped_column) && dropped_column->is_ai_companion_column()) {
+          ret = OB_NOT_SUPPORTED;
+          LOG_USER_ERROR(OB_NOT_SUPPORTED, "dropping an AI companion column directly");
+        }
         if (OB_SUCC(ret)) {
           alter_column_schema.alter_type_ = OB_DDL_DROP_COLUMN;
           ObAlterTableArg::AlterAlgorithm algorithm = ObAlterTableArg::AlterAlgorithm::INPLACE;
@@ -4228,6 +4347,25 @@ int ObAlterTableResolver::resolve_drop_column(
         } else if (OB_FAIL(check_drop_column_is_partition_key(*table_schema_,
                                                               alter_column_schema.get_origin_column_name()))) {
         } else if (OB_FAIL(alter_table_stmt->add_column(alter_column_schema))){
+        }
+      }
+      if (OB_SUCC(ret) && OB_NOT_NULL(dropped_column) && dropped_column->is_ai_result_column()) {
+        const uint64_t companions[] = {
+          dropped_column->get_ai_state_column_id(),
+          dropped_column->get_ai_request_column_id(),
+          dropped_column->get_ai_result_spec_column_id()
+        };
+        for (int64_t companion_idx = 0; OB_SUCC(ret) && companion_idx < 3; ++companion_idx) {
+          const ObColumnSchemaV2 *companion = table_schema_->get_column_schema(companions[companion_idx]);
+          AlterColumnSchema companion_drop;
+          if (OB_ISNULL(companion) || !companion->is_ai_companion_column() || !companion->is_hidden()) {
+            ret = OB_INVALID_DATA;
+          } else if (OB_FAIL(companion_drop.assign(*companion))) {
+          } else if (OB_FAIL(companion_drop.set_origin_column_name(companion->get_column_name_str()))) {
+          } else {
+            companion_drop.alter_type_ = OB_DDL_DROP_COLUMN;
+            OZ (alter_table_stmt->add_column(companion_drop));
+          }
         }
       }
       if (OB_SUCC(ret)) {

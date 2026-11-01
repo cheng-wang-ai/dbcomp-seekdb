@@ -169,6 +169,7 @@ ROOTSERVER_UNITY_GROUPS = [
         language = "c++",
         srcs = [
             "src/rootserver/parallel_ddl/ob_ddl_helper.cpp",
+            "src/rootserver/ob_ai_column_ddl_helper.cpp",
             "src/rootserver/parallel_ddl/ob_create_table_helper.cpp",
             "src/rootserver/parallel_ddl/ob_create_view_helper.cpp",
             "src/rootserver/parallel_ddl/ob_set_comment_helper.cpp",

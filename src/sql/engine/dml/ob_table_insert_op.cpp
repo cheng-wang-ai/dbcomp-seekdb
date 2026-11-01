@@ -216,6 +216,7 @@ OB_INLINE int ObTableInsertOp::insert_row_to_das()
       ObInsRtDef &ins_rtdef = rtdefs.at(j);
       ObDASTabletLoc *tablet_loc = nullptr;
       ObDMLModifyRowNode modify_row(this, &ins_ctdef, &ins_rtdef, ObDmlEventType::DE_INSERTING);
+      const int64_t ai_task_checkpoint = ai_column_tasks_.count();
       ++ins_rtdef.cur_row_num_;
       if (OB_FAIL(ObDMLService::init_heap_table_pk_for_ins(ins_ctdef, eval_ctx_))) {
       } else if (OB_FAIL(ObDMLService::process_insert_row(ins_ctdef, ins_rtdef, *this, is_skipped))) {
@@ -225,6 +226,8 @@ OB_INLINE int ObTableInsertOp::insert_row_to_das()
       } else if (OB_FAIL(ObDMLService::set_heap_table_hidden_pk(ins_ctdef,
                                                                 tablet_loc->tablet_id_,
                                                                 eval_ctx_))) {
+      } else if (OB_FAIL(ObAiColumnDmlHandle::rebind_insert_rowkey(
+          *this, ins_ctdef, ai_task_checkpoint))) {
       } else if (OB_FAIL(ObDMLService::insert_row(ins_ctdef, ins_rtdef, tablet_loc, dml_rtctx_, modify_row.new_row_))) {
       } else if (need_after_row_process(ins_ctdef) && OB_FAIL(dml_modify_rows_.push_back(modify_row))) {
       }

@@ -20,6 +20,7 @@
 #include "rootserver/ob_lob_meta_builder.h"
 #include "rootserver/ob_lob_piece_builder.h"
 #include "rootserver/ob_table_creator.h"
+#include "rootserver/ob_ai_column_ddl_helper.h"
 #include "rootserver/freeze/ob_major_freeze_helper.h"
 #include "sql/resolver/ddl/ob_index_builder_util.h"
 #include "share/schema/ob_table_sql_service.h"
@@ -861,8 +862,14 @@ int ObCreateTableHelper::get_mock_fk_parent_table_info_(
 int ObCreateTableHelper::operate_schemas_() {
   int ret = OB_SUCCESS;
   if (OB_FAIL(check_inner_stat_())) {
+  } else if (!arg_.ai_column_args_.empty()
+             && OB_FAIL(AiColumnDDLHelper::prepare_schema(
+                    new_tables_.at(0), arg_.ai_column_args_))) {
   } else if (OB_FAIL(inner_create_table_(&arg_.ddl_stmt_str_,
                                          replace_mock_fk_parent_table_id_))) {
+  } else if (!arg_.ai_column_args_.empty()
+             && OB_FAIL(AiColumnDDLHelper::persist_create(
+                    allocator_, get_trans_(), new_tables_.at(0), arg_.ai_column_args_))) {
   }
   return ret;
 }

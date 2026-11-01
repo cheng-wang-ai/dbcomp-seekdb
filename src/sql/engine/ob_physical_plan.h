@@ -83,6 +83,20 @@ public:
   void set_contains_assignment(bool v) {is_contains_assignment_ = v;}
   int set_vars(const common::ObIArray<ObVarInfo> &vars);
   const common::ObIArray<ObVarInfo> &get_vars() const { return vars_; }
+  int set_ai_column_strict_checks(
+      const common::ObIArray<ObAiColumnStrictCheck> &checks);
+  const common::ObIArray<ObAiColumnStrictCheck> &get_ai_column_strict_checks() const
+  { return ai_column_strict_checks_; }
+  void set_ai_column_dml_mode(const bool publish_mode, const uint64_t target_table_id,
+                              const uint64_t retry_column_id)
+  {
+    ai_column_publish_mode_ = publish_mode;
+    ai_column_target_table_id_ = target_table_id;
+    ai_column_retry_column_id_ = retry_column_id;
+  }
+  bool is_ai_column_publish_mode() const { return ai_column_publish_mode_; }
+  uint64_t get_ai_column_target_table_id() const { return ai_column_target_table_id_; }
+  uint64_t get_ai_column_retry_column_id() const { return ai_column_retry_column_id_; }
   /**
    *
    * @param[in] table_row_count_list  An array of row counts for tables involved in the plan, used solely to eliminate plans based on changes in table row counts
@@ -415,6 +429,11 @@ private:
   share::schema::ObStmtNeedPrivs stmt_need_privs_;
   // Involved system variables and user variables
   common::ObFixedArray<ObVarInfo, common::ObIAllocator> vars_;
+  common::ObFixedArray<ObAiColumnStrictCheck, common::ObIAllocator>
+      ai_column_strict_checks_;
+  bool ai_column_publish_mode_;
+  uint64_t ai_column_target_table_id_;
+  uint64_t ai_column_retry_column_id_;
   ObSqlExpressionFactory sql_expression_factory_;
   ObExprOperatorFactory expr_op_factory_;
   stmt::StmtType literal_stmt_type_; // meaning reference ObBasicStmt corresponding definition

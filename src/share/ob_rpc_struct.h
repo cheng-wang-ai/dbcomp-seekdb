@@ -37,6 +37,7 @@
 #include "share/schema/ob_dependency_info.h"
 #include "share/schema/ob_trigger_info.h"
 #include "share/io/ob_io_calibration.h"
+#include "share/ai_service/ob_ai_column_struct.h"
 #include "share/ob_est_row_count_record.h"
 #include "share/tablelock/ob_table_lock_priority.h"
 #include "share/transaction/ob_tx_id.h"
@@ -1195,7 +1196,8 @@ public:
       lock_session_id_(0),
       lock_session_create_ts_(0),
       lock_priority_(transaction::tablelock::ObTableLockPriority::NORMAL),
-      data_version_(0)
+      data_version_(0),
+      ai_column_args_()
   {
   }
   virtual ~ObAlterTableArg()
@@ -1268,7 +1270,8 @@ public:
                K_(lock_session_id),
                K_(lock_session_create_ts),
                K_(lock_priority),
-               K_(data_version));
+               K_(data_version),
+               K_(ai_column_args));
 private:
   int alloc_index_arg(const ObIndexArg::IndexActionType index_action_type, ObIndexArg *&index_arg);
 public:
@@ -1302,6 +1305,7 @@ public:
   int64_t lock_session_create_ts_;
   transaction::tablelock::ObTableLockPriority lock_priority_;
   uint64_t data_version_;
+  common::ObSArray<share::ObAiColumnDDLArg> ai_column_args_;
   int serialize_index_args(char *buf, const int64_t data_len, int64_t &pos) const;
   int deserialize_index_args(const char *buf, const int64_t data_len, int64_t &pos);
   int64_t get_index_args_serialize_size() const;
@@ -1931,7 +1935,8 @@ public:
       is_inner_(false),
       error_info_(),
       is_alter_view_(false),
-      dep_infos_()
+      dep_infos_(),
+      ai_column_args_()
   {}
   bool is_valid() const;
   int assign(const ObCreateTableArg &other);
@@ -1948,6 +1953,7 @@ public:
   share::schema::ObErrorInfo error_info_;
   bool is_alter_view_;
   common::ObSArray<oceanbase::share::schema::ObDependencyInfo> dep_infos_;
+  common::ObSArray<share::ObAiColumnDDLArg> ai_column_args_;
 };
 
 

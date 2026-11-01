@@ -314,6 +314,9 @@ bool ObCreateTableArg::is_valid() const
 int ObCreateTableArg::assign(const ObCreateTableArg &other)
 {
   int ret = OB_SUCCESS;
+  if (this == &other) {
+    return ret;
+  }
   OZ(ObDDLArg::assign(other));
   OX(if_not_exist_ = other.if_not_exist_);
   OZ(schema_.assign(other.schema_));
@@ -326,6 +329,16 @@ int ObCreateTableArg::assign(const ObCreateTableArg &other)
   OZ(error_info_.assign(other.error_info_));
   OX(is_alter_view_ = other.is_alter_view_);
   OZ(dep_infos_.assign(other.dep_infos_));
+  OX(ai_column_args_.reset());
+  for (int64_t i = 0; OB_SUCC(ret) && i < other.ai_column_args_.count(); ++i) {
+    ObAiColumnDDLArg arg;
+    ObIAllocator *allocator = schema_.get_allocator();
+    if (OB_ISNULL(allocator)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(arg.assign(*allocator, other.ai_column_args_.at(i)))) {
+    } else if (OB_FAIL(ai_column_args_.push_back(arg))) {
+    }
+  }
 
   return ret;
 }
@@ -344,7 +357,8 @@ DEF_TO_STRING(ObCreateTableArg)
        K_(is_inner),
        K_(error_info),
        K_(is_alter_view),
-       K_(dep_infos));
+       K_(dep_infos),
+       K_(ai_column_args));
   J_OBJ_END();
   return pos;
 }
@@ -360,7 +374,8 @@ OB_SERIALIZE_MEMBER((ObCreateTableArg, ObDDLArg),
                     is_inner_,
                     error_info_,
                     is_alter_view_,
-                    dep_infos_);
+                    dep_infos_,
+                    ai_column_args_);
 
 OB_SERIALIZE_MEMBER(ObCreateTableRes, table_id_, schema_version_, task_id_, do_nothing_);
 
@@ -769,7 +784,8 @@ OB_DEF_SERIALIZE(ObAlterTableArg)
               lock_priority_);
 
   LST_DO_CODE(OB_UNIS_ENCODE,
-              data_version_);
+              data_version_,
+              ai_column_args_);
 
   return ret;
 }
@@ -819,6 +835,10 @@ OB_DEF_DESERIALIZE(ObAlterTableArg)
 
   LST_DO_CODE(OB_UNIS_DECODE,
               data_version_);
+  if (OB_SUCC(ret) && pos < data_len) {
+    if (OB_FAIL(ai_column_args_.deserialize(buf, data_len, pos))) {
+    }
+  }
   return ret;
 }
 
@@ -859,7 +879,8 @@ OB_DEF_SERIALIZE_SIZE(ObAlterTableArg)
                 lock_session_id_,
                 lock_session_create_ts_,
                 lock_priority_,
-                data_version_);
+                data_version_,
+                ai_column_args_);
   }
 
   if (OB_FAIL(ret)) {

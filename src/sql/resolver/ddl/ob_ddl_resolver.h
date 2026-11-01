@@ -59,7 +59,14 @@ enum NUMCHILD {
   COLUMN_DEFINITION_NUM_CHILD = 4,
   COLUMN_DEF_NUM_CHILD = 3,
   INDEX_NUM_CHILD = 5,
-  GEN_COLUMN_DEFINITION_NUM_CHILD = 7
+  GEN_COLUMN_DEFINITION_NUM_CHILD = 7,
+  AI_COLUMN_DEFINITION_NUM_CHILD = 8
+};
+
+enum AI_COLUMN_NODE_INDEX {
+  AI_COLUMN_EXPR_NODE = 4,
+  AI_COLUMN_OPTIONS_NODE = 5,
+  AI_COLUMN_MARKER_NODE = 6
 };
 
 struct ObColumnResolveStat
@@ -252,6 +259,18 @@ public:
       ObRawExpr *&expr,
       ObRawExprFactory &expr_factory,
       bool coltype_not_defined = false);
+  int resolve_ai_column_arg(
+      const ParseNode &node,
+      share::schema::ObTableSchema &table_schema,
+      ObIArray<share::schema::ObColumnSchemaV2 *> &resolved_cols,
+      share::schema::ObColumnSchemaV2 &column,
+      share::ObAiColumnDDLArg &arg);
+  int build_ai_companion_column(
+      const common::ObString &name,
+      const uint64_t column_id,
+      const common::ObObjType data_type,
+      const int64_t data_length,
+      share::schema::ObColumnSchemaV2 &column);
   static int check_default_value(
       common::ObObj &default_value,
       const common::ObTimeZoneInfoWrap &tz_info_wrap,

@@ -1685,7 +1685,8 @@ int ObSelectResolver::expand_target_list(
       tmp_select_item.expr_name_ = col_item.column_name_;
       tmp_select_item.is_real_alias_ = false;
       tmp_select_item.expr_ = col_item.expr_;
-      if (OB_FAIL(target_list.push_back(tmp_select_item))) {
+      if (OB_FAIL(collect_ai_column_strict_check(tmp_select_item.expr_))) {
+      } else if (OB_FAIL(target_list.push_back(tmp_select_item))) {
       }
     }
   }
@@ -3305,6 +3306,7 @@ int ObSelectResolver::resolve_column_ref_expr(
   }
   if (OB_SUCC(ret) && OB_FAIL(resolve_column_ref_in_all_namespace(q_name, real_ref_expr))) {
     LOG_WARN_IGNORE_COL_NOTFOUND(ret, "resolve column ref in all namespace failed", K(ret));
+  } else if (OB_SUCC(ret) && OB_FAIL(collect_ai_column_strict_check(real_ref_expr))) {
   }
   return ret;
 }

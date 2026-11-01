@@ -20,6 +20,7 @@
 #include "config_bridge.h"
 #include <algorithm>
 #include "rootserver/ob_dependency_ddl_helper.h"
+#include "rootserver/ob_ai_column_ddl_helper.h"
 #include "share/ob_sys_time_zone_util.h"
 
 #include "ob_ddl_service.h"
@@ -10429,6 +10430,11 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
                                     timeout_us))) {
       } else {
         ObArray<ObTableSchema> global_idx_schema_array;
+        if (OB_SUCC(ret) && alter_table_arg.is_alter_columns_
+            && OB_FAIL(AiColumnDDLHelper::validate_alter(
+                   alter_table_arg.allocator_, trans, *orig_table_schema,
+                   alter_table_schema))) {
+        }
         //table columns
         if (OB_SUCC(ret) && alter_table_arg.is_alter_columns_) {
           if (OB_FAIL(check_can_alter_column(alter_table_schema,
@@ -10441,6 +10447,24 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
                                                 ddl_operator,
                                                 trans,
                                                 &global_idx_schema_array))) {
+          }
+        }
+        if (OB_SUCC(ret) && !alter_table_arg.ai_column_args_.empty()) {
+          if (OB_FAIL(AiColumnDDLHelper::remap_alter_args(
+                  alter_table_schema, new_table_schema,
+                  alter_table_arg.ai_column_args_))) {
+          } else if (OB_FAIL(AiColumnDDLHelper::prepare_schema(
+                  new_table_schema, alter_table_arg.ai_column_args_))) {
+          }
+          for (int64_t i = 0; OB_SUCC(ret) && i < alter_table_arg.ai_column_args_.count(); ++i) {
+            ObColumnSchemaV2 *result_column = new_table_schema.get_column_schema(
+                alter_table_arg.ai_column_args_.at(i).column_name_);
+            if (OB_ISNULL(result_column)) {
+              ret = OB_SCHEMA_ERROR;
+            } else if (OB_FAIL(ddl_operator.update_single_column(
+                           trans, *orig_table_schema, new_table_schema,
+                           *result_column, false /* need_del_stats */))) {
+            }
           }
         }
         //table options
@@ -10926,6 +10950,10 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
               }
             }
           }
+        }
+        if (OB_SUCC(ret) && OB_FAIL(AiColumnDDLHelper::persist_alter(
+                alter_table_arg.allocator_, trans, *orig_table_schema,
+                new_table_schema, alter_table_arg.ai_column_args_))) {
         }
         const bool is_commit = OB_SUCC(ret);
         if (trans.is_started()) {
