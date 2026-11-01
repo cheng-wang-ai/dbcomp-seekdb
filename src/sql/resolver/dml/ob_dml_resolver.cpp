@@ -7902,7 +7902,16 @@ int ObDMLResolver::resolve_function_table_column_item(const TableItem &table_ite
   int ret = OB_SUCCESS;
   CK (OB_LIKELY(table_item.is_function_table()));
   CK (OB_NOT_NULL(table_item.function_table_expr_));
-  if (OB_SUCC(ret)) {
+  if (OB_SUCC(ret) && FILE_TABLE_NONE != table_item.file_format_) {
+    ObDMLStmt *stmt = get_stmt();
+    CK (OB_NOT_NULL(stmt));
+    for (int64_t i = 0; OB_SUCC(ret) && i < stmt->get_column_size(); ++i) {
+      const ColumnItem &column = stmt->get_column_items().at(i);
+      if (column.table_id_ == table_item.table_id_) {
+        OZ (col_items.push_back(column));
+      }
+    }
+  } else if (OB_SUCC(ret)) {
     if (table_item.function_table_expr_->get_result_type().is_ext()) {
       ret = resolve_function_table_column_item_udf(table_item, col_items);
     } else {
