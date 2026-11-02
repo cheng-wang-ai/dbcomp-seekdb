@@ -3720,6 +3720,17 @@ static int check_ai_column_deterministic_wrappers(const ObRawExpr *expr,
   return ret;
 }
 
+bool ObDDLResolver::is_valid_ai_column_model_expr(const ObRawExpr *model)
+{
+  // Type deduction may add a charset conversion around a string literal.
+  // Ignore only that engine-added cast; user expressions must remain literals.
+  const ObRawExpr *literal = ObRawExprUtils::skip_implicit_cast(model);
+  return OB_NOT_NULL(literal)
+      && literal->is_const_raw_expr()
+      && static_cast<const ObConstRawExpr *>(literal)->get_value().is_string_type()
+      && !static_cast<const ObConstRawExpr *>(literal)->get_value().get_string().empty();
+}
+
 int ObDDLResolver::resolve_ai_column_arg(const ParseNode &node,
                                          ObTableSchema &table_schema,
                                          ObIArray<ObColumnSchemaV2 *> &resolved_cols,
@@ -3778,9 +3789,7 @@ int ObDDLResolver::resolve_ai_column_arg(const ParseNode &node,
   }
   if (OB_SUCC(ret)) {
     const ObRawExpr *model = ai_expr->get_param_count() > 0 ? ai_expr->get_param_expr(0) : NULL;
-    if (OB_ISNULL(model) || !model->is_const_raw_expr()
-        || !static_cast<const ObConstRawExpr *>(model)->get_value().is_string_type()
-        || static_cast<const ObConstRawExpr *>(model)->get_value().get_string().empty()) {
+    if (!is_valid_ai_column_model_expr(model)) {
       ret = OB_NOT_SUPPORTED;
       LOG_USER_ERROR(OB_NOT_SUPPORTED, "AI COLUMN requires a nonempty constant model name");
     } else if (OB_ISNULL(schema_checker_) || OB_ISNULL(schema_checker_->get_schema_guard())

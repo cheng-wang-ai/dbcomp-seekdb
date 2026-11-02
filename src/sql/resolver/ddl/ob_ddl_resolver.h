@@ -472,6 +472,8 @@ public:
       ObIAllocator &allocator,
       ObIArray<ObString> &partkey_strs);
 protected:
+  static bool is_valid_ai_column_model_expr(const ObRawExpr *model);
+
   static int append_vec_hnsw_args(
       const ObPartitionResolveResult &resolve_result,
       const obcall::ObCreateIndexArg &index_arg,
