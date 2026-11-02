@@ -327,9 +327,9 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
         stages_ok = stage(
             "null", f"UPDATE {table} SET v=NULL WHERE id=2",
             f"SELECT v IS NULL FROM {table} WHERE id=2",
-            f"SELECT COUNT(*)=0 FROM (SELECT id FROM {table} WHERE v IS NOT NULL "
-            "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3) ann WHERE id=2",
-            [["1"]]) and stages_ok
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3",
+            [["1"], ["3"]]) and stages_ok
         stages_ok = stage(
             "vector_1", f"UPDATE {table} SET v=[1,0,0,0] WHERE id=2",
             f"SELECT v=[1,0,0,0] FROM {table} WHERE id=2",

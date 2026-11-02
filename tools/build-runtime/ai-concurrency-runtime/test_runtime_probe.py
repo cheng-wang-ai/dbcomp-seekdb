@@ -43,10 +43,12 @@ class VisibilityClient:
 
 
 class VectorRegressionClient:
-    def __init__(self, duplicate_code=1062, wrong_ann=False, cleanup_ok=True):
+    def __init__(self, duplicate_code=1062, wrong_ann=False, empty_null_ann=False,
+                 cleanup_ok=True):
         self.sql = []
         self.duplicate_code = duplicate_code
         self.wrong_ann = wrong_ann
+        self.empty_null_ann = empty_null_ann
         self.cleanup_ok = cleanup_ok
 
     def run(self, sql, *, check=True):
@@ -56,9 +58,9 @@ class VectorRegressionClient:
                     "error": f"ERROR {self.duplicate_code} (23000): duplicate"}
         if sql.startswith("START TRANSACTION"):
             return {"ok": True, "rows": [["1"], ["1"], ["2"]]}
-        if sql.startswith("SELECT COUNT(*)=0"):
-            return {"ok": True, "rows": [["1"]]}
         if sql.startswith("SELECT id FROM"):
+            if "l2_distance(v,[0,0,0,0])" in sql and "LIMIT 3" in sql:
+                return {"ok": True, "rows": [] if self.empty_null_ann else [["1"], ["3"]]}
             return {"ok": True, "rows": [["3" if self.wrong_ann else "2"]]}
         if sql.startswith("SELECT v=") or sql.startswith("SELECT v IS NULL"):
             return {"ok": True, "rows": [["1"]]}
@@ -285,10 +287,18 @@ class RuntimeProbeTest(unittest.TestCase):
         wrong_ann = probe.run_vector_update_regression(
             VectorRegressionClient(wrong_ann=True),
             "ai_mc_probe_0123456789abcdef")
+        empty_null_ann = probe.run_vector_update_regression(
+            VectorRegressionClient(empty_null_ann=True),
+            "ai_mc_probe_0123456789abcdef")
         self.assertEqual("failed", wrong_duplicate["status"])
         self.assertFalse(wrong_duplicate["duplicate_primary_key_1062"])
         self.assertEqual("failed", wrong_ann["status"])
         self.assertTrue(any(not stage["passed"] for stage in wrong_ann["stages"]))
+        self.assertEqual("failed", empty_null_ann["status"])
+        null_stage = next(stage for stage in empty_null_ann["stages"]
+                          if stage["name"] == "null")
+        self.assertFalse(null_stage["passed"])
+        self.assertEqual([], null_stage["ann_rows"])
 
     def test_vector_update_regression_fails_closed_on_cleanup_and_unsafe_database(self):
         report = probe.run_vector_update_regression(
