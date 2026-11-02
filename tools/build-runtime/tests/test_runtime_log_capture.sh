@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fixture_dir="$script_dir/tests/fixtures/runtime-log-capture"
+runner="$script_dir/run-selected-mysqltests.py"
+test_root="$(mktemp -d /tmp/runtime-log-capture-test.XXXXXX)"
+trap 'rm -rf "$test_root"' EXIT
+
+set +e
+FAKE_SQL_CAPTURE="$test_root/sql-fail.txt" python3 "$runner" \
+  --runner "$fixture_dir/fake_runner.py" --suite ai_column -- \
+  --mode fail-twice --base-dir "$test_root/instance-fail" \
+  --work-dir "$test_root/work-fail" --obclient "$fixture_dir/fake_obclient.py"
+fail_status=$?
+FAKE_SQL_CAPTURE="$test_root/sql-interrupt.txt" python3 "$runner" \
+  --runner "$fixture_dir/fake_runner.py" --suite ai_column -- \
+  --mode interrupt --base-dir "$test_root/instance-interrupt" \
+  --work-dir "$test_root/work-interrupt" --obclient "$fixture_dir/fake_obclient.py" \
+  >/dev/null 2>&1
+interrupt_status=$?
+set -e
+
+test "$fail_status" -eq 1
+test "$interrupt_status" -eq 130
+evidence="$test_root/work-fail/attempt_evidence/ai_column.fixture/first_nonzero"
+test -f "$test_root/work-fail/official-finally-ran"
+test -f "$test_root/work-interrupt/official-finally-ran"
+test ! -e "$test_root/instance-fail"
+test ! -e "$test_root/instance-interrupt"
+grep -q 'WARN only-on-destroy' "$evidence/post_stop_logs/log__seekdb.log"
+! grep -R -q 'attempt=2' "$evidence"
+test "$(find "$evidence/pre_stop_logs" -type f | wc -l)" -eq 5
+test "$(find "$evidence/post_stop_logs" -type f ! -name manifest.txt | wc -l)" -eq 5
+test ! -e "$evidence/pre_stop_logs/log__seekdb.log.3"
+test ! -e "$evidence/post_stop_logs/log__seekdb.log.3"
+grep -q 'inventory family=warning source=log/seekdb.log.wf' \
+  "$evidence/post_stop_logs/manifest.txt"
+grep -q 'comm=OB_PLOG' "$evidence/process-threads.txt"
+grep -q 'target=log/seekdb.log' "$evidence/process-log-fds.txt"
+! grep -q 'external\|secret' "$evidence/process-log-fds.txt"
+grep -q 'enable_async_syslog=false' "$test_root/work-fail/start-arguments.txt"
+grep -q 'syslog_level=WARN' "$test_root/work-fail/start-arguments.txt"
+grep -q '^exit=0$' "$test_root/work-fail/runtime-log-parameters.txt"
+grep -q 'enable_async_syslog' "$test_root/sql-fail.txt"
+
+echo 'runtime log capture fixture: PASS'
