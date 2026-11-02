@@ -3819,6 +3819,7 @@ int ObDDLResolver::resolve_ai_column_arg(const ParseNode &node,
       ObConstRawExpr *dim_expr = NULL;
       if (OB_FAIL(ObRawExprUtils::build_const_int_expr(
               expr_factory, ObIntType, vector_dim, dim_expr))) {
+      } else if (OB_FAIL(static_cast<ObSysFunRawExpr *>(ai_expr)->extend_param_exprs(3))) {
       } else if (OB_FAIL(static_cast<ObSysFunRawExpr *>(ai_expr)->add_param_expr(dim_expr))) {
       } else if (OB_FAIL(expr->formalize(session_info_, true))) {
       }
