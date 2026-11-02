@@ -7,6 +7,7 @@ output_dir="${2:-${RUNNER_TEMP:-/tmp}/seekdb-runtime-diagnostics}"
 run_fts="${RUN_FTS:-0}"
 profile_fts="${PROFILE_FTS:-0}"
 run_fts_correctness="${RUN_FTS_CORRECTNESS:-0}"
+fts_diagnostics_mode="${FTS_DIAGNOSTICS_MODE:-normal}"
 diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 binary="${SEEKDB_BINARY:-$repo_root/build_release/src/observer/seekdb}"
@@ -39,6 +40,17 @@ if [[ "$run_fts_correctness" == "1" && "$run_fts" != "1" ]]; then
   echo "RUN_FTS_CORRECTNESS=1 requires RUN_FTS=1" >&2
   exit 2
 fi
+case "$fts_diagnostics_mode" in
+  normal) ;;
+  pending-schema)
+    if [[ "$run_fts" != "1" || "$profile_fts" != "0" \
+        || "$run_fts_correctness" != "1" || "$diagnostic_phase" != "fts" ]]; then
+      echo "FTS_DIAGNOSTICS_MODE=pending-schema requires RUN_FTS=1, PROFILE_FTS=0, RUN_FTS_CORRECTNESS=1, DIAGNOSTIC_PHASE=fts" >&2
+      exit 2
+    fi
+    ;;
+  *) echo "FTS_DIAGNOSTICS_MODE must be normal or pending-schema" >&2; exit 2 ;;
+esac
 case "$diagnostic_phase" in
   all|ai-function|fts|ai-column) ;;
   *)
@@ -48,6 +60,7 @@ case "$diagnostic_phase" in
 esac
 if [[ ! -d "$repo_root/.git" || ! -x "$binary" || ! -f "$sdb_script" \
     || ! -f "$mysqltest_runner" || ! -f "$selected_runner" \
+    || ! -f "$script_dir/collect-fts-markers.py" \
     || ! -x "$client" || ! -x "$mysqltest_bin" ]]; then
   echo "Expected a built seekdb checkout: $repo_root" >&2
   exit 2
@@ -100,6 +113,14 @@ collect_logs() {
   done
   printf 'collected_files=%s\nmax_collected_files=%s\nper_file_bytes=2097152\n' \
     "$collected_count" "$max_collected_files" > "$output_dir/runtime-files-status.txt"
+}
+
+collect_fts_markers() {
+  local probe="$1" target="$2"
+  shift 2
+  python3 "$script_dir/collect-fts-markers.py" \
+    --base-dir "$fts_base_dir" --output "$target" \
+    --state "$direct_root/fts-marker-state.json" --probe "$probe" "$@"
 }
 
 resolve_observer_pid() {
@@ -230,6 +251,9 @@ run_profiled_fts() {
 
 cleanup() {
   set +e
+  if [[ "$run_fts" == "1" && -d "$fts_base_dir/log" ]]; then
+    collect_fts_markers final "$output_dir/fts-marker-coverage-final.json"
+  fi
   collect_logs
   if [[ -n "$mock_pid" ]]; then
     kill "$mock_pid" 2>/dev/null || true
@@ -334,18 +358,64 @@ if [[ "$run_fts" == "1" \
     run_profiled_fts
   fi
   if [[ "$run_fts_correctness" == "1" ]]; then
-    python3 "$script_dir/fts-sort-correctness/fts_sort_correctness.py" \
-      --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
-      --label "${FTS_CORRECTNESS_LABEL:-$(git rev-parse --short=12 HEAD)}" \
-      --output "$output_dir/fts-correctness.json" --timeout 180 --extended
+    if [[ "$fts_diagnostics_mode" == "pending-schema" ]]; then
+      set +e
+      collect_fts_markers initial "$output_dir/fts-marker-coverage-initial.json" --initialize
+      marker_initial_status=$?
+      set -e
+      probe_statuses=()
+      marker_statuses=()
+      for probe_number in 1 2 3; do
+        set +e
+        python3 "$script_dir/fts-sort-correctness/fts_sort_correctness.py" \
+          --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+          --label "pending-schema-$probe_number" \
+          --output "$output_dir/fts-correctness-probe-$probe_number.json" \
+          --timeout 180 --extended \
+          > "$output_dir/fts-correctness-probe-$probe_number.log" 2>&1
+        probe_statuses+=("$?")
+        collect_fts_markers "probe-$probe_number" \
+          "$output_dir/fts-marker-coverage-probe-$probe_number.json"
+        marker_statuses+=("$?")
+        set -e
+      done
+      python3 - "$output_dir/fts-pending-schema-summary.json" "$marker_initial_status" \
+        "${probe_statuses[@]}" "${marker_statuses[@]}" <<'PY'
+import json
+import sys
+initial = int(sys.argv[2])
+statuses = [int(value) for value in sys.argv[3:6]]
+markers = [int(value) for value in sys.argv[6:9]]
+json.dump({"schema_version": 1, "mode": "pending-schema",
+           "benchmark_runs": 1, "probe_statuses": statuses,
+           "marker_initial_status": initial, "marker_statuses": markers,
+           "all_probes_passed": all(value == 0 for value in statuses),
+           "diagnostics_complete": initial == 0 and all(value == 0 for value in markers)},
+          open(sys.argv[1], "w", encoding="utf-8"), indent=2, sort_keys=True)
+PY
+      if (( marker_initial_status != 0 )) \
+          || printf '%s\n' "${probe_statuses[@]}" "${marker_statuses[@]}" | grep -qv '^0$'; then
+        fts_status=5
+      else
+        fts_status=0
+      fi
+    else
+      collect_fts_markers initial "$output_dir/fts-marker-coverage-initial.json" --initialize
+      python3 "$script_dir/fts-sort-correctness/fts_sort_correctness.py" \
+        --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+        --label "${FTS_CORRECTNESS_LABEL:-$(git rev-parse --short=12 HEAD)}" \
+        --output "$output_dir/fts-correctness.json" --timeout 180 --extended
+      collect_fts_markers correctness "$output_dir/fts-marker-coverage.json"
+    fi
   fi
-  fts_status=0
+  [[ "$fts_status" == "in_progress" ]] && fts_status=0
   write_status
 fi
 
 collect_logs
 
 if [[ "$ai_function_status" =~ ^[0-9]+$ && "$ai_function_status" != "0" ]] \
-    || [[ "$ai_column_status" =~ ^[0-9]+$ && "$ai_column_status" != "0" ]]; then
+    || [[ "$ai_column_status" =~ ^[0-9]+$ && "$ai_column_status" != "0" ]] \
+    || [[ "$fts_status" =~ ^[0-9]+$ && "$fts_status" != "0" ]]; then
   exit 4
 fi

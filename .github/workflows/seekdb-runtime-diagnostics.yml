@@ -27,13 +27,21 @@ on:
         required: true
         default: false
         type: boolean
+      fts_diagnostics:
+        description: FTS diagnostic protocol
+        required: true
+        default: normal
+        type: choice
+        options:
+          - normal
+          - pending-schema
 
 permissions:
   actions: read
   contents: read
 
 concurrency:
-  group: ${{ inputs.candidate_ref != '' && 'seekdb-runtime-diagnostics-paired-fts' || 'seekdb-runtime-diagnostics' }}
+  group: ${{ (inputs.candidate_ref != '' || inputs.fts_diagnostics == 'pending-schema') && 'seekdb-runtime-diagnostics-paired-fts' || 'seekdb-runtime-diagnostics' }}
   cancel-in-progress: false
 
 jobs:
@@ -48,6 +56,7 @@ jobs:
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
+          FTS_DIAGNOSTICS: ${{ inputs.fts_diagnostics }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
@@ -68,6 +77,12 @@ jobs:
               && ( "$CANDIDATE_REF" == "$SOURCE_REF" || "$RUN_FTS" != "1" \
                    || "$PROFILE_FTS" != "0" ) ]]; then
             echo "paired FTS requires a distinct candidate, run_fts=true, profile_fts=false" >&2
+            exit 2
+          fi
+          if [[ "$FTS_DIAGNOSTICS" == "pending-schema" \
+              && ( "$RUN_FTS" != "1" || "$PROFILE_FTS" != "0" \
+                   || -n "$CANDIDATE_REF" ) ]]; then
+            echo "pending-schema requires run_fts=true, profile_fts=false, candidate_ref empty" >&2
             exit 2
           fi
 
@@ -180,7 +195,7 @@ jobs:
           df -h /
 
       - name: Check bounded compiler-cache save
-        if: inputs.candidate_ref == ''
+        if: inputs.candidate_ref == '' && inputs.fts_diagnostics != 'pending-schema'
         id: ccache-save-guard
         shell: bash
         env:
@@ -243,7 +258,7 @@ jobs:
           echo "save=true" >> "$GITHUB_OUTPUT"
 
       - name: Save bounded compiler cache
-        if: inputs.candidate_ref == '' && steps.ccache-save-guard.outputs.save == 'true'
+        if: inputs.candidate_ref == '' && inputs.fts_diagnostics != 'pending-schema' && steps.ccache-save-guard.outputs.save == 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -291,7 +306,8 @@ jobs:
         env:
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
-          RUN_FTS_CORRECTNESS: ${{ inputs.candidate_ref != '' && '1' || '0' }}
+          RUN_FTS_CORRECTNESS: ${{ (inputs.candidate_ref != '' || inputs.fts_diagnostics == 'pending-schema') && '1' || '0' }}
+          FTS_DIAGNOSTICS_MODE: ${{ inputs.fts_diagnostics }}
           FTS_CORRECTNESS_LABEL: base-before
           DIAGNOSTIC_PHASE: fts
         run: >-
@@ -352,10 +368,11 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Record AI suites not run for invalid paired candidate
+      - name: Record AI suites not run
         if: >-
-          ${{ always() && inputs.candidate_ref != '' &&
-          steps.paired_fts.outputs.candidate_ready != 'true' }}
+          ${{ always() && (inputs.fts_diagnostics == 'pending-schema' ||
+          (inputs.candidate_ref != '' &&
+          steps.paired_fts.outputs.candidate_ready != 'true')) }}
         shell: bash
         run: |
           for phase in ai-function ai-column; do
@@ -363,13 +380,18 @@ jobs:
             mkdir -p "$phase_dir"
             printf 'ai_function=not_run\nfts=not_run\nai_column=not_run\n' \
               > "$phase_dir/status.txt"
-            echo "candidate_ready=false" > "$phase_dir/not-run-reason.txt"
+            if [[ "${{ inputs.fts_diagnostics }}" == "pending-schema" ]]; then
+              echo "fts_diagnostics=pending-schema" > "$phase_dir/not-run-reason.txt"
+            else
+              echo "candidate_ready=false" > "$phase_dir/not-run-reason.txt"
+            fi
           done
 
       - name: Run AI function mysqltests
         id: diagnostics_ai_function
         if: >-
           ${{ !cancelled() && steps.build_seekdb.outcome == 'success' &&
+          inputs.fts_diagnostics != 'pending-schema' &&
           (inputs.candidate_ref == '' ||
           (steps.paired_fts.outcome == 'success' &&
           steps.paired_fts.outputs.candidate_ready == 'true')) }}
@@ -410,6 +432,7 @@ jobs:
         id: diagnostics_ai_column
         if: >-
           ${{ !cancelled() && steps.build_seekdb.outcome == 'success' &&
+          inputs.fts_diagnostics != 'pending-schema' &&
           (inputs.candidate_ref == '' ||
           (steps.paired_fts.outcome == 'success' &&
           steps.paired_fts.outputs.candidate_ready == 'true')) }}
