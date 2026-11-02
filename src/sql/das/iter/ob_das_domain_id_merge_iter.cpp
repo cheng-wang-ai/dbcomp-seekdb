@@ -605,8 +605,42 @@ int ObDASDomainIdMergeIter::concat_rows(int64_t &count, int64_t capacity)
       }
       if (OB_FAIL(ret) && OB_ITER_END != ret) {
       } else if (expect_iter_end && OB_ITER_END != ret) {
+        LOG_DBA_WARN(OB_ERR_UNEXPECTED,
+                     "marker", "DBCOMP_DOMAIN_ID_MERGE_INVARIANT",
+                     "branch", "expected_iterator_end",
+                     K(data_row_cnt), K(domain_ids.count()), K(rowkey_domain_row_cnt),
+                     K(expect_iter_end), K(i), K(capacity), K(real_cap),
+                     "data_ref_table_id", data_table_ctdef_->ref_table_id_,
+                     "data_tablet_id", data_table_iter_->get_scan_param().tablet_id_,
+                     "data_effective_read_snapshot_scn",
+                     data_table_iter_->get_scan_param().fb_snapshot_.is_valid()
+                         ? data_table_iter_->get_scan_param().fb_snapshot_.get_val_for_tx()
+                         : data_table_iter_->get_scan_param().snapshot_.version().get_val_for_tx(),
+                     "domain_ref_table_id", rowkey_domain_ctdefs_.at(i)->ref_table_id_,
+                     "domain_tablet_id", rowkey_domain_iters_.at(i)->get_scan_param().tablet_id_,
+                     "domain_effective_read_snapshot_scn",
+                     rowkey_domain_iters_.at(i)->get_scan_param().fb_snapshot_.is_valid()
+                         ? rowkey_domain_iters_.at(i)->get_scan_param().fb_snapshot_.get_val_for_tx()
+                         : rowkey_domain_iters_.at(i)->get_scan_param().snapshot_.version().get_val_for_tx());
         ret = OB_ERR_UNEXPECTED;
       } else if (OB_UNLIKELY(data_row_cnt != domain_ids.count())) {
+        LOG_DBA_WARN(OB_ERR_UNEXPECTED,
+                     "marker", "DBCOMP_DOMAIN_ID_MERGE_INVARIANT",
+                     "branch", "row_count_mismatch",
+                     K(data_row_cnt), K(domain_ids.count()), K(rowkey_domain_row_cnt),
+                     K(expect_iter_end), K(i), K(capacity), K(real_cap),
+                     "data_ref_table_id", data_table_ctdef_->ref_table_id_,
+                     "data_tablet_id", data_table_iter_->get_scan_param().tablet_id_,
+                     "data_effective_read_snapshot_scn",
+                     data_table_iter_->get_scan_param().fb_snapshot_.is_valid()
+                         ? data_table_iter_->get_scan_param().fb_snapshot_.get_val_for_tx()
+                         : data_table_iter_->get_scan_param().snapshot_.version().get_val_for_tx(),
+                     "domain_ref_table_id", rowkey_domain_ctdefs_.at(i)->ref_table_id_,
+                     "domain_tablet_id", rowkey_domain_iters_.at(i)->get_scan_param().tablet_id_,
+                     "domain_effective_read_snapshot_scn",
+                     rowkey_domain_iters_.at(i)->get_scan_param().fb_snapshot_.is_valid()
+                         ? rowkey_domain_iters_.at(i)->get_scan_param().fb_snapshot_.get_val_for_tx()
+                         : rowkey_domain_iters_.at(i)->get_scan_param().snapshot_.version().get_val_for_tx());
         ret = OB_ERR_UNEXPECTED;
       } else {
         count = data_row_cnt;
