@@ -678,14 +678,18 @@ int ObAiColumnWorker::try_publish_group_(const ObAiColumnTask &task)
       const ObColumnSchemaV2 *state_col = table->get_column_schema(meta.state_column_id_);
       if (i > 0 && OB_FAIL(update_sql.append(", "))) {
       } else if (AI_COLUMN_TASK_STAGED_OK == group_task.state_) {
-        // JSON casts must parse UTF-8 text rather than store a binary hex literal as opaque.
+        const ObObjType result_type = result_col->get_data_type();
+        const bool decode_staged_text = !ob_is_varbinary_or_binary(
+            result_type, result_col->get_collation_type())
+            && !ob_is_blob(result_type, result_col->get_collation_type());
+        // Staged values are text; hex literals otherwise use binary/hex-number semantics.
         if (OB_FAIL(append_column(update_sql, *result_col))) {
         } else if (group_task.staged_is_null_) {
           ret = update_sql.append("=NULL, ");
-        } else if (OB_FAIL(update_sql.append(ObJsonType == result_col->get_data_type()
+        } else if (OB_FAIL(update_sql.append(decode_staged_text
                                                ? "=CAST(CONVERT(" : "=CAST("))) {
         } else if (OB_FAIL(sql_append_hex_escape_str(group_task.staged_result_, update_sql))) {
-        } else if (ObJsonType == result_col->get_data_type()
+        } else if (decode_staged_text
                    && OB_FAIL(update_sql.append(" USING utf8mb4)"))) {
         } else if (OB_FAIL(update_sql.append(" AS "))) {
         } else if (OB_FAIL(append_target_type(meta, *result_col, update_sql))) {
