@@ -6119,8 +6119,7 @@ int ObDMLResolver::check_basic_column_generated(const ObColumnRefRawExpr *col_ex
     ObQueryCtx *query_ctx = dml_stmt->get_query_ctx();
     if (OB_ISNULL(schema_checker_)) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (OB_FAIL(schema_checker_->get_column_schema(
-            base_table_id, base_column_id, column_schema))) {
+    } else if (OB_FAIL(get_column_schema(base_table_id, base_column_id, column_schema))) {
     } else if (OB_ISNULL(column_schema)) {
       ret = OB_ERR_UNEXPECTED;
     } else if (column_schema->is_ai_result_column()) {
