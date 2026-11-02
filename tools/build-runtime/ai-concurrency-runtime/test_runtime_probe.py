@@ -1,7 +1,10 @@
 import importlib.util
+import subprocess
+import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 
 PATH = Path(__file__).with_name("runtime_probe.py")
@@ -44,27 +47,31 @@ class VisibilityClient:
 
 class VectorRegressionClient:
     def __init__(self, duplicate_code=1062, wrong_ann=False, empty_null_ann=False,
-                 wrong_delete_rollback=False, empty_delete_ann=False, cleanup_ok=True):
+                 wrong_delete_rollback=False, empty_delete_ann=False,
+                 wrong_recovery=False, cleanup_ok=True):
         self.sql = []
         self.duplicate_code = duplicate_code
         self.wrong_ann = wrong_ann
         self.empty_null_ann = empty_null_ann
         self.wrong_delete_rollback = wrong_delete_rollback
         self.empty_delete_ann = empty_delete_ann
+        self.wrong_recovery = wrong_recovery
         self.cleanup_ok = cleanup_ok
         self.deleted = False
 
     def run(self, sql, *, check=True):
         self.sql.append((sql, check))
-        if sql.startswith("INSERT INTO") and "VALUES(2,'[2,0,0,0]')" in sql:
+        if sql.startswith("INSERT INTO") and "VALUES(6,20,'[2,0,0,0]')" in sql:
             return {"ok": False, "rows": [], "returncode": 1,
                     "error": f"ERROR {self.duplicate_code} (23000): duplicate"}
         if sql.startswith("START TRANSACTION"):
             if "DELETE FROM" in sql:
-                return {"ok": True, "rows": ([['1'], ['1'], ['3'], ['0'], ['3']]
+                return {"ok": True, "rows": ([['1'], ['1'], ['4'], ['3'], ['0'], ['3']]
                                                 if self.wrong_delete_rollback else
-                                                [["1"], ["1"], ["3"], ["1"], ["2"]])}
+                                                [["1"], ["1"], ["4"], ["3"], ["1"], ["5"]])}
             return {"ok": True, "rows": [["1"], ["1"], ["2"]]}
+        if sql.startswith("UPDATE ") and "SET id=5 WHERE id=2" in sql:
+            return {"ok": True, "rows": [["1"], ["1"], ["5"]]}
         if sql.startswith("DELETE FROM"):
             self.deleted = True
             return {"ok": True, "rows": []}
@@ -73,8 +80,14 @@ class VectorRegressionClient:
         if sql.startswith("SELECT id FROM"):
             if "l2_distance(v,[0,0,0,0])" in sql and "LIMIT 3" in sql:
                 empty = self.empty_null_ann or (self.deleted and self.empty_delete_ann)
-                return {"ok": True, "rows": [] if empty else [["1"], ["3"]]}
+                return {"ok": True, "rows": [] if empty else [["1"], ["4"], ["3"]]}
+            if "l2_distance(v,[4,0,0,0])" in sql:
+                return {"ok": True, "rows": [["3" if self.wrong_ann else "4"]]}
             return {"ok": True, "rows": [["3" if self.wrong_ann else "2"]]}
+        if sql.startswith("SELECT v=[4,0,0,0]") and ";SELECT id FROM" in sql:
+            return {"ok": True, "rows": ([['0'], ['1'], ['4'], ['3']]
+                                           if self.wrong_recovery else
+                                           [["1"], ["1"], ["4"], ["3"]])}
         if sql.startswith("SELECT v=") or sql.startswith("SELECT v IS NULL"):
             return {"ok": True, "rows": [["1"]]}
         if sql.startswith("DROP TABLE"):
@@ -279,36 +292,40 @@ class RuntimeProbeTest(unittest.TestCase):
     def test_vector_update_regression_covers_updates_null_rollback_and_duplicate(self):
         client = VectorRegressionClient()
         report = probe.run_vector_update_regression(
-            client, "ai_mc_probe_0123456789abcdef")
+            client, "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         self.assertEqual("passed", report["status"])
-        self.assertEqual(["vector_30", "vector_5", "null", "vector_1", "delete"],
+        self.assertEqual(["insert_after_index", "vector_30", "vector_5", "null",
+                          "vector_1", "delete"],
                          [stage["name"] for stage in report["stages"]])
         self.assertTrue(all(stage["passed"] for stage in report["stages"]))
         self.assertTrue(report["rollback_restored"])
+        self.assertTrue(report["primary_key_update"])
         self.assertTrue(report["duplicate_primary_key_1062"])
+        self.assertTrue(report["duplicate_unique_key_1062"])
         self.assertTrue(report["delete_rollback_restored"])
         delete_stage = next(stage for stage in report["stages"] if stage["name"] == "delete")
         self.assertTrue(delete_stage["passed"])
-        self.assertEqual([["1"], ["3"]], delete_stage["ann_rows"])
+        self.assertEqual([["1"], ["4"], ["3"]], delete_stage["ann_rows"])
+        self.assertTrue(report["recovery_restored"])
         combined = "\n".join(sql for sql, _ in client.sql)
         self.assertIn("CREATE VECTOR INDEX idx_vector_regression", combined)
         self.assertIn("SET v=NULL WHERE id=2", combined)
         self.assertIn("START TRANSACTION", combined)
         self.assertIn("ROLLBACK", combined)
-        self.assertLess(combined.index("VALUES(2,'[2,0,0,0]')"),
+        self.assertLess(combined.index("VALUES(6,20,'[2,0,0,0]')"),
                         combined.index("DELETE FROM"))
         self.assertNotIn("CAST(v AS CHAR)", combined)
 
     def test_vector_update_regression_requires_exact_1062_and_ann_results(self):
         wrong_duplicate = probe.run_vector_update_regression(
             VectorRegressionClient(duplicate_code=4016),
-            "ai_mc_probe_0123456789abcdef")
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         wrong_ann = probe.run_vector_update_regression(
             VectorRegressionClient(wrong_ann=True),
-            "ai_mc_probe_0123456789abcdef")
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         empty_null_ann = probe.run_vector_update_regression(
             VectorRegressionClient(empty_null_ann=True),
-            "ai_mc_probe_0123456789abcdef")
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         self.assertEqual("failed", wrong_duplicate["status"])
         self.assertFalse(wrong_duplicate["duplicate_primary_key_1062"])
         self.assertEqual("failed", wrong_ann["status"])
@@ -322,10 +339,10 @@ class RuntimeProbeTest(unittest.TestCase):
     def test_vector_update_regression_rejects_delete_ann_loss_and_rollback_loss(self):
         empty_delete = probe.run_vector_update_regression(
             VectorRegressionClient(empty_delete_ann=True),
-            "ai_mc_probe_0123456789abcdef")
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         rollback_lost = probe.run_vector_update_regression(
             VectorRegressionClient(wrong_delete_rollback=True),
-            "ai_mc_probe_0123456789abcdef")
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         self.assertEqual("failed", empty_delete["status"])
         delete_stage = next(stage for stage in empty_delete["stages"]
                             if stage["name"] == "delete")
@@ -333,13 +350,52 @@ class RuntimeProbeTest(unittest.TestCase):
         self.assertEqual([], delete_stage["ann_rows"])
         self.assertEqual("failed", rollback_lost["status"])
         self.assertFalse(rollback_lost["delete_rollback_restored"])
-        self.assertEqual([["1"], ["1"], ["3"], ["0"], ["3"]],
+        self.assertEqual([["1"], ["1"], ["4"], ["3"], ["0"], ["3"]],
                          rollback_lost["delete_rollback_rows"])
+
+    def test_vector_update_regression_rejects_recovery_loss(self):
+        report = probe.run_vector_update_regression(
+            VectorRegressionClient(wrong_recovery=True),
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
+        self.assertEqual("failed", report["status"])
+        self.assertFalse(report["recovery_restored"])
+
+    def test_owned_restart_reproofs_and_uses_only_stop_start_wait_ready(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            binary = base / "seekdb"
+            binary.write_text("fixture", encoding="utf-8")
+            (base / ".sdb-instance").write_text(
+                "seekdb-instance-v1\n{}\n".format(binary), encoding="utf-8")
+            pids = iter((11, 12))
+            commands = []
+            def run(command, **kwargs):
+                commands.append((command, kwargs))
+                return subprocess.CompletedProcess(command, 0, "", "")
+            args = SimpleNamespace(base_dir=base, host="127.0.0.1", port=2881,
+                                   user="root", obclient=base / "obclient")
+            result = probe.restart_owned_instance(args, lambda _base: next(pids), run)
+            self.assertEqual({"ok": True, "old_pid": 11, "new_pid": 12}, result)
+            self.assertEqual(["stop", "start", "wait-ready"],
+                             [command[0][2] for command in commands])
+            self.assertTrue(all("destroy" not in command[0] for command in commands))
+
+    def test_owned_restart_does_not_stop_when_proof_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            calls = []
+            args = SimpleNamespace(base_dir=base, host="127.0.0.1", port=2881,
+                                   user="root", obclient=base / "obclient")
+            with self.assertRaisesRegex(RuntimeError, "proof failed"):
+                probe.restart_owned_instance(
+                    args, lambda _base: (_ for _ in ()).throw(RuntimeError("proof failed")),
+                    lambda *call, **kwargs: calls.append((call, kwargs)))
+            self.assertEqual([], calls)
 
     def test_vector_update_regression_fails_closed_on_cleanup_and_unsafe_database(self):
         report = probe.run_vector_update_regression(
             VectorRegressionClient(cleanup_ok=False),
-            "ai_mc_probe_0123456789abcdef")
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         self.assertEqual("failed", report["status"])
         self.assertFalse(report["cleanup"])
         client = VectorRegressionClient()

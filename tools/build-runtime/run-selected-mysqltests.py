@@ -480,6 +480,7 @@ def main():
             "--obclient", str(instance_args.obclient),
             "--host", instance_args.host,
             "--port", str(instance_args.port),
+            "--base-dir", str(instance_args.base_dir),
             "--user", "root",
         ]
         output_path = instance_args.work_dir / "ai-concurrency-stdout.log"

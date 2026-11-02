@@ -115,6 +115,7 @@ class AiConcurrencyHookTest(unittest.TestCase):
                     probe_calls.append((command, kwargs))
                     self.assertNotIn("--password", command)
                     self.assertEqual(kwargs["timeout"], 180)
+                    self.assertIn("--base-dir", command)
                     self.assertEqual(kwargs["env"], {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"})
                     if probe_behavior == "timeout":
                         raise subprocess.TimeoutExpired(command, 180, output="partial probe output\n")

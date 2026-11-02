@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -280,12 +281,14 @@ def run_nested_transaction_regression(client: Client, database: str) -> list[int
         raise RuntimeError("nested transaction regression returned a non-integer") from exc
 
 
-def run_vector_update_regression(client: Client, database: str) -> dict:
+def run_vector_update_regression(client: Client, database: str, restart=None) -> dict:
     if not DB_RE.fullmatch(database):
         raise ValueError("unsafe probe database name")
     table = f"{sql_identifier(database)}.{sql_identifier('vector_update_regression')}"
     report = {"status": "failed", "stages": [], "duplicate_primary_key_1062": False,
+              "duplicate_unique_key_1062": False,
               "rollback_restored": False, "delete_rollback_restored": False,
+              "recovery_restored": False,
               "cleanup": False}
 
     def stage(name: str, update: str, value_check: str, ann_sql: str,
@@ -304,10 +307,10 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
 
     try:
         created = client.run(
-            f"CREATE TABLE {table}(id INT PRIMARY KEY,v VECTOR(4))", check=False)
+            f"CREATE TABLE {table}(id INT PRIMARY KEY,u INT UNIQUE,v VECTOR(4))", check=False)
         inserted = client.run(
-            f"INSERT INTO {table} VALUES(1,'[0,0,0,0]'),(2,'[10,0,0,0]'),"
-            "(3,'[20,0,0,0]')", check=False)
+            f"INSERT INTO {table} VALUES(1,10,'[0,0,0,0]'),(2,20,'[10,0,0,0]'),"
+            "(3,30,'[20,0,0,0]')", check=False)
         indexed = client.run(
             f"CREATE VECTOR INDEX idx_vector_regression ON {table}(v) "
             "WITH(distance=l2,type=hnsw,lib=vsag,m=10,ef_construction=12,ef_search=40)",
@@ -318,6 +321,11 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
             report["failure_stage"] = "setup"
             return report
         stages_ok = setup_ok
+        stages_ok = stage(
+            "insert_after_index", f"INSERT INTO {table} VALUES(4,40,'[4,0,0,0]')",
+            f"SELECT v=[4,0,0,0] FROM {table} WHERE id=4",
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[4,0,0,0]) APPROXIMATE LIMIT 1", [["4"]]) and stages_ok
         for name, value in (("vector_30", "[30,0,0,0]"),
                             ("vector_5", "[5,0,0,0]")):
             stages_ok = stage(
@@ -330,7 +338,7 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
             f"SELECT v IS NULL FROM {table} WHERE id=2",
             f"SELECT id FROM {table} WHERE v IS NOT NULL "
             "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3",
-            [["1"], ["3"]]) and stages_ok
+            [["1"], ["4"], ["3"]]) and stages_ok
         stages_ok = stage(
             "vector_1", f"UPDATE {table} SET v=[1,0,0,0] WHERE id=2",
             f"SELECT v=[1,0,0,0] FROM {table} WHERE id=2",
@@ -345,33 +353,57 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
         report["rollback_restored"] = rollback.get("ok") and rollback.get("rows") == [
             ["1"], ["1"], ["2"]]
         report["rollback_rows"] = rollback.get("rows", [])
+        key_update = client.run(
+            f"UPDATE {table} SET id=5 WHERE id=2;"
+            f"SELECT COUNT(*)=0 FROM {table} WHERE id=2;"
+            f"SELECT v=[1,0,0,0] FROM {table} WHERE id=5;"
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[1,0,0,0]) APPROXIMATE LIMIT 1", check=False)
+        report["primary_key_update_rows"] = key_update.get("rows", [])
+        report["primary_key_update"] = (
+            key_update.get("ok") and key_update.get("rows") == [["1"], ["1"], ["5"]])
         duplicate = client.run(
-            f"INSERT INTO {table} VALUES(2,'[2,0,0,0]')", check=False)
+            f"INSERT INTO {table} VALUES(6,20,'[2,0,0,0]')", check=False)
         report["duplicate_primary_key_1062"] = (
             not duplicate.get("ok")
             and re.search(r"\bERROR\s+1062\b", duplicate.get("error", "")) is not None)
+        report["duplicate_unique_key_1062"] = report["duplicate_primary_key_1062"]
         report["duplicate_error"] = duplicate.get("error", "")[:300]
         delete_rollback = client.run(
-            f"START TRANSACTION;DELETE FROM {table} WHERE id=2;"
-            f"SELECT COUNT(*)=0 FROM {table} WHERE id=2;"
+            f"START TRANSACTION;DELETE FROM {table} WHERE id=5;"
+            f"SELECT COUNT(*)=0 FROM {table} WHERE id=5;"
             f"SELECT id FROM {table} WHERE v IS NOT NULL "
             "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3;ROLLBACK;"
-            f"SELECT v=[1,0,0,0] FROM {table} WHERE id=2;"
+            f"SELECT v=[1,0,0,0] FROM {table} WHERE id=5;"
             f"SELECT id FROM {table} WHERE v IS NOT NULL "
             "ORDER BY l2_distance(v,[1,0,0,0]) APPROXIMATE LIMIT 1", check=False)
         report["delete_rollback_rows"] = delete_rollback.get("rows", [])
         report["delete_rollback_restored"] = (
             delete_rollback.get("ok")
-            and delete_rollback.get("rows") == [["1"], ["1"], ["3"], ["1"], ["2"]])
+            and delete_rollback.get("rows") == [["1"], ["1"], ["4"], ["3"], ["1"], ["5"]])
         delete_ok = stage(
-            "delete", f"DELETE FROM {table} WHERE id=2",
-            f"SELECT COUNT(*)=0 FROM {table} WHERE id=2",
+            "delete", f"DELETE FROM {table} WHERE id=5",
+            f"SELECT COUNT(*)=0 FROM {table} WHERE id=5",
             f"SELECT id FROM {table} WHERE v IS NOT NULL "
             "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3",
-            [["1"], ["3"]])
+            [["1"], ["4"], ["3"]])
+        restart_result = {"ok": False, "error": "restart callback missing"}
+        if restart is not None:
+            restart_result = restart()
+        recovery = client.run(
+            f"SELECT v=[4,0,0,0] FROM {table} WHERE id=4;"
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3", check=False)
+        report["restart"] = restart_result
+        report["recovery_rows"] = recovery.get("rows", [])
+        report["recovery_restored"] = (
+            restart_result.get("ok") and recovery.get("ok")
+            and recovery.get("rows") == [["1"], ["1"], ["4"], ["3"]])
         if (stages_ok and report["rollback_restored"]
-                and report["duplicate_primary_key_1062"]
-                and report["delete_rollback_restored"] and delete_ok):
+                and report["primary_key_update"]
+                and report["duplicate_unique_key_1062"]
+                and report["delete_rollback_restored"] and delete_ok
+                and report["recovery_restored"]):
             report["status"] = "passed"
     except Exception as exc:
         report["error"] = str(exc)[:300]
@@ -384,6 +416,45 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
         if not report["cleanup"]:
             report["status"] = "failed"
     return report
+
+
+def restart_owned_instance(args, read_pid=None, run_command=subprocess.run) -> dict:
+    if args.host not in LOCAL_HOSTS or args.user != "root" or args.base_dir.is_symlink():
+        raise RuntimeError("owned restart requires loopback root and a non-symlink base-dir")
+    base_dir = args.base_dir.resolve(strict=True)
+    repo_root = Path(__file__).resolve().parents[3]
+    diagnostics_path = repo_root / "tools" / "build-runtime" / "ai-case-diagnostics.py"
+    sdb = repo_root / ".github" / "script" / "seekdb" / "sdb.py"
+    if read_pid is None:
+        spec = importlib.util.spec_from_file_location("ai_case_diagnostics", diagnostics_path)
+        diagnostics = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(diagnostics)
+        read_pid = diagnostics.read_owned_pid
+    old_pid = read_pid(base_dir)
+    marker = (base_dir / ".sdb-instance").read_text(encoding="utf-8").splitlines()
+    if len(marker) != 2 or marker[0] != "seekdb-instance-v1":
+        raise RuntimeError("invalid owned instance marker")
+    binary = Path(marker[1]).resolve(strict=True)
+    common = {"text": True, "capture_output": True, "check": False, "timeout": 180}
+    commands = [
+        [sys.executable, str(sdb), "stop", "--base-dir", str(base_dir)],
+        [sys.executable, str(sdb), "start", "--binary", str(binary), "--base-dir",
+         str(base_dir), "--port", str(args.port), "--log-level", "WDIAG",
+         "--parameter", "memory_budget=2G", "--parameter", "datafile_size=2G",
+         "--parameter", "log_disk_size=2G", "--parameter", "cpu_count=2",
+         "--parameter", "syslog_level=WDIAG", "--parameter", "enable_async_syslog=false"],
+        [sys.executable, str(sdb), "wait-ready", "--client", str(args.obclient),
+         "--base-dir", str(base_dir), "--host", args.host, "--port", str(args.port),
+         "--user", args.user, "--timeout", "90"],
+    ]
+    for command in commands:
+        result = run_command(command, **common)
+        if result.returncode:
+            raise RuntimeError("owned instance restart command failed")
+    new_pid = read_pid(base_dir)
+    if new_pid == old_pid:
+        raise RuntimeError("owned instance did not acquire a new pid")
+    return {"ok": True, "old_pid": old_pid, "new_pid": new_pid}
 
 
 def run_companion_visibility(client: Client, owned: Owned) -> tuple[dict, bool]:
@@ -511,7 +582,8 @@ def execute(args) -> dict:
         preserved = read_cap(client, owned.endpoint) == 7
         nested = run_nested_transaction_regression(client, owned.database)
         nested_ok = nested == [3, 1, 0, 0, 0]
-        vector_update = run_vector_update_regression(client, owned.database)
+        vector_update = run_vector_update_regression(
+            client, owned.database, lambda: restart_owned_instance(args))
         report.update({"batches": [cap3, cap7], "invalid_rejected": invalid,
                        "invalid_preserved_7": preserved,
                        "nested_transaction_regression": nested,
@@ -553,6 +625,7 @@ def parse_args(argv=None):
     parser.add_argument("--obclient", required=True, type=Path)
     parser.add_argument("--host", default="127.0.0.1", choices=sorted(LOCAL_HOSTS))
     parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--base-dir", required=True, type=Path)
     parser.add_argument("--user", default="root")
     parser.add_argument("--timeout", default=90, type=int,
                         help="per-obclient timeout seconds (default: 90)")
