@@ -19,6 +19,7 @@ on:
         type: boolean
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -36,6 +37,8 @@ jobs:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be an exact 40-character commit" >&2
             exit 2
@@ -79,13 +82,98 @@ jobs:
           RUSTUP_DIST_SERVER: https://rsproxy.cn
           RUSTUP_UPDATE_ROOT: https://rsproxy.cn/rustup
 
+      - name: Restore bounded compiler cache
+        id: ccache-restore
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: >-
+            seekdb-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('deps/init/oceanbase.el9.x86_64.deps', 'rust/rust-toolchain.toml',
+            'build.sh', 'CMakeLists.txt', 'cmake/Env.cmake') }}-${{ inputs.source_ref }}
+          restore-keys: >-
+            seekdb-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('deps/init/oceanbase.el9.x86_64.deps', 'rust/rust-toolchain.toml',
+            'build.sh', 'CMakeLists.txt', 'cmake/Env.cmake') }}-
+
       - name: Initialize dependencies and build release seekdb
         shell: bash
         run: |
-          bash build.sh release --init
+          bash build.sh release --init -DOB_USE_CCACHE=ON
           cmake --build build_release --target seekdb -j2
           test -x build_release/src/observer/seekdb
           df -h /
+
+      - name: Check bounded compiler-cache save
+        id: ccache-save-guard
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.ccache-restore.outputs.cache-hit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "save=false" >> "$GITHUB_OUTPUT"
+          if [[ "$CACHE_HIT" == "true" ]]; then
+            echo "Exact compiler-cache key already exists; skip save."
+            exit 0
+          fi
+
+          ccache_bin="$GITHUB_WORKSPACE/deps/3rd/usr/local/oceanbase/devtools/bin/ccache"
+          if [[ ! -x "$ccache_bin" ]]; then
+            echo "::warning::Repository-pinned ccache executable is unavailable; skip save."
+            exit 0
+          fi
+          "$ccache_bin" --max-size=2G
+          "$ccache_bin" --cleanup
+          "$ccache_bin" --show-stats || true
+
+          if ! cache_bytes="$(du -sb "$CCACHE_DIR" 2>/dev/null | awk '{print $1}')"; then
+            echo "::warning::Cannot measure compiler cache; skip save."
+            exit 0
+          fi
+          if [[ ! "$cache_bytes" =~ ^[0-9]+$ || "$cache_bytes" -gt 2147483648 ]]; then
+            echo "::warning::Compiler cache is missing or exceeds 2 GiB after cleanup; skip save."
+            exit 0
+          fi
+
+          usage_json="$RUNNER_TEMP/actions-cache-usage.json"
+          if ! curl --fail --silent --show-error \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/cache/usage" \
+              -o "$usage_json"; then
+            echo "::warning::Cannot read repository cache usage; skip save."
+            exit 0
+          fi
+          if ! repository_bytes="$(python3 - "$usage_json" <<'PY'
+          import json
+          import sys
+
+          value = json.load(open(sys.argv[1], encoding="utf-8"))["active_caches_size_in_bytes"]
+          if not isinstance(value, int) or value < 0:
+              raise SystemExit(1)
+          print(value)
+          PY
+          )"; then
+            echo "::warning::Repository cache usage response is invalid; skip save."
+            exit 0
+          fi
+          if (( repository_bytes + cache_bytes > 8589934592 )); then
+            echo "::warning::Saving would exceed the 8 GiB aggregate cache guard; skip save."
+            exit 0
+          fi
+          echo "Compiler cache passed 2 GiB object and 8 GiB aggregate guards."
+          echo "save=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save bounded compiler cache
+        if: steps.ccache-save-guard.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
 
       - name: Run AI mysqltests and optional FTS benchmark
         id: diagnostics
