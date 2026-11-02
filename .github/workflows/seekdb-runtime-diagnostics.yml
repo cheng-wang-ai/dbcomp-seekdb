@@ -1,0 +1,117 @@
+name: SeekDB runtime diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Exact 40-character commit to build
+        required: true
+        type: string
+      run_fts:
+        description: Run the complete fixed FTS benchmark after AI mysqltests
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seekdb-runtime-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  build-and-diagnose:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      DIAGNOSTIC_DIR: ${{ runner.temp }}/seekdb-runtime-diagnostics
+    steps:
+      - name: Validate requested commit
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_ref must be an exact 40-character commit" >&2
+            exit 2
+          fi
+
+      - name: Reclaim preinstalled hosted-runner space
+        shell: bash
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+
+      - name: Checkout exact source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
+
+      - name: Checkout diagnostic helper from workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .runtime-tools
+          sparse-checkout: tools/build-runtime
+          fetch-depth: 1
+
+      - name: Install host packages
+        shell: bash
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y git wget curl rpm rpm2cpio cpio make \
+            build-essential binutils m4 libtool-bin libncurses5 python3 libaio1
+
+      - name: Install repository-pinned Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          crates-mirror: 'true'
+          cache: 'false'
+        env:
+          RUSTUP_INIT_URL: https://rsproxy.cn/rustup-init.sh
+          RUSTUP_DIST_SERVER: https://rsproxy.cn
+          RUSTUP_UPDATE_ROOT: https://rsproxy.cn/rustup
+
+      - name: Initialize dependencies and build release seekdb
+        shell: bash
+        run: |
+          bash build.sh release --init
+          cmake --build build_release --target seekdb -j2
+          test -x build_release/src/observer/seekdb
+          df -h /
+
+      - name: Run AI mysqltests and optional FTS benchmark
+        id: diagnostics
+        continue-on-error: true
+        shell: bash
+        env:
+          RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
+        run: >-
+          bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"
+          "$GITHUB_WORKSPACE" "$DIAGNOSTIC_DIR"
+
+      - name: Cap diagnostic artifact size
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$DIAGNOSTIC_DIR"
+          find "$DIAGNOSTIC_DIR" -type f -size +2M -exec sh -c \
+            'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
+          du -sh "$DIAGNOSTIC_DIR"
+
+      - name: Upload bounded diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekdb-runtime-diagnostics-${{ inputs.source_ref }}
+          path: ${{ env.DIAGNOSTIC_DIR }}
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Preserve diagnostic failure status
+        if: steps.diagnostics.outcome == 'failure'
+        shell: bash
+        run: exit 1
