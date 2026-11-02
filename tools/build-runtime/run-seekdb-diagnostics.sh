@@ -147,7 +147,7 @@ run_profiled_fts() {
 
   set +e
   sudo --non-interactive timeout --signal=INT --kill-after=5s 120s \
-    perf record -z -F 49 -g --call-graph dwarf,8192 --max-size 128M \
+    perf record -F 49 -g --call-graph dwarf,8192 --max-size 128M \
     -p "$observer_pid" -o "$perf_data" \
     > "$output_dir/fts-perf-record.log" 2>&1 &
   perf_pid=$!
