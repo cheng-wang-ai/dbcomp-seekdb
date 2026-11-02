@@ -11,6 +11,12 @@ cluster_name="runtime_diag"
 deploy_script="$repo_root/tools/deploy/obd.sh"
 binary="$repo_root/build_release/src/observer/seekdb"
 
+# The checked-in activate_obd.sh falls back to "$DIR/tools/deploy", but DIR is
+# not defined on a GitHub-hosted runner. Keep all OBD runtime state inside the
+# exact source checkout instead of accidentally resolving OBD_HOME to
+# /tools/deploy.
+export _OBD_HOME="$repo_root/tools/deploy"
+
 if [[ "$run_fts" != "0" && "$run_fts" != "1" ]]; then
   echo "RUN_FTS must be 0 or 1" >&2
   exit 2
