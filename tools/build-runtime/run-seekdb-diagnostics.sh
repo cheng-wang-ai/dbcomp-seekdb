@@ -41,6 +41,8 @@ mock_pid=""
 
 collect_logs() {
   local collected="$output_dir/runtime-files"
+  local collected_count=0
+  local max_collected_files=64
   local home_path relative search_root source target
   local -a search_roots=("$repo_root/tools/deploy")
   mkdir -p "$collected"
@@ -52,7 +54,13 @@ collect_logs() {
     fi
   fi
   for search_root in "${search_roots[@]}"; do
+    if (( collected_count >= max_collected_files )); then
+      break
+    fi
     while IFS= read -r -d '' source; do
+      if (( collected_count >= max_collected_files )); then
+        break
+      fi
       if [[ "$source" == "$repo_root"/* ]]; then
         relative="${source#"$repo_root/"}"
       else
@@ -61,10 +69,15 @@ collect_logs() {
       target="$collected/$relative"
       mkdir -p "$(dirname "$target")"
       tail -c 2097152 "$source" > "$target" 2>/dev/null || true
+      collected_count=$((collected_count + 1))
     done < <(find "$search_root" -type f -newer "$marker" \
-      \( -name '*.reject' -o -name '*.log' -o -name '*.wf' \
-         -o -name '*.out' -o -name '*.result' \) -print0 2>/dev/null)
+      \( -name '*.reject' -o -name '*.log' -o -name '*.log.*' \
+         -o -name 'observer.log*' -o -name 'seekdb.log*' -o -name '*.log.wf*' \
+         -o -name '*.wf' -o -name '*.wf.*' -o -name '*.out' \
+         -o -name '*.result' \) -print0 2>/dev/null | sort -z)
   done
+  printf 'collected_files=%s\nmax_collected_files=%s\nper_file_bytes=2097152\n' \
+    "$collected_count" "$max_collected_files" > "$output_dir/runtime-files-status.txt"
 }
 
 resolve_observer_pid() {
