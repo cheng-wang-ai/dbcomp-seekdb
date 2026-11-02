@@ -191,10 +191,13 @@ run_profiled_fts() {
     > "$output_dir/fts-perf-status.txt"
   perf evlist --input "$perf_data" > "$output_dir/fts-perf-events.txt" 2>&1 || true
   perf buildid-list --input "$perf_data" > "$output_dir/fts-perf-buildids.txt" 2>&1 || true
-  perf report --stdio --input "$perf_data" --sort comm,dso,symbol --percent-limit 0.5 \
+  timeout --signal=TERM --kill-after=5s 60s \
+    perf report --stdio --no-inline --no-children --input "$perf_data" \
+    --sort comm,dso,symbol --percent-limit 0.5 \
     > "$output_dir/fts-perf-report.txt" 2> "$output_dir/fts-perf-report-error.txt" || true
   set +e
-  perf script --input "$perf_data" --header 2> "$output_dir/fts-perf-script-error.txt" \
+  timeout --signal=TERM --kill-after=5s 60s \
+    perf script --input "$perf_data" --header 2> "$output_dir/fts-perf-script-error.txt" \
     | awk 'NR <= 12000 {print} NR == 12001 {print "[truncated after 12000 lines]"; exit}' \
     > "$output_dir/fts-perf-script.txt"
   set -e
