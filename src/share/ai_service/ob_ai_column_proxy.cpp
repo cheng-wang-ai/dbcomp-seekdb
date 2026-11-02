@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <cstdio>
+
 #include "share/ai_service/ob_ai_column_proxy.h"
 #include "common/mysqlclient/ob_mysql_proxy.h"
 #include "common/object/ob_object.h"
@@ -36,6 +38,15 @@ namespace
 const char *const AI_COLUMN_CURRENT_TNAME = "oceanbase.__all_ai_column";
 const char *const AI_COLUMN_HISTORY_TNAME = "oceanbase.__all_ai_column_history";
 const char *const AI_COLUMN_TASK_TNAME = "oceanbase.__all_ai_column_task";
+
+void print_write_diag(const char *kind, const int ret, const int64_t affected_rows,
+    const bool allow_zero)
+{
+  std::fprintf(stderr, "DBCOMP_AI_DIAG stage=proxy_write kind=%s ret=%d affected_rows=%lld allow_zero=%d logger_level=%d\n",
+      kind, ret, static_cast<long long>(affected_rows), static_cast<int>(allow_zero),
+      static_cast<int>(OB_LOGGER.get_log_level()));
+  std::fflush(stderr);
+}
 
 int encode_dependency_ids(const ObIArray<uint64_t> &ids, ObSqlString &encoded)
 {
@@ -129,9 +140,11 @@ int execute_write(ObISQLClient &client, const ObSqlString &sql, const bool allow
   int64_t affected_rows = 0;
   if (nullptr != changed) { *changed = false; }
   if (OB_FAIL(client.write(sql.ptr(), affected_rows))) {
+    print_write_diag("client_write", ret, affected_rows, allow_zero);
     LOG_WARN("execute ai column metadata write failed", KR(ret), K(allow_zero));
   } else if (affected_rows > 1 || (!allow_zero && affected_rows != 1)) {
     ret = OB_ERR_UNEXPECTED;
+    print_write_diag("unexpected_affected_rows", ret, affected_rows, allow_zero);
     LOG_WARN("unexpected affected rows from ai column metadata write",
         KR(ret), K(affected_rows), K(allow_zero));
   } else if (nullptr != changed) {
