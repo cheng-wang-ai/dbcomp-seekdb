@@ -177,6 +177,31 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
 
+      - name: Reclaim build objects and record runtime capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIAGNOSTIC_DIR"
+          {
+            echo "before_object_cleanup"
+            df -h /
+            free -h
+            grep -E '^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):' /proc/meminfo
+          } > "$DIAGNOSTIC_DIR/runner-resources.txt"
+          find "$GITHUB_WORKSPACE/build_release" -type f -name '*.o' -delete
+          sync
+          if ! echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null; then
+            echo "drop_caches=unavailable" >> "$DIAGNOSTIC_DIR/runner-resources.txt"
+          else
+            echo "drop_caches=completed" >> "$DIAGNOSTIC_DIR/runner-resources.txt"
+          fi
+          {
+            echo "after_object_cleanup"
+            df -h /
+            free -h
+            grep -E '^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):' /proc/meminfo
+          } >> "$DIAGNOSTIC_DIR/runner-resources.txt"
+
       - name: Run AI mysqltests and optional FTS benchmark
         id: diagnostics
         continue-on-error: true
