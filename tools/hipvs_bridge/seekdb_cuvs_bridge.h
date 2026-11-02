@@ -22,6 +22,11 @@ int seekdb_cuvs_cagra_knn(const float* base, long n, long dim,
 void* seekdb_cuvs_build(const float* base, long n, long dim);
 int   seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
                          unsigned int* out_ids, float* out_dist);
+/* Recompute squared-L2 in the caller's original f32 vectors and order candidate
+ * row offsets in place. The first topk entries are the exact-reranked result. */
+int seekdb_cuvs_rerank_fp32(const float* base, long n, long dim,
+                            const float* query, unsigned int* candidate_offsets,
+                            long candidate_count, long topk, float* out_dist);
 void  seekdb_cuvs_free(void* handle);
 int seekdb_cuvs_serialize(void* handle, const char* filename);
 void* seekdb_cuvs_deserialize(const char* filename, long n, long dim);

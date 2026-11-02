@@ -52,6 +52,9 @@ extern "C" int   seekdb_cuvs_cagra_knn(const float *base, long n, long dim,
 extern "C" void *seekdb_cuvs_build(const float *base, long n, long dim);
 extern "C" int   seekdb_cuvs_search(void *handle, const float *query, long nq, long topk,
                                     unsigned int *out_ids, float *out_dist);
+extern "C" int   seekdb_cuvs_rerank_fp32(const float *base, long n, long dim,
+                                         const float *query, unsigned int *candidate_offsets,
+                                         long candidate_count, long topk, float *out_dist);
 extern "C" void  seekdb_cuvs_free(void *handle);
 extern "C" int seekdb_cuvs_serialize(void *handle, const char *filename);
 extern "C" void *seekdb_cuvs_deserialize(const char *filename, long n, long dim);
@@ -62,6 +65,8 @@ extern "C" void *seekdb_cuvs_deserialize(const char *filename, long n, long dim)
 static int   seekdb_cuvs_cagra_knn(const float *, long, long, const float *, long, long, unsigned int *) { return -1; }
 static void *seekdb_cuvs_build(const float *, long, long) { return nullptr; }
 static int   seekdb_cuvs_search(void *, const float *, long, long, unsigned int *, float *) { return -1; }
+static int   seekdb_cuvs_rerank_fp32(const float *, long, long, const float *, unsigned int *,
+                                    long, long, float *) { return -1; }
 static void  seekdb_cuvs_free(void *) {}
 static int seekdb_cuvs_serialize(void *, const char *) { return -1; }
 static void *seekdb_cuvs_deserialize(const char *, long, long) { return nullptr; }
@@ -264,6 +269,16 @@ static void *ob_cuvs_raw_batch_job(void *arg) {
 }
 
 static const size_t OB_CUVS_MIN_PTS = 256;  // CAGRA needs a graph; below this -> VSAG
+static const size_t OB_CUVS_RERANK_EXTRA = 16;
+
+static long ob_cuvs_candidate_count(size_t n, int64_t topk)
+{
+  if (topk <= 0 || n > static_cast<size_t>(std::numeric_limits<long>::max())) { return 0; }
+  const size_t requested = static_cast<size_t>(topk);
+  if (requested > n || requested > static_cast<size_t>(std::numeric_limits<long>::max())) { return 0; }
+  const size_t extra = n - requested < OB_CUVS_RERANK_EXTRA ? n - requested : OB_CUVS_RERANK_EXTRA;
+  return static_cast<long>(requested + extra);
+}
 
 static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
                                const float *query, int /*dim*/, int64_t topk,
@@ -280,15 +295,23 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
   const size_t n = ent->buf_ids_.size();
   const bool need_build =
       (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr || n >= ent->built_n_ * 2));
-  std::vector<unsigned> off(topk);
-  std::vector<float> dst(topk);
-  ObCuvsJob job{ent, query, topk, static_cast<int>(ent->dim_), n, need_build, &off, &dst, -1, false};
+  const long candidate_count = ob_cuvs_candidate_count(n, topk);
+  if (candidate_count == 0) { return false; }
+  std::vector<unsigned> off(static_cast<size_t>(candidate_count));
+  std::vector<float> dst(static_cast<size_t>(candidate_count));
+  ObCuvsJob job{ent, query, candidate_count, static_cast<int>(ent->dim_), n,
+                need_build, &off, &dst, -1, false};
   pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
   if (pthread_create(&tid, &attr, ob_cuvs_job, &job) == 0) { pthread_join(tid, nullptr); }
   pthread_attr_destroy(&attr);
   if (job.built_) { ob_vsag_trace("cuvs_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
   if (ent->bridge_ == nullptr || job.rc_ != 0) { return false; }
+  if (seekdb_cuvs_rerank_fp32(ent->buf_vecs_.data(), static_cast<long>(n),
+                              static_cast<long>(ent->dim_), query, off.data(),
+                              candidate_count, static_cast<long>(topk), dst.data()) != 0) {
+    return false;
+  }
   // Post-filter: cuVS returned UNFILTERED top-k. Apply the query's row filter
   // (WHERE predicate / deleted rows) with the SAME semantics VSAG uses: a row is
   // valid iff reverse_filter ? test(vid) : !test(vid). If ANY of the top-k is
@@ -2082,9 +2105,13 @@ long cuvs_knn_search_batch(void *key, const float *queries, long nq, long topk,
   const size_t n = ent->buf_ids_.size();
   const bool need_build =
       (n >= OB_CUVS_MIN_PTS && (ent->bridge_ == nullptr || n >= ent->built_n_ * 2));
-  std::vector<unsigned> off(static_cast<size_t>(nq) * topk);
-  std::vector<float> dst(static_cast<size_t>(nq) * topk);
-  ObCuvsBatchJob job{ent, queries, nq, topk, n, need_build,
+  const long candidate_count = ob_cuvs_candidate_count(n, topk);
+  if (candidate_count == 0 || static_cast<size_t>(nq) >
+      std::numeric_limits<size_t>::max() / static_cast<size_t>(candidate_count)) { return 0; }
+  const size_t candidate_total = static_cast<size_t>(nq) * static_cast<size_t>(candidate_count);
+  std::vector<unsigned> off(candidate_total);
+  std::vector<float> dst(candidate_total);
+  ObCuvsBatchJob job{ent, queries, nq, candidate_count, n, need_build,
                      off.data(), dst.data(), 0, false};
   pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
@@ -2093,11 +2120,18 @@ long cuvs_knn_search_batch(void *key, const float *queries, long nq, long topk,
   if (job.built_) { ob_vsag_trace("cuvs_batch_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
   if (job.served_ != nq) { return 0; }
   for (long q = 0; q < nq; ++q) {
+    const size_t candidate_base = static_cast<size_t>(q) * static_cast<size_t>(candidate_count);
+    if (seekdb_cuvs_rerank_fp32(ent->buf_vecs_.data(), static_cast<long>(n),
+                                static_cast<long>(ent->dim_),
+                                queries + static_cast<size_t>(q) * static_cast<size_t>(ent->dim_),
+                                off.data() + candidate_base, candidate_count, topk,
+                                dst.data() + candidate_base) != 0) { return 0; }
     for (long i = 0; i < topk; ++i) {
-      const size_t p = static_cast<size_t>(q) * topk + i;
-      const unsigned o = off[p];
-      out_ids[p] = (o < ent->ids_.size()) ? ent->ids_[o] : -1;
-      out_dist[p] = dst[p];
+      const size_t in = candidate_base + static_cast<size_t>(i);
+      const size_t out = static_cast<size_t>(q) * static_cast<size_t>(topk) + static_cast<size_t>(i);
+      const unsigned o = off[in];
+      out_ids[out] = (o < ent->ids_.size()) ? ent->ids_[o] : -1;
+      out_dist[out] = dst[in];
     }
   }
   ob_vsag_trace("cuvs_batch", key, nq, topk);
@@ -2115,11 +2149,32 @@ long cuvs_batch_knn(const float *base, long n, long dim,
   if (!ob_cuvs_enabled()) { return 0; }
   if (base == nullptr || query == nullptr || out_ids == nullptr ||
       out_dist == nullptr || n <= 0 || dim <= 0 || nq <= 0 || topk <= 0) { return 0; }
-  ObCuvsRawBatchJob job{base, n, dim, query, nq, topk, out_ids, out_dist, 0};
+  const long candidate_count = ob_cuvs_candidate_count(static_cast<size_t>(n), topk);
+  if (candidate_count == 0 || static_cast<size_t>(nq) >
+      std::numeric_limits<size_t>::max() / static_cast<size_t>(candidate_count)) { return 0; }
+  const size_t candidate_total = static_cast<size_t>(nq) * static_cast<size_t>(candidate_count);
+  std::vector<unsigned> candidate_offsets(candidate_total);
+  std::vector<float> candidate_distances(candidate_total);
+  ObCuvsRawBatchJob job{base, n, dim, query, nq, candidate_count,
+                        candidate_offsets.data(), candidate_distances.data(), 0};
   pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
   if (pthread_create(&tid, &attr, ob_cuvs_raw_batch_job, &job) == 0) { pthread_join(tid, nullptr); }
   pthread_attr_destroy(&attr);
+  if (job.served_ != nq) { return 0; }
+  for (long q = 0; q < nq; ++q) {
+    const size_t candidate_base = static_cast<size_t>(q) * static_cast<size_t>(candidate_count);
+    if (seekdb_cuvs_rerank_fp32(base, n, dim,
+                                query + static_cast<size_t>(q) * static_cast<size_t>(dim),
+                                candidate_offsets.data() + candidate_base, candidate_count, topk,
+                                candidate_distances.data() + candidate_base) != 0) { return 0; }
+    for (long i = 0; i < topk; ++i) {
+      const size_t in = candidate_base + static_cast<size_t>(i);
+      const size_t out = static_cast<size_t>(q) * static_cast<size_t>(topk) + static_cast<size_t>(i);
+      out_ids[out] = candidate_offsets[in];
+      out_dist[out] = candidate_distances[in];
+    }
+  }
   ob_vsag_trace("cuvs_raw_batch", base, nq, topk);
   return job.served_;
 }
