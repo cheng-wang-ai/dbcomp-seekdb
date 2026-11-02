@@ -21,6 +21,15 @@ class FakeClient:
 
 
 class RuntimeProbeTest(unittest.TestCase):
+    def test_peak_below_cap_is_inconclusive(self):
+        self.assertEqual(probe.classify_peak(2, 3), "inconclusive")
+
+    def test_peak_equal_to_cap_passes(self):
+        self.assertEqual(probe.classify_peak(7, 7), "passed")
+
+    def test_peak_above_cap_fails(self):
+        self.assertEqual(probe.classify_peak(4, 3), "failed")
+
     def test_validate_result_rows_accepts_json_string_values(self):
         rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
         self.assertEqual(probe.validate_result_rows(rows), (True, None))

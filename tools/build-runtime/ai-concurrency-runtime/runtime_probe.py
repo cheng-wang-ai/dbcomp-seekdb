@@ -201,6 +201,14 @@ def validate_result_rows(rows: list[list[str]]) -> tuple[bool, dict | None]:
     return True, None
 
 
+def classify_peak(peak: int, cap: int) -> str:
+    if peak > cap:
+        return "failed"
+    if peak == cap:
+        return "passed"
+    return "inconclusive"
+
+
 def run_batch(client: Client, owned: Owned, tracker: Tracker, cap: int) -> dict:
     tracker.reset()
     result = client.run(f"SELECT id,AI_COMPLETE({sql_literal(owned.model)},prompt) "
@@ -208,14 +216,13 @@ def run_batch(client: Client, owned: Owned, tracker: Tracker, cap: int) -> dict:
     stats = tracker.snapshot()
     mapping_ok, mapping_diagnostic = validate_result_rows(result["rows"])
     count_ok = stats["request_count"] == ROWS
-    if not mapping_ok or not count_ok or stats["peak"] > cap:
+    if not mapping_ok or not count_ok:
         status = "failed"
-    elif stats["peak"] <= 1:
-        status = "inconclusive"
     else:
-        status = "passed"
+        status = classify_peak(stats["peak"], cap)
     return {"status": status, "cap": cap,
             "observed_peak_active_handlers_until_response_ready": stats["peak"],
+            "exercised_configured_bound": stats["peak"] == cap,
             "request_count": stats["request_count"], "mapping_ok": mapping_ok,
             "mapping_diagnostic": mapping_diagnostic,
             "varied_completion_order": stats["completion_order"] !=
