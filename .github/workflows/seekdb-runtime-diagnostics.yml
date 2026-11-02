@@ -239,41 +239,6 @@ jobs:
             grep -E '^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):' /proc/meminfo
           } >> "$DIAGNOSTIC_DIR/runner-resources.txt"
 
-      - name: Run AI function mysqltests
-        id: diagnostics_ai_function
-        if: ${{ !cancelled() && steps.build_seekdb.outcome == 'success' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          RUN_FTS: '0'
-          PROFILE_FTS: '0'
-          DIAGNOSTIC_PHASE: ai-function
-        run: >-
-          bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"
-          "$GITHUB_WORKSPACE" "$DIAGNOSTIC_DIR/ai-function-phase"
-
-      - name: Cap AI function artifact size
-        if: always()
-        shell: bash
-        run: |
-          phase_dir="$DIAGNOSTIC_DIR/ai-function-phase"
-          mkdir -p "$phase_dir"
-          if [[ -f "$DIAGNOSTIC_DIR/runner-resources.txt" ]]; then
-            cp "$DIAGNOSTIC_DIR/runner-resources.txt" "$phase_dir/runner-resources.txt"
-          fi
-          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' -size +2M -exec sh -c \
-            'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
-          du -sh "$phase_dir"
-
-      - name: Upload AI function diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: seekdb-ai-function-diagnostics-${{ inputs.source_ref }}
-          path: ${{ env.DIAGNOSTIC_DIR }}/ai-function-phase
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Run FTS benchmark and optional profile
         id: diagnostics_fts
         if: ${{ !cancelled() && steps.build_seekdb.outcome == 'success' }}
@@ -306,6 +271,41 @@ jobs:
         with:
           name: seekdb-fts-diagnostics-${{ inputs.source_ref }}
           path: ${{ env.DIAGNOSTIC_DIR }}/fts-phase
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Run AI function mysqltests
+        id: diagnostics_ai_function
+        if: ${{ !cancelled() && steps.build_seekdb.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          RUN_FTS: '0'
+          PROFILE_FTS: '0'
+          DIAGNOSTIC_PHASE: ai-function
+        run: >-
+          bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"
+          "$GITHUB_WORKSPACE" "$DIAGNOSTIC_DIR/ai-function-phase"
+
+      - name: Cap AI function artifact size
+        if: always()
+        shell: bash
+        run: |
+          phase_dir="$DIAGNOSTIC_DIR/ai-function-phase"
+          mkdir -p "$phase_dir"
+          if [[ -f "$DIAGNOSTIC_DIR/runner-resources.txt" ]]; then
+            cp "$DIAGNOSTIC_DIR/runner-resources.txt" "$phase_dir/runner-resources.txt"
+          fi
+          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' -size +2M -exec sh -c \
+            'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
+          du -sh "$phase_dir"
+
+      - name: Upload AI function diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekdb-ai-function-diagnostics-${{ inputs.source_ref }}
+          path: ${{ env.DIAGNOSTIC_DIR }}/ai-function-phase
           retention-days: 1
           if-no-files-found: error
 
