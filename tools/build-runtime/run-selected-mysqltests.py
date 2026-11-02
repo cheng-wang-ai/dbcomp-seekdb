@@ -5,9 +5,11 @@ import argparse
 import importlib.util
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
@@ -16,6 +18,8 @@ MAX_PROCESS_THREADS = 128
 MAX_PROCESS_LOG_FDS = 128
 AI_CONCURRENCY_TIMEOUT = 180
 AI_CONCURRENCY_FAILURE = 5
+WATCHDOG_DELAY = 120
+WATCHDOG_STOP_TIMEOUT = 3
 
 
 def copy_tail(source, destination):
@@ -72,10 +76,96 @@ def main():
     ai_metadata_collected = False
     runtime_parameters_collected = False
     ai_concurrency = {"status_seeded": False, "attempted": False, "passed": False}
+    case_attempts = {}
+
+    def write_current_case(instance_args, state):
+        path = instance_args.work_dir / "current-case.json"
+        temporary = path.with_name(".current-case.{}.tmp".format(os.getpid()))
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with temporary.open("w", encoding="utf-8") as output:
+                json.dump(state, output, ensure_ascii=False, sort_keys=True)
+                output.write("\n")
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(str(temporary), str(path))
+        except OSError:
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
 
     def evidence_dir(instance_args, case):
         safe_name = case.name.replace("/", "_").replace("\\", "_")
         return instance_args.work_dir / "attempt_evidence" / safe_name
+
+    def start_case_watchdog(instance_args, case, attempt):
+        if not ("ai_function" in args.suite or "ai_column" in args.suite):
+            return None
+        helper = Path(__file__).resolve().parent / "ai-case-diagnostics.py"
+        output_dir = (
+            evidence_dir(instance_args, case)
+            / "attempt-{}".format(attempt)
+            / "hang-snapshot"
+        )
+        command = [
+            sys.executable,
+            str(helper),
+            "--base-dir", str(instance_args.base_dir),
+            "--client", str(instance_args.obclient),
+            "--host", instance_args.host,
+            "--port", str(instance_args.port),
+            "--user", "root",
+            "--output-dir", str(output_dir),
+            "--delay", str(WATCHDOG_DELAY),
+        ]
+        try:
+            return subprocess.Popen(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                env={
+                    "LANG": "C.UTF-8",
+                    "LC_ALL": "C.UTF-8",
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                },
+            )
+        except OSError as exc:
+            try:
+                output_dir.mkdir(parents=True, exist_ok=True)
+                (output_dir / "status.json").write_text(
+                    json.dumps(
+                        {"status": "launch_failed", "error": type(exc).__name__},
+                        sort_keys=True,
+                    ) + "\n",
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+            return None
+
+    def stop_case_watchdog(process):
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=WATCHDOG_STOP_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=WATCHDOG_STOP_TIMEOUT)
+            else:
+                process.wait()
+        except (ChildProcessError, OSError, subprocess.TimeoutExpired):
+            pass
 
     def snapshot_reject(instance_args, case, log_dir, destination):
         reject = log_dir / (case.result_file.stem + ".reject")
@@ -446,6 +536,16 @@ def main():
         )
 
     def run_case_with_evidence(instance_args, deploy_dir, case, tmp_dir, log_dir):
+        attempt = case_attempts.get(case.name, 0) + 1
+        case_attempts[case.name] = attempt
+        case_state = {
+            "attempt": attempt,
+            "name": case.name,
+            "start_time_unix": time.time(),
+            "status": "running",
+        }
+        write_current_case(instance_args, case_state)
+        watchdog = start_case_watchdog(instance_args, case, attempt)
         evidence_context.update(
             {"args": instance_args, "case": case, "log_dir": log_dir}
         )
@@ -453,6 +553,8 @@ def main():
             return_code, output = run_case(
                 instance_args, deploy_dir, case, tmp_dir, log_dir
             )
+            case_state["status"] = "passed" if return_code == 0 else "failed"
+            write_current_case(instance_args, case_state)
             if (
                 return_code == 0
                 and run_ai_concurrency
@@ -470,6 +572,8 @@ def main():
                     snapshot_startup_log(instance_args, destination)
             return return_code, output
         except BaseException as exc:
+            case_state["status"] = "interrupted"
+            write_current_case(instance_args, case_state)
             destination = evidence_dir(instance_args, case) / "interrupted"
             try:
                 if not destination.exists():
@@ -488,6 +592,7 @@ def main():
                 pass
             raise
         finally:
+            stop_case_watchdog(watchdog)
             evidence_context.update({"args": None, "case": None, "log_dir": None})
 
     def discover_selected(repo_root):
@@ -506,6 +611,19 @@ def main():
             "--base-dir", instance_args.base_dir,
             "--port", instance_args.port,
         ]
+        start_sdb_script = sdb_script
+        if "ai_function" in args.suite or "ai_column" in args.suite:
+            start_sdb_script = (
+                Path(__file__).resolve().parents[2]
+                / ".github" / "script" / "seekdb" / "sdb.py"
+            )
+            if not start_sdb_script.is_file():
+                raise runner.RunnerError(
+                    "trusted diagnostic sdb helper is unavailable: {}".format(
+                        start_sdb_script
+                    )
+                )
+            start_arguments.extend(("--log-level", "WARN"))
         for parameter in (
             "memory_budget=2G",
             "datafile_size=2G",
@@ -516,7 +634,11 @@ def main():
         ):
             start_arguments.extend(("--parameter", parameter))
         runner.run_sdb(
-            sdb_script, "start", start_arguments, "start bounded seekdb", repo_root
+            start_sdb_script,
+            "start",
+            start_arguments,
+            "start bounded seekdb",
+            repo_root,
         )
         runner.run_sdb(
             sdb_script,

@@ -82,6 +82,33 @@ class AiConcurrencyHookTest(unittest.TestCase):
             fake_runner.write_text(textwrap.dedent(FAKE_RUNNER), encoding="utf-8")
             work_dir = root / "work"
             probe_calls = []
+            watchdogs = []
+            watchdog_signals = []
+
+            class FakeWatchdog:
+                def __init__(self, command, kwargs):
+                    self.command = command
+                    self.kwargs = kwargs
+                    self.pid = 42000 + len(watchdogs)
+                    self.returncode = None
+
+                def poll(self):
+                    return self.returncode
+
+                def wait(self, timeout=None):
+                    if self.returncode is None:
+                        raise subprocess.TimeoutExpired(self.command, timeout)
+                    return self.returncode
+
+            def fake_popen(command, **kwargs):
+                process = FakeWatchdog(command, kwargs)
+                watchdogs.append(process)
+                return process
+
+            def fake_killpg(pid, sig):
+                watchdog_signals.append((pid, sig))
+                process = next(item for item in watchdogs if item.pid == pid)
+                process.returncode = -sig
 
             def fake_subprocess(command, **kwargs):
                 if any(str(item).endswith("ai-concurrency-runtime/runtime_probe.py") for item in command):
@@ -102,7 +129,9 @@ class AiConcurrencyHookTest(unittest.TestCase):
             ]
             with mock.patch.object(sys, "argv", argv), \
                  mock.patch.dict(os.environ, {"RUN_AI_CONCURRENCY_CHECK": "1" if enabled else "0"}), \
-                 mock.patch.object(wrapper.subprocess, "run", side_effect=fake_subprocess):
+                 mock.patch.object(wrapper.subprocess, "run", side_effect=fake_subprocess), \
+                 mock.patch.object(wrapper.subprocess, "Popen", side_effect=fake_popen), \
+                 mock.patch.object(wrapper.os, "killpg", side_effect=fake_killpg):
                 try:
                     status = wrapper.main()
                     interrupted = False
@@ -113,6 +142,32 @@ class AiConcurrencyHookTest(unittest.TestCase):
                 path.name: path.read_text(encoding="utf-8")
                 for path in work_dir.glob("ai-concurrency-*")
             }
+            current_case = json.loads(
+                (work_dir / "current-case.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(current_case["name"], "ai_function.fixture")
+            self.assertEqual(
+                current_case["attempt"], 2 if mode == "success-twice" else 1
+            )
+            expected_status = {
+                "interrupt": "interrupted",
+                "no-pass": "failed",
+            }.get(mode, "passed")
+            self.assertEqual(current_case["status"], expected_status)
+            self.assertIsInstance(current_case["start_time_unix"], float)
+            self.assertEqual(len(watchdogs), 2 if mode == "success-twice" else 1)
+            for process in watchdogs:
+                self.assertTrue(process.kwargs["start_new_session"])
+                self.assertEqual(process.command[-2:], ["--delay", "120"])
+                self.assertNotIn("--password", process.command)
+                self.assertEqual(
+                    process.kwargs["env"].keys(), {"LANG", "LC_ALL", "PATH"}
+                )
+                self.assertIsNotNone(process.returncode)
+            self.assertEqual(
+                [sig for _, sig in watchdog_signals],
+                [wrapper.signal.SIGTERM] * len(watchdogs),
+            )
             return status, interrupted, probe_calls, files
 
     def test_probe_runs_once_after_first_success(self):

@@ -88,7 +88,10 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           path: .runtime-tools
-          sparse-checkout: tools/build-runtime
+          sparse-checkout: |
+            tools/build-runtime
+            .github/script/seekdb/sdb.py
+          sparse-checkout-cone-mode: false
           fetch-depth: 1
 
       - name: Fetch optional paired candidate

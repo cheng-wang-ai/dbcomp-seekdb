@@ -62,6 +62,7 @@ time.sleep(300)
 def run_sdb(sdb_script, command, arguments, description, cwd):
     if command == "start":
         CURRENT.work_dir.mkdir(parents=True, exist_ok=True)
+        (CURRENT.work_dir / "start-sdb-script.txt").write_text(str(sdb_script) + "\n")
         (CURRENT.work_dir / "start-arguments.txt").write_text(
             "\n".join(str(item) for item in arguments) + "\n"
         )

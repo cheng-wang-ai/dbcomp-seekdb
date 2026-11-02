@@ -126,6 +126,9 @@ def build_start_command(args, base_dir):
     ]
     if args.nodaemon:
         command.append("--nodaemon")
+    log_level = getattr(args, "log_level", None)
+    if log_level is not None:
+        command.extend(("--log-level", log_level))
     for parameter in args.parameter:
         command.extend(("--parameter", parameter))
     return command
@@ -509,6 +512,12 @@ def create_parser():
     start.add_argument("--binary", required=True, help="seekdb executable")
     start.add_argument("--base-dir", required=True, help="seekdb base directory")
     start.add_argument("--port", type=int, default=DEFAULT_PORT)
+    start.add_argument(
+        "--log-level",
+        choices=("ERROR", "WARN", "INFO", "EDIAG", "WDIAG", "TRACE", "DEBUG"),
+        default=None,
+        help="seekdb server log level",
+    )
     start.add_argument(
         "--parameter",
         action="append",
