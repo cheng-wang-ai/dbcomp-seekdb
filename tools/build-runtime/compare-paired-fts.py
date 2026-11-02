@@ -47,7 +47,7 @@ def load_probe(path):
         probe = json.load(input_file)
     if not isinstance(probe, dict):
         raise ValueError("correctness probe is not an object: {}".format(path))
-    if probe.get("schema_version") != 2 or probe.get("seed") != "fts-sort-correctness-v1":
+    if probe.get("schema_version") != 2 or probe.get("seed") != "fts-sort-correctness-v2":
         raise ValueError("unexpected correctness probe schema: {}".format(path))
     if probe.get("extended") is not True:
         raise ValueError("correctness probe did not run extended QA: {}".format(path))

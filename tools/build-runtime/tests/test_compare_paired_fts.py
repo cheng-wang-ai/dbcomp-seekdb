@@ -68,7 +68,7 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
     return {
         "schema_version": 2,
         "label": label,
-        "seed": "fts-sort-correctness-v1",
+        "seed": "fts-sort-correctness-v2",
         "status": "passed",
         "extended": True,
         "cleanup": {"dropped": True},

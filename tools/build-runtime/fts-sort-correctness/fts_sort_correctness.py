@@ -147,6 +147,10 @@ VALUES = [
     (15, "prefix_" + "x" * 240 + "a"),
     (16, "prefix_" + "x" * 240 + "b"),
     (17, "nul\x00inside"), (18, "ß"), (19, "ss"),
+    (21, "x" * 64), (22, "x" * 65),
+    (23, "x" * 64), (24, "x" * 65),
+    (25, "界" * 21 + "a"), (26, "界" * 21 + "aa"),
+    (27, "界" * 21 + "a"), (28, "界" * 21 + "aa"),
 ]
 
 
@@ -181,6 +185,22 @@ def compare_paths(client: Client, db: str, table: str) -> dict[str, Any]:
     encoded = client.run(order_sql(db, table, True), check=False)
     left, right = comparable_outcome(legacy), comparable_outcome(encoded)
     return {"legacy": left, "encoded": right, "equal": left == right}
+
+
+def compare_equal_values(client: Client, db: str, table: str, collation: str) -> dict[str, Any]:
+    expected = [[str(ident), "1"] for ident in sorted([ident for ident, _ in VALUES] + [20])]
+    outcomes = []
+    for enabled in (False, True):
+        sql = (
+            "SELECT /*+ opt_param('enable_newsort','%s') */ id,"
+            "CASE WHEN val IS NULL THEN STRCMP(val,val) IS NULL "
+            "ELSE STRCMP(val COLLATE %s,SUBSTRING(CONCAT('z',val),2) COLLATE %s)=0 END "
+            "FROM `%s`.`%s` ORDER BY id" % (hint(enabled), collation, collation, db, table)
+        )
+        outcomes.append(comparable_outcome(client.run(sql, check=False)))
+    passed = all(outcome.get("ok") and outcome.get("rows") == expected for outcome in outcomes)
+    return {"legacy": outcomes[0], "encoded": outcomes[1], "equal": passed,
+            "note": "same content in independently produced buffers, including byte-length 64/65 and NULL"}
 
 
 def explain_activation(client: Client, db: str, table: str) -> dict[str, Any]:
@@ -549,7 +569,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     db = make_database_name(token)
     marker = secrets.token_hex(24)
     report: dict[str, Any] = {
-        "schema_version": 2, "label": args.label, "seed": "fts-sort-correctness-v1",
+        "schema_version": 2, "label": args.label, "seed": "fts-sort-correctness-v2",
         "started_unix": int(time.time()), "status": "failed", "database": db,
         "extended": args.extended,
         "coverage": ["varchar_general_ci_order", "varchar_bin_order", "invalid_utf8_sql_boundary",
@@ -570,6 +590,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         report["ordering"] = {
             "utf8mb4_general_ci": compare_paths(client, db, "sort_values"),
             "utf8mb4_bin": compare_paths(client, db, "sort_values_bin"),
+            "equal_values_general_ci": compare_equal_values(
+                client, db, "sort_values", "utf8mb4_general_ci"),
+            "equal_values_bin": compare_equal_values(
+                client, db, "sort_values_bin", "utf8mb4_bin"),
         }
         report["explain"] = {
             "utf8mb4_general_ci": explain_activation(client, db, "sort_values"),
