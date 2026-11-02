@@ -5,17 +5,26 @@ set -euo pipefail
 repo_root="${1:-$PWD}"
 output_dir="${2:-${RUNNER_TEMP:-/tmp}/seekdb-runtime-diagnostics}"
 run_fts="${RUN_FTS:-0}"
+profile_fts="${PROFILE_FTS:-0}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cluster_name="runtime_diag"
 deploy_script="$repo_root/tools/deploy/obd.sh"
 binary="$repo_root/build_release/src/observer/seekdb"
 
-if [[ ! -d "$repo_root/.git" || ! -f "$deploy_script" || ! -x "$binary" ]]; then
-  echo "Expected a built seekdb checkout: $repo_root" >&2
-  exit 2
-fi
 if [[ "$run_fts" != "0" && "$run_fts" != "1" ]]; then
   echo "RUN_FTS must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$profile_fts" != "0" && "$profile_fts" != "1" ]]; then
+  echo "PROFILE_FTS must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$profile_fts" == "1" && "$run_fts" != "1" ]]; then
+  echo "PROFILE_FTS=1 requires RUN_FTS=1 so the unprofiled benchmark runs first" >&2
+  exit 2
+fi
+if [[ ! -d "$repo_root/.git" || ! -f "$deploy_script" || ! -x "$binary" ]]; then
+  echo "Expected a built seekdb checkout: $repo_root" >&2
   exit 2
 fi
 
@@ -35,6 +44,114 @@ collect_logs() {
   done < <(find "$repo_root/tools/deploy" -type f -newer "$marker" \
     \( -name '*.reject' -o -name '*.log' -o -name '*.out' -o -name '*.result' \) \
     -print0 2>/dev/null)
+}
+
+resolve_observer_pid() {
+  local home_path pid_output candidate proc_path exe_path exe_name cwd_path cmdline
+  home_path="$(awk '$1 == "home_path:" {print $2; exit}' "$repo_root/tools/deploy/single.yaml")"
+  pid_output="$output_dir/observer-pid-command.txt"
+  "$deploy_script" pid -n "$cluster_name" > "$pid_output" 2>&1 || true
+
+  while IFS= read -r candidate; do
+    [[ "$candidate" =~ ^[0-9]+$ && -e "/proc/$candidate/exe" ]] || continue
+    exe_path="$(readlink -f "/proc/$candidate/exe" 2>/dev/null || true)"
+    exe_name="$(basename "$exe_path")"
+    cwd_path="$(readlink -f "/proc/$candidate/cwd" 2>/dev/null || true)"
+    cmdline="$(tr '\0' ' ' < "/proc/$candidate/cmdline" 2>/dev/null || true)"
+    if [[ "$exe_name" =~ ^(seekdb|observer)$ ]] \
+        && { [[ -n "$home_path" && "$exe_path" == "$home_path"/* ]] \
+             || [[ -n "$home_path" && "$cwd_path" == "$home_path"* ]] \
+             || [[ -n "$home_path" && "$cmdline" == *"$home_path"* ]]; }; then
+      echo "$candidate"
+      return 0
+    fi
+  done < <(tr -cs '0-9' '\n' < "$pid_output" | sort -u)
+
+  for proc_path in /proc/[0-9]*; do
+    candidate="${proc_path#/proc/}"
+    [[ -e "$proc_path/exe" ]] || continue
+    exe_path="$(readlink -f "$proc_path/exe" 2>/dev/null || true)"
+    exe_name="$(basename "$exe_path")"
+    cwd_path="$(readlink -f "$proc_path/cwd" 2>/dev/null || true)"
+    cmdline="$(tr '\0' ' ' < "$proc_path/cmdline" 2>/dev/null || true)"
+    if [[ "$exe_name" =~ ^(seekdb|observer)$ ]] \
+        && { [[ -n "$home_path" && "$exe_path" == "$home_path"/* ]] \
+             || [[ -n "$home_path" && "$cwd_path" == "$home_path"* ]] \
+             || [[ -n "$home_path" && "$cmdline" == *"$home_path"* ]]; }; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+run_profiled_fts() {
+  local observer_pid perf_pid perf_status perf_data
+  perf_data="$output_dir/fts-perf.data"
+  if ! command -v perf >/dev/null 2>&1; then
+    echo "unavailable: perf executable is absent" > "$output_dir/fts-perf-status.txt"
+    return 0
+  fi
+  perf --version > "$output_dir/fts-perf-version.txt" 2>&1 || true
+  cat /proc/sys/kernel/perf_event_paranoid > "$output_dir/fts-perf-event-paranoid.txt" 2>/dev/null || true
+  if ! observer_pid="$(resolve_observer_pid)"; then
+    echo "unavailable: deployed observer PID could not be resolved and validated" \
+      > "$output_dir/fts-perf-status.txt"
+    return 0
+  fi
+  echo "$observer_pid" > "$output_dir/observer-pid.txt"
+  {
+    echo "observer_executable=$(readlink -f "/proc/$observer_pid/exe" 2>/dev/null || true)"
+    file "$binary" 2>&1 || true
+    readelf -S "$binary" 2>/dev/null | grep -E '\.(symtab|debug_info|debug_line)' || true
+  } > "$output_dir/observer-symbols.txt"
+
+  set +e
+  sudo --non-interactive timeout --signal=INT --kill-after=5s 120s \
+    perf record -z -F 49 -g --call-graph dwarf,8192 --max-size 128M \
+    -p "$observer_pid" -o "$perf_data" \
+    > "$output_dir/fts-perf-record.log" 2>&1 &
+  perf_pid=$!
+  sleep 2
+  if ! kill -0 "$perf_pid" 2>/dev/null; then
+    wait "$perf_pid"
+    perf_status=$?
+    set -e
+    echo "unavailable: perf record exited before workload, status=$perf_status" \
+      > "$output_dir/fts-perf-status.txt"
+    return 0
+  fi
+  set -e
+
+  set +e
+  LABEL="profiled-$(git rev-parse --short=12 HEAD)" ROWS=20000 BATCH=500 \
+    ROUNDS=3000 QUERY_ROUNDS=200 SAMPLES=3 WARMUP=30 SKIP_LOAD=0 \
+    OUTPUT="$output_dir/fts-profiled-workload-report.txt" \
+    bash "$repo_root/tools/benchmark/fts_large_bench.sh" \
+    > "$output_dir/fts-profiled-workload-console.log" 2>&1
+  echo "$?" > "$output_dir/fts-profiled-workload-status.txt"
+  wait "$perf_pid"
+  perf_status=$?
+  set -e
+
+  if [[ ! -s "$perf_data" ]]; then
+    echo "unavailable: perf record failed or produced no data, status=$perf_status" \
+      > "$output_dir/fts-perf-status.txt"
+    return 0
+  fi
+  sudo chown "$(id -u):$(id -g)" "$perf_data"
+  echo "available: sampled separately from the unprofiled scoring run; recorder_status=$perf_status" \
+    > "$output_dir/fts-perf-status.txt"
+  perf evlist --input "$perf_data" > "$output_dir/fts-perf-events.txt" 2>&1 || true
+  perf buildid-list --input "$perf_data" > "$output_dir/fts-perf-buildids.txt" 2>&1 || true
+  perf report --stdio --input "$perf_data" --sort comm,dso,symbol --percent-limit 0.5 \
+    > "$output_dir/fts-perf-report.txt" 2> "$output_dir/fts-perf-report-error.txt" || true
+  set +e
+  perf script --input "$perf_data" --header 2> "$output_dir/fts-perf-script-error.txt" \
+    | awk 'NR <= 12000 {print} NR == 12001 {print "[truncated after 12000 lines]"; exit}' \
+    > "$output_dir/fts-perf-script.txt"
+  set -e
+  zstd --rm -f -q -T0 "$perf_data" -o "$perf_data.zst"
 }
 
 cleanup() {
@@ -107,6 +224,9 @@ if [[ "$run_fts" == "1" ]]; then
     > "$output_dir/fts-console.log" 2>&1
   python3 "$repo_root/tools/benchmark/fts_large_bench_score.py" \
     "$output_dir/fts-report.txt" > "$output_dir/fts-score.json"
+  if [[ "$profile_fts" == "1" ]]; then
+    run_profiled_fts
+  fi
 fi
 
 if (( ai_function_status != 0 || ai_column_status != 0 )); then

@@ -12,6 +12,11 @@ on:
         required: true
         default: false
         type: boolean
+      profile_fts:
+        description: Separately profile a second fixed FTS workload with perf
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -63,7 +68,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
           sudo apt-get install -y git wget curl rpm rpm2cpio cpio make \
-            build-essential binutils m4 libtool-bin libncurses5 python3 libaio1
+            build-essential binutils m4 libtool-bin libncurses5 python3 libaio1 zstd
 
       - name: Install repository-pinned Rust
         uses: ./.github/actions/setup-rust
@@ -89,6 +94,7 @@ jobs:
         shell: bash
         env:
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
+          PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
         run: >-
           bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"
           "$GITHUB_WORKSPACE" "$DIAGNOSTIC_DIR"
@@ -98,7 +104,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$DIAGNOSTIC_DIR"
-          find "$DIAGNOSTIC_DIR" -type f -size +2M -exec sh -c \
+          find "$DIAGNOSTIC_DIR" -type f ! -name 'fts-perf.data.zst' -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$DIAGNOSTIC_DIR"
 
