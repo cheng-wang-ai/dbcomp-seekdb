@@ -133,7 +133,9 @@ resolve_observer_pid() {
 }
 
 run_profiled_fts() {
-  local observer_pid perf_pid perf_status perf_data
+  local observer_pid perf_pid perf_status perf_data report_status
+  local script_status script_filter_status
+  local -a pipeline_status
   perf_data="$output_dir/fts-perf.data"
   if ! command -v perf >/dev/null 2>&1; then
     echo "unavailable: perf executable is absent" > "$output_dir/fts-perf-status.txt"
@@ -191,15 +193,28 @@ run_profiled_fts() {
     > "$output_dir/fts-perf-status.txt"
   perf evlist --input "$perf_data" > "$output_dir/fts-perf-events.txt" 2>&1 || true
   perf buildid-list --input "$perf_data" > "$output_dir/fts-perf-buildids.txt" 2>&1 || true
+  set +e
   timeout --signal=TERM --kill-after=5s 60s \
     perf report --stdio --no-inline --no-children --input "$perf_data" \
     --sort comm,dso,symbol --percent-limit 0.5 \
-    > "$output_dir/fts-perf-report.txt" 2> "$output_dir/fts-perf-report-error.txt" || true
-  set +e
+    > "$output_dir/fts-perf-report.txt" 2> "$output_dir/fts-perf-report-error.txt"
+  report_status=$?
+  printf 'report_status=%s\n' "$report_status" >> "$output_dir/fts-perf-status.txt"
   timeout --signal=TERM --kill-after=5s 60s \
     perf script --input "$perf_data" --header 2> "$output_dir/fts-perf-script-error.txt" \
     | awk 'NR <= 12000 {print} NR == 12001 {print "[truncated after 12000 lines]"; exit}' \
     > "$output_dir/fts-perf-script.txt"
+  pipeline_status=("${PIPESTATUS[@]}")
+  script_status="${pipeline_status[0]}"
+  script_filter_status="${pipeline_status[1]}"
+  if [[ "$script_status" == "141" && "$script_filter_status" == "0" ]]; then
+    printf 'script_status=141 (truncated_by_12000_line_filter)\n' \
+      >> "$output_dir/fts-perf-status.txt"
+  else
+    printf 'script_status=%s\n' "$script_status" >> "$output_dir/fts-perf-status.txt"
+  fi
+  printf 'script_filter_status=%s\n' "$script_filter_status" \
+    >> "$output_dir/fts-perf-status.txt"
   set -e
   zstd --rm -f -q -T0 "$perf_data" -o "$perf_data.zst"
 }
