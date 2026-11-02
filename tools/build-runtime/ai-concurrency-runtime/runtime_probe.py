@@ -21,6 +21,7 @@ ROWS = 24
 NAME_RE = re.compile(r"^[a-z]+_[0-9a-f]{16}$")
 DB_RE = re.compile(r"^ai_mc_probe_[0-9a-f]{16}$")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+ORDINARY_SUFFIX_PROMPT = "ordinary-suffix Return exactly one valid JSON value."
 
 
 class ProbeHTTPServer(ThreadingHTTPServer):
@@ -235,6 +236,16 @@ def run_batch(client: Client, owned: Owned, tracker: Tracker, cap: int) -> dict:
             [f"probe-{i:03d}" for i in range(1, ROWS + 1)]}
 
 
+def run_ordinary_suffix_echo(client: Client, owned: Owned, tracker: Tracker) -> bool:
+    before = tracker.snapshot()["request_count"]
+    result = client.run(
+        f"SELECT AI_COMPLETE({sql_literal(owned.model)},"
+        f"{sql_literal(ORDINARY_SUFFIX_PROMPT)})")
+    after = tracker.snapshot()["request_count"]
+    return (result.get("rows") == [[f"reply:{ORDINARY_SUFFIX_PROMPT}"]]
+            and after - before == 1)
+
+
 def run_nested_transaction_regression(client: Client, database: str) -> list[int]:
     if not DB_RE.fullmatch(database):
         raise ValueError("unsafe probe database name")
@@ -354,6 +365,7 @@ def execute(args) -> dict:
     thread.start()
     report = {"status": "failed", "rows": ROWS, "limits": [1, 1024],
               "nested_transaction_regression": None,
+              "ordinary_suffix_echo": False,
               "companion_visibility": {"status": "not_run"}}
     try:
         client.run(f"CREATE DATABASE `{owned.database}`")
@@ -382,6 +394,7 @@ def execute(args) -> dict:
             visibility["status"] = "failed"
             visibility["failure_stage"] = "unexpected_ai_request"
         report["companion_visibility"] = visibility
+        report["ordinary_suffix_echo"] = run_ordinary_suffix_echo(client, owned, tracker)
         cap3 = run_batch(client, owned, tracker, 3)
         if not alter_cap(client, owned.endpoint, 7)["ok"] or read_cap(client, owned.endpoint) != 7:
             raise RuntimeError("failed to activate max_concurrency=7")
@@ -396,6 +409,7 @@ def execute(args) -> dict:
                        "nested_transaction_regression": nested})
         if (any(batch["status"] == "failed" for batch in (cap3, cap7))
                 or visibility["status"] != "passed"
+                or not report["ordinary_suffix_echo"]
                 or not all(invalid.values()) or not preserved or not nested_ok):
             report["status"] = "failed"
         elif any(batch["status"] == "inconclusive" for batch in (cap3, cap7)):

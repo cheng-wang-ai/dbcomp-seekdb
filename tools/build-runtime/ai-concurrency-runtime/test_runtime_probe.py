@@ -112,6 +112,18 @@ class RuntimeProbeTest(unittest.TestCase):
             thread.join()
         self.assertEqual(tracker.snapshot()["peak"], 5)
 
+    def test_ordinary_suffix_echo_rejects_changed_prompt(self):
+        class EchoClient:
+            def run(self, _sql):
+                tracker.begin(probe.ORDINARY_SUFFIX_PROMPT)
+                tracker.end(probe.ORDINARY_SUFFIX_PROMPT)
+                return {"ok": True, "rows": [["reply:ordinary-suffix"]]}
+
+        tracker = probe.Tracker()
+        owned = probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                            "aiep_0123456789abcdef", "0123456789abcdef")
+        self.assertFalse(probe.run_ordinary_suffix_echo(EchoClient(), owned, tracker))
+
     def test_cleanup_only_uses_validated_owned_names(self):
         client = FakeClient()
         owned = probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",

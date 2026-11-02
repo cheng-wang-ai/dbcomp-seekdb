@@ -27,6 +27,27 @@ namespace oceanbase
 {
 namespace sql 
 {
+namespace
+{
+const char *JSON_COMPLETION_INSTRUCTION =
+    "Return exactly one valid JSON value with no Markdown or surrounding commentary.";
+const char *JSON_PROMPT_SUFFIX = " Return exactly one valid JSON value.";
+
+ObString get_ai_completion_user_prompt(const ObString &prompt,
+                                       const bool ai_column_mode,
+                                       const ObString &system_instruction)
+{
+  ObString user_prompt = prompt;
+  if (ai_column_mode
+      && system_instruction == JSON_COMPLETION_INSTRUCTION
+      && prompt.suffix_match(JSON_PROMPT_SUFFIX)) {
+    user_prompt.assign_ptr(prompt.ptr(),
+        static_cast<ObString::obstr_size_t>(prompt.length() - strlen(JSON_PROMPT_SUFFIX)));
+  }
+  return user_prompt;
+}
+}
+
 ObExprAIComplete::ObExprAIComplete(common::ObIAllocator &alloc)
     : ObFuncExprOperator(alloc, 
                         T_FUN_SYS_AI_COMPLETE, 
@@ -161,6 +182,14 @@ int ObExprAIComplete::eval_ai_complete(const ObExpr &expr,
       }
     }
 
+    ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+    const bool ai_column_mode = OB_NOT_NULL(session)
+        && session->is_ai_column_completion_mode();
+    const ObString system_instruction = ai_column_mode
+        ? session->get_ai_column_completion_instruction()
+        : ObString();
+    prompt = get_ai_completion_user_prompt(prompt, ai_column_mode, system_instruction);
+
     if (OB_FAIL(ret)) {
     } else if (model_id.empty() || prompt.empty()) {
       ret = OB_INVALID_ARGUMENT;
@@ -177,12 +206,6 @@ int ObExprAIComplete::eval_ai_complete(const ObExpr &expr,
     } else {
       ObAIFuncModel model(temp_allocator, *info, *endpoint_info);
       ObString result;
-      ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
-      const bool ai_column_mode = OB_NOT_NULL(session)
-          && session->is_ai_column_completion_mode();
-      const ObString system_instruction = ai_column_mode
-          ? session->get_ai_column_completion_instruction()
-          : ObString();
       if (OB_FAIL(model.call_completion(
               prompt, config, result, system_instruction, ai_column_mode))) {
       } else if (OB_FAIL(ObAIFuncUtils::set_string_result(expr, ctx, res, result))) {
@@ -217,6 +240,12 @@ int ObExprAIComplete::eval_ai_complete_batch(const ObExpr &expr,
       ObArray<ObString> prompts;
       ObString model_id;
       bool has_model_id = false;
+      ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+      const bool ai_column_mode = OB_NOT_NULL(session)
+          && session->is_ai_column_completion_mode();
+      const ObString system_instruction = ai_column_mode
+          ? session->get_ai_column_completion_instruction()
+          : ObString();
 
       for (int64_t i = 0; OB_SUCC(ret) && i < size; ++i) {
         if (skip.at(i) || eval_flags.at(i)) {
@@ -233,6 +262,8 @@ int ObExprAIComplete::eval_ai_complete_batch(const ObExpr &expr,
                   ctx.exec_ctx_, allocator, *prompt_datums.at(i),
                   expr.args_[PROMPT_IDX]->datum_meta_,
                   expr.args_[PROMPT_IDX]->obj_meta_.has_lob_header(), prompt))) {
+          } else if (OB_FALSE_IT(prompt = get_ai_completion_user_prompt(
+                         prompt, ai_column_mode, system_instruction))) {
           } else if (model_id.empty() || prompt.empty()) {
             ret = OB_INVALID_ARGUMENT;
             LOG_USER_ERROR(OB_INVALID_ARGUMENT, "ai_complete, model id or input is empty");
@@ -255,12 +286,6 @@ int ObExprAIComplete::eval_ai_complete_batch(const ObExpr &expr,
         } else {
           ObAIFuncModel model(allocator, *info, endpoint_info);
           ObArray<ObString> results;
-          ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
-          const bool ai_column_mode = OB_NOT_NULL(session)
-              && session->is_ai_column_completion_mode();
-          const ObString system_instruction = ai_column_mode
-              ? session->get_ai_column_completion_instruction()
-              : ObString();
           if (OB_FAIL(model.call_completion_vector(
                   prompts, nullptr, results, system_instruction, ai_column_mode))) {
           } else if (results.count() != row_indices.count()) {
