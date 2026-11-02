@@ -20,15 +20,25 @@ FAKE_SQL_CAPTURE="$test_root/sql-interrupt.txt" python3 "$runner" \
   --work-dir "$test_root/work-interrupt" --obclient "$fixture_dir/fake_obclient.py" \
   >/dev/null 2>&1
 interrupt_status=$?
+RUN_AI_CONCURRENCY_CHECK=1 \
+FAKE_SQL_CAPTURE="$test_root/sql-ai-interrupt.txt" python3 "$runner" \
+  --runner "$fixture_dir/fake_runner.py" --suite ai_function -- \
+  --mode interrupt --base-dir "$test_root/instance-ai-interrupt" \
+  --work-dir "$test_root/work-ai-interrupt" --obclient "$fixture_dir/fake_obclient.py" \
+  >/dev/null 2>&1
+ai_interrupt_status=$?
 set -e
 
 test "$fail_status" -eq 1
 test "$interrupt_status" -eq 130
+test "$ai_interrupt_status" -eq 130
 evidence="$test_root/work-fail/attempt_evidence/ai_column.fixture/first_nonzero"
 test -f "$test_root/work-fail/official-finally-ran"
 test -f "$test_root/work-interrupt/official-finally-ran"
 test ! -e "$test_root/instance-fail"
 test ! -e "$test_root/instance-interrupt"
+test ! -e "$test_root/instance-ai-interrupt"
+test "$(cat "$test_root/work-ai-interrupt/ai-concurrency-status.txt")" = not_run
 grep -q 'WARN only-on-destroy' "$evidence/post_stop_logs/log__seekdb.log"
 ! grep -R -q 'attempt=2' "$evidence"
 test "$(find "$evidence/pre_stop_logs" -type f | wc -l)" -eq 5

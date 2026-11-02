@@ -1,0 +1,112 @@
+import importlib.util
+import threading
+import unittest
+from pathlib import Path
+
+
+PATH = Path(__file__).with_name("runtime_probe.py")
+SPEC = importlib.util.spec_from_file_location("runtime_probe", PATH)
+probe = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(probe)
+
+
+class FakeClient:
+    def __init__(self):
+        self.sql = []
+
+    def run(self, sql, *, check=True):
+        self.sql.append((sql, check))
+        rows = [["0123456789abcdef"]] if sql.startswith("SELECT token") else []
+        return {"ok": True, "rows": rows}
+
+
+class RuntimeProbeTest(unittest.TestCase):
+    def test_validate_result_rows_accepts_json_string_values(self):
+        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
+        self.assertEqual(probe.validate_result_rows(rows), (True, None))
+
+    def test_validate_result_rows_rejects_malformed_json(self):
+        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
+        rows[2][1] = '"unterminated'
+        self.assertEqual(probe.validate_result_rows(rows),
+                         (False, {"reason": "invalid_json", "row": 3}))
+
+    def test_validate_result_rows_rejects_raw_unquoted_text(self):
+        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
+        rows[4][1] = "reply:probe-005"
+        self.assertEqual(probe.validate_result_rows(rows),
+                         (False, {"reason": "invalid_json", "row": 5}))
+
+    def test_validate_result_rows_rejects_json_null(self):
+        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
+        rows[6][1] = "null"
+        self.assertEqual(probe.validate_result_rows(rows),
+                         (False, {"reason": "not_json_string", "row": 7}))
+
+    def test_sql_literal_encodes_untrusted_text(self):
+        literal = probe.sql_literal("x'); DROP DATABASE prod; --")
+        self.assertRegex(literal, r"^CONVERT\(UNHEX\('[0-9A-F]+'\) USING utf8mb4\)$")
+
+    def test_rows_preserve_empty_fields(self):
+        self.assertEqual(probe.parse_rows("1\t\n2\tvalue\n"), [["1", ""], ["2", "value"]])
+
+    def test_tracker_counts_peak_and_completion_order(self):
+        tracker = probe.Tracker()
+        tracker.begin("a")
+        tracker.begin("b")
+        tracker.end("b")
+        tracker.end("a")
+        self.assertEqual(tracker.snapshot(), {
+            "request_count": 2, "peak": 2, "completion_order": ["b", "a"]})
+
+    def test_tracker_is_thread_safe(self):
+        tracker = probe.Tracker()
+        barrier = threading.Barrier(5)
+
+        def visit(index):
+            tracker.begin(str(index))
+            barrier.wait()
+            tracker.end(str(index))
+
+        threads = [threading.Thread(target=visit, args=(i,)) for i in range(5)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(tracker.snapshot()["peak"], 5)
+
+    def test_cleanup_only_uses_validated_owned_names(self):
+        client = FakeClient()
+        owned = probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                            "aiep_0123456789abcdef", "0123456789abcdef")
+        probe.cleanup(client, owned, endpoint_created=True, model_created=True,
+                      database_created=True)
+        combined = "\n".join(sql for sql, _ in client.sql)
+        self.assertIn(probe.sql_literal("aiep_0123456789abcdef"), combined)
+        self.assertIn(probe.sql_literal("aimc_0123456789abcdef"), combined)
+        self.assertIn("DROP DATABASE `ai_mc_probe_0123456789abcdef`", combined)
+
+    def test_cleanup_reports_failed_drop(self):
+        class FailingClient(FakeClient):
+            def run(self, sql, *, check=True):
+                result = super().run(sql, check=check)
+                if "DROP_AI_MODEL_ENDPOINT" in sql:
+                    result["ok"] = False
+                return result
+
+        owned = probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                            "aiep_0123456789abcdef", "0123456789abcdef")
+        result = probe.cleanup(FailingClient(), owned, True, True, True)
+        self.assertFalse(result["ok"])
+
+    def test_cleanup_rejects_unowned_database_name(self):
+        client = FakeClient()
+        owned = probe.Owned("prod", "aimc_0123456789abcdef",
+                            "aiep_0123456789abcdef", "0123456789abcdef")
+        with self.assertRaises(ValueError):
+            probe.cleanup(client, owned, False, False, True)
+        self.assertEqual(client.sql, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

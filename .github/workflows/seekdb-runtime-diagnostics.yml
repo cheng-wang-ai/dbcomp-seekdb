@@ -22,6 +22,11 @@ on:
         required: true
         default: false
         type: boolean
+      check_ai_concurrency:
+        description: Run post-mysqltest AI completion max-concurrency runtime QA
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -369,6 +374,7 @@ jobs:
         env:
           RUN_FTS: '0'
           PROFILE_FTS: '0'
+          RUN_AI_CONCURRENCY_CHECK: ${{ inputs.check_ai_concurrency && '1' || '0' }}
           DIAGNOSTIC_PHASE: ai-function
         run: >-
           bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"

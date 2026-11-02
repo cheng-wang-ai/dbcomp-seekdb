@@ -3,6 +3,7 @@
 
 import argparse
 import importlib.util
+import json
 import os
 import stat
 import subprocess
@@ -13,6 +14,8 @@ MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
 MAX_SYSLOG_FILES = 4
 MAX_PROCESS_THREADS = 128
 MAX_PROCESS_LOG_FDS = 128
+AI_CONCURRENCY_TIMEOUT = 180
+AI_CONCURRENCY_FAILURE = 5
 
 
 def copy_tail(source, destination):
@@ -49,6 +52,10 @@ def main():
     args, runner_args = parser.parse_known_args()
     if runner_args and runner_args[0] == "--":
         runner_args = runner_args[1:]
+    run_ai_concurrency = os.environ.get("RUN_AI_CONCURRENCY_CHECK", "0")
+    if run_ai_concurrency not in ("0", "1"):
+        raise SystemExit("RUN_AI_CONCURRENCY_CHECK must be 0 or 1")
+    run_ai_concurrency = run_ai_concurrency == "1"
 
     spec = importlib.util.spec_from_file_location("seekdb_mysqltest_runner", args.runner)
     if spec is None or spec.loader is None:
@@ -64,6 +71,7 @@ def main():
     pending_post_stop = {"capture": None}
     ai_metadata_collected = False
     runtime_parameters_collected = False
+    ai_concurrency = {"status_seeded": False, "attempted": False, "passed": False}
 
     def evidence_dir(instance_args, case):
         safe_name = case.name.replace("/", "_").replace("\\", "_")
@@ -353,6 +361,90 @@ def main():
                 )
         return equal
 
+    def write_ai_concurrency_status(instance_args, status):
+        try:
+            instance_args.work_dir.mkdir(parents=True, exist_ok=True)
+            (instance_args.work_dir / "ai-concurrency-status.txt").write_text(
+                status + "\n", encoding="utf-8"
+            )
+        except OSError:
+            pass
+
+    def seed_ai_concurrency_status(instance_args):
+        if run_ai_concurrency and not ai_concurrency["status_seeded"]:
+            ai_concurrency["status_seeded"] = True
+            write_ai_concurrency_status(instance_args, "not_run")
+
+    def run_ai_concurrency_probe(instance_args):
+        ai_concurrency["attempted"] = True
+        write_ai_concurrency_status(instance_args, "in_progress")
+        helper = Path(__file__).resolve().parent / "ai-concurrency-runtime" / "runtime_probe.py"
+        command = [
+            sys.executable,
+            str(helper),
+            "--obclient", str(instance_args.obclient),
+            "--host", instance_args.host,
+            "--port", str(instance_args.port),
+            "--user", "root",
+        ]
+        output_path = instance_args.work_dir / "ai-concurrency-stdout.log"
+        result_path = instance_args.work_dir / "ai-concurrency-result.json"
+        probe_exit = 255
+        report = {"status": "failed", "error": "probe did not run"}
+        raw_output = ""
+        try:
+            result = subprocess.run(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=AI_CONCURRENCY_TIMEOUT,
+                universal_newlines=True,
+                check=False,
+                env={"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"},
+            )
+            probe_exit = result.returncode
+            raw_output = result.stdout or ""
+            try:
+                parsed = json.loads(raw_output.strip())
+                if not isinstance(parsed, dict):
+                    raise ValueError("probe JSON is not an object")
+                report = parsed
+            except (ValueError, json.JSONDecodeError) as exc:
+                report = {"status": "failed", "error": "invalid probe JSON: {}".format(exc)}
+        except subprocess.TimeoutExpired as exc:
+            probe_exit = 124
+            raw_output = exc.stdout or ""
+            if isinstance(raw_output, bytes):
+                raw_output = raw_output.decode("utf-8", "replace")
+            report = {
+                "status": "failed",
+                "error": "probe timed out after {} seconds".format(AI_CONCURRENCY_TIMEOUT),
+            }
+        except OSError as exc:
+            report = {"status": "failed", "error": "probe launch failed: {}".format(exc)}
+        except Exception as exc:
+            report = {
+                "status": "failed",
+                "error": "probe diagnostic failed: {}".format(exc),
+            }
+        try:
+            write_tail(raw_output, output_path)
+        except OSError:
+            pass
+        report["probe_exit"] = probe_exit
+        try:
+            result_path.write_text(
+                json.dumps(report, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        ai_concurrency["passed"] = probe_exit == 0 and report.get("status") == "passed"
+        write_ai_concurrency_status(
+            instance_args,
+            "exit={} result={}".format(probe_exit, report.get("status", "invalid")),
+        )
+
     def run_case_with_evidence(instance_args, deploy_dir, case, tmp_dir, log_dir):
         evidence_context.update(
             {"args": instance_args, "case": case, "log_dir": log_dir}
@@ -361,6 +453,13 @@ def main():
             return_code, output = run_case(
                 instance_args, deploy_dir, case, tmp_dir, log_dir
             )
+            if (
+                return_code == 0
+                and run_ai_concurrency
+                and "ai_function" in args.suite
+                and not ai_concurrency["attempted"]
+            ):
+                run_ai_concurrency_probe(instance_args)
             if return_code != 0:
                 destination = evidence_dir(instance_args, case) / "first_nonzero"
                 if not destination.exists():
@@ -400,6 +499,7 @@ def main():
 
     def prepare_bounded(instance_args, repo_root, sdb_script, deploy_dir):
         nonlocal ai_metadata_collected, runtime_parameters_collected
+        seed_ai_concurrency_status(instance_args)
         runner.destroy_instance(sdb_script, instance_args.base_dir, repo_root)
         start_arguments = [
             "--binary", instance_args.seekdb,
@@ -507,7 +607,14 @@ def main():
     runner.files_equal_ignoring_trailing_whitespace = compare_with_snapshot
     runner.run_case = run_case_with_evidence
     runner.destroy_instance = destroy_with_post_stop_capture
-    return runner.main(runner_args)
+    official_status = runner.main(runner_args)
+    if official_status != 0:
+        return official_status
+    if run_ai_concurrency and (
+        not ai_concurrency["attempted"] or not ai_concurrency["passed"]
+    ):
+        return AI_CONCURRENCY_FAILURE
+    return official_status
 
 
 if __name__ == "__main__":
