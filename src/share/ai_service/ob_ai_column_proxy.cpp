@@ -129,8 +129,11 @@ int execute_write(ObISQLClient &client, const ObSqlString &sql, const bool allow
   int64_t affected_rows = 0;
   if (nullptr != changed) { *changed = false; }
   if (OB_FAIL(client.write(sql.ptr(), affected_rows))) {
+    LOG_WARN("execute ai column metadata write failed", KR(ret), K(allow_zero));
   } else if (affected_rows > 1 || (!allow_zero && affected_rows != 1)) {
     ret = OB_ERR_UNEXPECTED;
+    LOG_WARN("unexpected affected rows from ai column metadata write",
+        KR(ret), K(affected_rows), K(allow_zero));
   } else if (nullptr != changed) {
     *changed = (1 == affected_rows);
   }

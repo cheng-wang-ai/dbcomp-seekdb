@@ -575,7 +575,13 @@ int ObAiColumnDmlHandle::flush(ObTableModifyOp &op)
   bool nested_session_started = false;
   if (op.ai_column_deletes_.empty() && op.ai_column_tasks_.empty()) {
   } else if (OB_FAIL(op.open_inner_conn())) {
+    LOG_WARN("open inner connection for ai column flush failed", KR(ret),
+        "delete_count", op.ai_column_deletes_.count(),
+        "task_count", op.ai_column_tasks_.count());
   } else if (OB_FAIL(op.begin_nested_session(false))) {
+    LOG_WARN("begin nested session for ai column flush failed", KR(ret),
+        "delete_count", op.ai_column_deletes_.count(),
+        "task_count", op.ai_column_tasks_.count());
   } else {
     nested_session_started = true;
     BorrowedInnerConnectionClient client(*op.inner_conn_);
@@ -591,11 +597,17 @@ int ObAiColumnDmlHandle::flush(ObTableModifyOp &op)
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < op.ai_column_tasks_.count(); ++i) {
       if (OB_FAIL(share::ObAiColumnProxy::insert_task(client, op.ai_column_tasks_.at(i)))) {
+        LOG_WARN("insert task during ai column flush failed", KR(ret),
+            "task_index", i, "task_count", op.ai_column_tasks_.count());
       }
     }
   }
   if (nested_session_started) {
     const int tmp_ret = op.end_nested_session();
+    if (OB_SUCCESS != tmp_ret) {
+      LOG_WARN("end nested session for ai column flush failed", KR(tmp_ret),
+          "flush_ret", ret);
+    }
     if (OB_SUCCESS == ret && OB_SUCCESS != tmp_ret) {
       ret = tmp_ret;
     }

@@ -3880,7 +3880,8 @@ int ObDDLResolver::resolve_ai_column_arg(const ParseNode &node,
     if (OB_ISNULL(dependency) || OB_INVALID_ID == dependency_ids.at(i)
         || dependency->is_ai_result_column()) {
       ret = OB_NOT_SUPPORTED;
-      LOG_USER_ERROR(OB_NOT_SUPPORTED, "AI COLUMN cannot depend on another AI column");
+      SQL_RESV_LOG(WARN, "AI column cannot depend on another AI column",
+          KR(ret), "dependency_column_id", dependency_ids.at(i));
     } else if (OB_FAIL(arg.dependency_column_ids_.push_back(dependency_ids.at(i)))) {
     } else if (OB_FAIL(column.add_cascaded_column_id(dependency_ids.at(i)))) {
     }
