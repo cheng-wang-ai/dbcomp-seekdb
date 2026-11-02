@@ -6,6 +6,7 @@ repo_root="${1:-$PWD}"
 output_dir="${2:-${RUNNER_TEMP:-/tmp}/seekdb-runtime-diagnostics}"
 run_fts="${RUN_FTS:-0}"
 profile_fts="${PROFILE_FTS:-0}"
+diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 binary="$repo_root/build_release/src/observer/seekdb"
 sdb_script="$repo_root/.github/script/seekdb/sdb.py"
@@ -29,6 +30,13 @@ if [[ "$profile_fts" == "1" && "$run_fts" != "1" ]]; then
   echo "PROFILE_FTS=1 requires RUN_FTS=1 so the unprofiled benchmark runs first" >&2
   exit 2
 fi
+case "$diagnostic_phase" in
+  all|ai-function|fts|ai-column) ;;
+  *)
+    echo "DIAGNOSTIC_PHASE must be all, ai-function, fts, or ai-column" >&2
+    exit 2
+    ;;
+esac
 if [[ ! -d "$repo_root/.git" || ! -x "$binary" || ! -f "$sdb_script" \
     || ! -f "$mysqltest_runner" || ! -f "$selected_runner" \
     || ! -x "$client" || ! -x "$mysqltest_bin" ]]; then
@@ -209,46 +217,68 @@ cd "$repo_root"
 git rev-parse HEAD > "$output_dir/commit.txt"
 "$binary" -V > "$output_dir/version.txt" 2>&1
 
-python3 "$script_dir/ai-function-mock.py" --port 8000 \
-  --log "$output_dir/ai-function-mock-requests.jsonl" \
-  > "$output_dir/ai-function-mock.log" 2>&1 &
-mock_pid=$!
-for _ in {1..50}; do
-  if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=0.2)' \
-      >/dev/null 2>&1; then
-    break
-  fi
+ai_function_status="not_run"
+fts_status="not_run"
+ai_column_status="not_run"
+
+write_status() {
+  printf 'ai_function=%s\nfts=%s\nai_column=%s\n' \
+    "$ai_function_status" "$fts_status" "$ai_column_status" > "$output_dir/status.txt"
+}
+write_status
+
+if [[ "$diagnostic_phase" == "all" || "$diagnostic_phase" == "ai-function" ]]; then
+  ai_function_status="in_progress"
+  write_status
+  python3 "$script_dir/ai-function-mock.py" --port 8000 \
+    --log "$output_dir/ai-function-mock-requests.jsonl" \
+    > "$output_dir/ai-function-mock.log" 2>&1 &
+  mock_pid=$!
+  for _ in {1..50}; do
+    if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=0.2)' \
+        >/dev/null 2>&1; then
+      break
+    fi
+    if ! kill -0 "$mock_pid" 2>/dev/null; then
+      echo "AI function mock exited before it became ready" >&2
+      exit 3
+    fi
+    sleep 0.1
+  done
   if ! kill -0 "$mock_pid" 2>/dev/null; then
-    echo "AI function mock exited before it became ready" >&2
+    echo "AI function mock is not running" >&2
     exit 3
   fi
-  sleep 0.1
-done
-if ! kill -0 "$mock_pid" 2>/dev/null; then
-  echo "AI function mock is not running" >&2
-  exit 3
+
+  set +e
+  python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_function -- \
+    run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
+    --base-dir "$direct_root/ai-function-instance" \
+    --work-dir "$output_dir/ai-function" --port 10101 \
+    --slice-index 0 --slice-count 1 > "$output_dir/ai-function.log" 2>&1
+  ai_function_status=$?
+  set -e
+  write_status
 fi
 
-set +e
-python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_function -- \
-  run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
-  --base-dir "$direct_root/ai-function-instance" \
-  --work-dir "$output_dir/ai-function" --port 10101 \
-  --slice-index 0 --slice-count 1 > "$output_dir/ai-function.log" 2>&1
-ai_function_status=$?
-python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_column -- \
-  run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
-  --base-dir "$direct_root/ai-column-instance" \
-  --work-dir "$output_dir/ai-column" --port 10102 \
-  --slice-index 0 --slice-count 1 > "$output_dir/ai-column.log" 2>&1
-ai_column_status=$?
-set -e
+if [[ "$diagnostic_phase" == "all" || "$diagnostic_phase" == "ai-column" ]]; then
+  ai_column_status="in_progress"
+  write_status
+  set +e
+  python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_column -- \
+    run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
+    --base-dir "$direct_root/ai-column-instance" \
+    --work-dir "$output_dir/ai-column" --port 10102 \
+    --slice-index 0 --slice-count 1 > "$output_dir/ai-column.log" 2>&1
+  ai_column_status=$?
+  set -e
+  write_status
+fi
 
-printf 'ai_function=%s\nai_column=%s\n' \
-  "$ai_function_status" "$ai_column_status" > "$output_dir/status.txt"
-collect_logs
-
-if [[ "$run_fts" == "1" ]]; then
+if [[ "$run_fts" == "1" \
+    && ( "$diagnostic_phase" == "all" || "$diagnostic_phase" == "fts" ) ]]; then
+  fts_status="in_progress"
+  write_status
   python3 "$sdb_script" destroy --base-dir "$fts_base_dir" >/dev/null 2>&1 || true
   python3 "$sdb_script" start --binary "$binary" --base-dir "$fts_base_dir" \
     --port "$mysql_port" --parameter memory_budget=2G \
@@ -269,8 +299,13 @@ if [[ "$run_fts" == "1" ]]; then
   if [[ "$profile_fts" == "1" ]]; then
     run_profiled_fts
   fi
+  fts_status=0
+  write_status
 fi
 
-if (( ai_function_status != 0 || ai_column_status != 0 )); then
+collect_logs
+
+if [[ "$ai_function_status" =~ ^[0-9]+$ && "$ai_function_status" != "0" ]] \
+    || [[ "$ai_column_status" =~ ^[0-9]+$ && "$ai_column_status" != "0" ]]; then
   exit 4
 fi
