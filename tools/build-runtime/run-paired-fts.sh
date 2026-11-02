@@ -37,7 +37,7 @@ verify_stopped() {
     return 1
   fi
   for proc_path in /proc/[0-9]*; do
-    cmdline="$(tr '\0' ' ' < "$proc_path/cmdline" 2>/dev/null || true)"
+    cmdline="$(tr '\0' ' ' 2>/dev/null < "$proc_path/cmdline" || true)"
     if [[ -n "$cmdline" && "$cmdline" == *"$fts_base_dir"* ]]; then
       echo "process still refers to FTS base directory: ${proc_path#/proc/}" >&2
       return 1
@@ -90,9 +90,11 @@ run_fresh_fts() {
   destroy_instance
   verify_stopped
   normalize_cache_state "$label-before"
-  RUN_FTS=1 PROFILE_FTS=0 DIAGNOSTIC_PHASE=fts SEEKDB_BINARY="$executable" \
+  RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
+    FTS_CORRECTNESS_LABEL="$label" DIAGNOSTIC_PHASE=fts SEEKDB_BINARY="$executable" \
     bash "$runtime_helper" "$repo_root" "$destination"
   test -s "$destination/fts-report.txt"
+  test -s "$destination/fts-correctness.json"
   verify_stopped
   record_resources "$label-after"
 }
@@ -125,8 +127,9 @@ if [[ "$(git -C "$repo_root" rev-parse HEAD)" != "$source_ref" ]]; then
   echo "paired FTS must start at source_ref" >&2
   exit 2
 fi
-if [[ ! -s "$base_before_dir/fts-report.txt" ]]; then
-  echo "base-before FTS report is missing" >&2
+if [[ ! -s "$base_before_dir/fts-report.txt" \
+    || ! -s "$base_before_dir/fts-correctness.json" ]]; then
+  echo "base-before FTS report or correctness probe is missing" >&2
   exit 2
 fi
 
@@ -137,8 +140,8 @@ if (( ${#candidate_line[@]} != 2 )) || [[ "${candidate_line[1]}" != "$source_ref
 fi
 
 declare -A allowed_paths=(
-  [src/observer/ai_service/ob_ai_column_worker.cpp]=0
-  [src/observer/ai_service/ob_ai_column_worker.h]=0
+  [src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp]=0
+  [src/sql/optimizer/ob_optimizer_util.cpp]=0
 )
 changed_count=0
 while IFS=$'\t' read -r status path extra; do
@@ -151,9 +154,9 @@ while IFS=$'\t' read -r status path extra; do
   changed_count=$((changed_count + 1))
 done < <(git -C "$repo_root" diff --name-status "$source_ref" "$candidate_ref")
 if (( changed_count != 2 )) \
-    || (( allowed_paths[src/observer/ai_service/ob_ai_column_worker.cpp] != 1 )) \
-    || (( allowed_paths[src/observer/ai_service/ob_ai_column_worker.h] != 1 )); then
-  echo "candidate must modify exactly the reviewed AI column worker source and header" >&2
+    || (( allowed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] != 1 )) \
+    || (( allowed_paths[src/sql/optimizer/ob_optimizer_util.cpp] != 1 )); then
+  echo "candidate must modify exactly the reviewed FTS optimizer source files" >&2
   exit 2
 fi
 
@@ -175,6 +178,7 @@ fi
 mkdir -p "$output_dir/base-before" "$saved_base_dir"
 cp "$base_before_dir/fts-report.txt" "$output_dir/base-before/fts-report.txt"
 cp "$base_before_dir/fts-console.log" "$output_dir/base-before/fts-console.log"
+cp "$base_before_dir/fts-correctness.json" "$output_dir/base-before/fts-correctness.json"
 record_binary "base-before" "$binary" "$source_ref" "$output_dir/base-before"
 install -m 0755 "$binary" "$saved_base_binary"
 record_binary "saved-base" "$saved_base_binary" "$source_ref" "$output_dir/saved-base"
@@ -209,6 +213,9 @@ python3 "$comparator" \
   --base-before "$output_dir/base-before/fts-report.txt" \
   --candidate "$candidate_dir/fts-report.txt" \
   --base-after "$base_after_dir/fts-report.txt" \
+  --base-before-correctness "$output_dir/base-before/fts-correctness.json" \
+  --candidate-correctness "$candidate_dir/fts-correctness.json" \
+  --base-after-correctness "$base_after_dir/fts-correctness.json" \
   --output "$output_dir/comparison.json"
 
 git -C "$repo_root" checkout --detach "$candidate_ref"

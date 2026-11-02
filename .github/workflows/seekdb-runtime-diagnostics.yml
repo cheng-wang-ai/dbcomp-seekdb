@@ -282,6 +282,8 @@ jobs:
         env:
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
+          RUN_FTS_CORRECTNESS: ${{ inputs.candidate_ref != '' && '1' || '0' }}
+          FTS_CORRECTNESS_LABEL: base-before
           DIAGNOSTIC_PHASE: fts
         run: >-
           bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"

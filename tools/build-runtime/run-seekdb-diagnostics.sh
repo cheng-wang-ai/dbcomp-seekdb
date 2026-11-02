@@ -6,6 +6,7 @@ repo_root="${1:-$PWD}"
 output_dir="${2:-${RUNNER_TEMP:-/tmp}/seekdb-runtime-diagnostics}"
 run_fts="${RUN_FTS:-0}"
 profile_fts="${PROFILE_FTS:-0}"
+run_fts_correctness="${RUN_FTS_CORRECTNESS:-0}"
 diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 binary="${SEEKDB_BINARY:-$repo_root/build_release/src/observer/seekdb}"
@@ -28,6 +29,14 @@ if [[ "$profile_fts" != "0" && "$profile_fts" != "1" ]]; then
 fi
 if [[ "$profile_fts" == "1" && "$run_fts" != "1" ]]; then
   echo "PROFILE_FTS=1 requires RUN_FTS=1 so the unprofiled benchmark runs first" >&2
+  exit 2
+fi
+if [[ "$run_fts_correctness" != "0" && "$run_fts_correctness" != "1" ]]; then
+  echo "RUN_FTS_CORRECTNESS must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$run_fts_correctness" == "1" && "$run_fts" != "1" ]]; then
+  echo "RUN_FTS_CORRECTNESS=1 requires RUN_FTS=1" >&2
   exit 2
 fi
 case "$diagnostic_phase" in
@@ -316,6 +325,12 @@ if [[ "$run_fts" == "1" \
     "$output_dir/fts-report.txt" > "$output_dir/fts-score.json"
   if [[ "$profile_fts" == "1" ]]; then
     run_profiled_fts
+  fi
+  if [[ "$run_fts_correctness" == "1" ]]; then
+    python3 "$script_dir/fts-sort-correctness.py" \
+      --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+      --label "${FTS_CORRECTNESS_LABEL:-$(git rev-parse --short=12 HEAD)}" \
+      --output "$output_dir/fts-correctness.json"
   fi
   fts_status=0
   write_status
