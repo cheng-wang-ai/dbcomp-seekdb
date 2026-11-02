@@ -33,9 +33,9 @@ namespace share
 {
 namespace
 {
-const char *const AI_COLUMN_CURRENT_TNAME = "__all_ai_column";
-const char *const AI_COLUMN_HISTORY_TNAME = "__all_ai_column_history";
-const char *const AI_COLUMN_TASK_TNAME = "__all_ai_column_task";
+const char *const AI_COLUMN_CURRENT_TNAME = "oceanbase.__all_ai_column";
+const char *const AI_COLUMN_HISTORY_TNAME = "oceanbase.__all_ai_column_history";
+const char *const AI_COLUMN_TASK_TNAME = "oceanbase.__all_ai_column_task";
 
 int encode_dependency_ids(const ObIArray<uint64_t> &ids, ObSqlString &encoded)
 {
