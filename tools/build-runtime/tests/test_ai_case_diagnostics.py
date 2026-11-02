@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import json
 from pathlib import Path
 
 
@@ -17,6 +18,17 @@ SPEC.loader.exec_module(MODULE)
 
 
 class AiCaseDiagnosticsTest(unittest.TestCase):
+    def start_owned_server(self, base_dir):
+        (base_dir / "run").mkdir(parents=True)
+        server = subprocess.Popen([
+            sys.executable, "-c", "import time;time.sleep(30)",
+            "--base-dir={}".format(base_dir.resolve()),
+        ])
+        (base_dir / ".sdb-instance").write_text(
+            "seekdb-instance-v1\n{}\n".format(Path(sys.executable).resolve()))
+        (base_dir / "run" / "seekdb.pid").write_text(str(server.pid))
+        return server
+
     def test_processlist_query_excludes_sql_text_and_own_connection(self):
         sql = MODULE.processlist_sql()
         self.assertIn("ID <> CONNECTION_ID()", sql)
@@ -59,7 +71,7 @@ class AiCaseDiagnosticsTest(unittest.TestCase):
             )
             started = time.monotonic()
             result = MODULE.run_bounded(
-                [sys.executable, "-c", code, str(pid_file)], timeout=0.2)
+                [sys.executable, "-c", code, str(pid_file)], timeout=0.5)
             self.assertLess(time.monotonic() - started, 2)
             self.assertEqual("timeout", result["status"])
             child_pid = int(pid_file.read_text())
@@ -81,19 +93,12 @@ class AiCaseDiagnosticsTest(unittest.TestCase):
     def test_owned_instance_capture_uses_safe_processlist_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             base_dir = Path(tmp) / "instance"
-            (base_dir / "run").mkdir(parents=True)
             output = Path(tmp) / "out"
             client = Path(tmp) / "client.py"
             client.write_text("#!/usr/bin/env python3\nprint('7\\tQuery\\t2\\texecuting\\tsqlid\\ttxid\\t8\\ttrace\\tACTIVE')\n")
             client.chmod(0o755)
-            server = subprocess.Popen([
-                sys.executable, "-c", "import time;time.sleep(30)",
-                "--base-dir={}".format(base_dir.resolve()),
-            ])
+            server = self.start_owned_server(base_dir)
             try:
-                (base_dir / ".sdb-instance").write_text(
-                    "seekdb-instance-v1\n{}\n".format(Path(sys.executable).resolve()))
-                (base_dir / "run" / "seekdb.pid").write_text(str(server.pid))
                 rc = MODULE.main([
                     "--base-dir", str(base_dir), "--client", str(client),
                     "--port", "1", "--output-dir", str(output), "--delay", "0",
@@ -105,6 +110,124 @@ class AiCaseDiagnosticsTest(unittest.TestCase):
             finally:
                 server.terminate()
                 server.wait(timeout=2)
+
+    def test_typed_samples_land_before_case_finishes_and_preserve_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_dir, output = root / "instance", root / "out"
+            client = root / "client.py"
+            client.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "q=sys.argv[-1]\n"
+                "print('500018\\t22\\t2\\t0\\t2\\t0\\t{\\\"input\\\":null}\\t\\t`id` = 1' "
+                "if '__all_ai_column_task' in q else "
+                "'500018\\t22\\t20\\t21\\t23\\t3\\t0\\t1' "
+                "if '__all_ai_column meta' in q else "
+                "'1\\tOBJECT\\t{\\\"input\\\":\\\"Classify: initial\\\"}\\n'"
+                "+'2\\tSTRING\\t\\\"scalar\\\"\\n3\\tNULL\\tNULL')\n")
+            client.chmod(0o755)
+            mock = root / "seekdb_ai_column_mock_19121"
+            mock.mkdir()
+            (mock / "events.jsonl").write_text(json.dumps({
+                "path": "/v1/chat/completions", "status": 200, "attempt": 1,
+                "system": "valid JSON value", "user": "Classify: initial",
+                "authorization": "Bearer must-not-leak", "extra": "ignored",
+            }) + "\n")
+            server = self.start_owned_server(base_dir)
+            old_delays, old_root = MODULE.EARLY_SAMPLE_DELAYS, MODULE.MOCK_ROOT
+            MODULE.EARLY_SAMPLE_DELAYS, MODULE.MOCK_ROOT = (0.02, 0.04, 0.06), root
+            try:
+                rc = MODULE.main([
+                    "--base-dir", str(base_dir), "--client", str(client),
+                    "--port", "1", "--output-dir", str(output), "--delay", "0.09",
+                    "--case-name", "ai_column.ai_column_t1_dml",
+                ])
+                self.assertEqual(0, rc)
+                early = output / "typed-samples/early-1"
+                self.assertTrue(early.is_dir())
+                rows = early.joinpath("rows.tsv").read_text()
+                self.assertIn('\tOBJECT\t{"input":"Classify: initial"}', rows)
+                self.assertIn('\tSTRING\t"scalar"', rows)
+                self.assertIn('\tNULL\tNULL', rows)
+                self.assertIn("500018\t22\t20\t21\t23", early.joinpath(
+                    "metadata.tsv").read_text())
+                status = early.joinpath("status.json").read_text()
+                self.assertIn("valid JSON value", status)
+                self.assertIn("ordinary SQL visibility must remain denied", status)
+                self.assertNotIn("must-not-leak", status)
+                self.assertNotIn("authorization", status)
+            finally:
+                MODULE.EARLY_SAMPLE_DELAYS, MODULE.MOCK_ROOT = old_delays, old_root
+                server.terminate()
+                server.wait(timeout=2)
+
+    def test_wrong_case_and_unowned_instance_do_not_run_sql(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "client-ran"
+            client = root / "client.py"
+            client.write_text("#!/usr/bin/env python3\nimport pathlib\npathlib.Path(%r).touch()\n" % str(marker))
+            client.chmod(0o755)
+            for case in ("ai_column.not_allowlisted", "ai_column.ai_column_t1_dml"):
+                output = root / case.replace(".", "-")
+                rc = MODULE.main([
+                    "--base-dir", str(root), "--client", str(client), "--port", "1",
+                    "--output-dir", str(output), "--delay", "0", "--case-name", case,
+                ])
+                self.assertEqual(0, rc)
+            self.assertFalse(marker.exists())
+
+    def test_cli_writes_early_sample_while_watchdog_is_still_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_dir, output = root / "instance", root / "out"
+            client = root / "client.py"
+            client.write_text("#!/usr/bin/env python3\nprint('sample')\n")
+            client.chmod(0o755)
+            server = self.start_owned_server(base_dir)
+            watchdog = subprocess.Popen([
+                sys.executable, str(MODULE_PATH), "--base-dir", str(base_dir),
+                "--client", str(client), "--port", "1", "--output-dir", str(output),
+                "--delay", "3", "--case-name", "ai_column.ai_column_vector_index",
+            ])
+            try:
+                deadline = time.monotonic() + 2.8
+                early = output / "typed-samples/early-1/status.json"
+                while not early.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(early.exists())
+                self.assertIsNone(watchdog.poll())
+                self.assertEqual(0, watchdog.wait(timeout=2))
+            finally:
+                if watchdog.poll() is None:
+                    watchdog.terminate()
+                    watchdog.wait(timeout=2)
+                server.terminate()
+                server.wait(timeout=2)
+
+    def test_mock_capture_filters_secrets_and_is_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mock = root / "seekdb_ai_column_mock_19121"
+            mock.mkdir()
+            events = [json.dumps({"path": "/v1", "status": 200, "attempt": i,
+                                  "system": "s", "user": "u",
+                                  "authorization": "Bearer secret"})
+                      for i in range(MODULE.MAX_MOCK_EVENTS + 3)]
+            (mock / "events.jsonl").write_text("\n".join(events) + "\n")
+            old_root = MODULE.MOCK_ROOT
+            MODULE.MOCK_ROOT = root
+            try:
+                result = MODULE.capture_mock_events(19121)
+                self.assertEqual(MODULE.MAX_MOCK_EVENTS, len(result["events"]))
+                self.assertTrue(result["truncated"])
+                self.assertNotIn("secret", json.dumps(result))
+                (mock / "events.jsonl").unlink()
+                (mock / "events.jsonl").symlink_to(root / "outside")
+                self.assertEqual("unavailable", MODULE.capture_mock_events(19121)["status"])
+            finally:
+                MODULE.MOCK_ROOT = old_root
 
     def test_cli_sigterm_records_cancelled_status(self):
         with tempfile.TemporaryDirectory() as tmp:

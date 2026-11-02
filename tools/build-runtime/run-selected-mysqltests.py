@@ -121,6 +121,9 @@ def main():
             "--output-dir", str(output_dir),
             "--delay", str(WATCHDOG_DELAY),
         ]
+        if case.name in ("ai_column.ai_column_t1_dml",
+                          "ai_column.ai_column_vector_index"):
+            command.extend(["--case-name", case.name])
         try:
             return subprocess.Popen(
                 command,
