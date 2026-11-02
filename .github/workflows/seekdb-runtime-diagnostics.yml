@@ -29,14 +29,13 @@ jobs:
   build-and-diagnose:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
-    env:
-      DIAGNOSTIC_DIR: ${{ runner.temp }}/seekdb-runtime-diagnostics
     steps:
       - name: Validate requested commit
         shell: bash
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
+          echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be an exact 40-character commit" >&2
             exit 2
