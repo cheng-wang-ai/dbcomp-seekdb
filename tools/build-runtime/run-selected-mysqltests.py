@@ -56,6 +56,10 @@ def main():
         reject = log_dir / (case.result_file.stem + ".reject")
         copy_tail(reject, destination / "raw.reject")
 
+    def snapshot_mysqltest_log(case, log_dir, destination):
+        mysqltest_log = log_dir / (case.result_file.stem + ".log")
+        copy_tail(mysqltest_log, destination / "mysqltest.log")
+
     def snapshot_startup_log(instance_args, destination):
         log_dir = instance_args.base_dir / "log"
         if not log_dir.is_dir():
@@ -100,6 +104,23 @@ def main():
                     snapshot_reject(instance_args, case, log_dir, destination)
                     snapshot_startup_log(instance_args, destination)
             return return_code, output
+        except BaseException as exc:
+            destination = evidence_dir(instance_args, case) / "interrupted"
+            try:
+                if not destination.exists():
+                    destination.mkdir(parents=True)
+                    (destination / "current-case.txt").write_text(
+                        "case={}\nexception={}\n".format(
+                            case.name, type(exc).__name__
+                        ),
+                        encoding="utf-8",
+                    )
+                    snapshot_reject(instance_args, case, log_dir, destination)
+                    snapshot_mysqltest_log(case, log_dir, destination)
+                    snapshot_startup_log(instance_args, destination)
+            except OSError:
+                pass
+            raise
         finally:
             evidence_context.update({"args": None, "case": None, "log_dir": None})
 
