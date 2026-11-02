@@ -20,6 +20,7 @@
 #include <map>
 #include <set>
 #include <mutex>
+#include <condition_variable>
 #include <vector>
 #include <memory>
 #include <limits>
@@ -79,6 +80,95 @@ using namespace vsag;
 // runs seekdb's real vector-adaptor data path on the GPU. PoC: single writer per
 // index, results allocated with the handle's allocator (drop-in with VSAG path).
 namespace {
+// OB_CUVS_PERSISTENT_WORKER_BEGIN
+class ObCuvsPersistentWorker
+{
+public:
+  typedef void *(*Task)(void *);
+
+  explicit ObCuvsPersistentWorker(size_t stack_size)
+      : stack_size_(stack_size), started_(false), pending_(false), stop_(false),
+        task_(nullptr), arg_(nullptr), result_(nullptr)
+  {}
+
+  ~ObCuvsPersistentWorker()
+  {
+    std::lock_guard<std::mutex> submit_guard(submit_mutex_);
+    if (started_) {
+      {
+        std::lock_guard<std::mutex> state_guard(state_mutex_);
+        stop_ = true;
+      }
+      work_cond_.notify_one();
+      pthread_join(thread_, nullptr);
+    }
+  }
+
+  bool execute(Task task, void *arg, void **result = nullptr)
+  {
+    if (task == nullptr) { return false; }
+    std::lock_guard<std::mutex> submit_guard(submit_mutex_);
+    if (!started_ && !start_()) { return false; }
+    std::unique_lock<std::mutex> state_lock(state_mutex_);
+    task_ = task;
+    arg_ = arg;
+    result_ = nullptr;
+    pending_ = true;
+    work_cond_.notify_one();
+    done_cond_.wait(state_lock, [this]() { return !pending_; });
+    if (result != nullptr) { *result = result_; }
+    return true;
+  }
+
+private:
+  bool start_()
+  {
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) { return false; }
+    int rc = pthread_attr_setstacksize(&attr, stack_size_);
+    if (rc == 0) { rc = pthread_create(&thread_, &attr, run_, this); }
+    pthread_attr_destroy(&attr);
+    started_ = rc == 0;
+    return started_;
+  }
+
+  static void *run_(void *arg)
+  {
+    ObCuvsPersistentWorker *worker = static_cast<ObCuvsPersistentWorker *>(arg);
+    std::unique_lock<std::mutex> state_lock(worker->state_mutex_);
+    while (!worker->stop_) {
+      worker->work_cond_.wait(state_lock, [worker]() { return worker->pending_ || worker->stop_; });
+      if (worker->stop_) { break; }
+      Task task = worker->task_;
+      void *task_arg = worker->arg_;
+      state_lock.unlock();
+      void *result = task(task_arg);
+      state_lock.lock();
+      worker->result_ = result;
+      worker->pending_ = false;
+      worker->done_cond_.notify_one();
+    }
+    return nullptr;
+  }
+
+  ObCuvsPersistentWorker(const ObCuvsPersistentWorker &) = delete;
+  ObCuvsPersistentWorker &operator=(const ObCuvsPersistentWorker &) = delete;
+
+  const size_t stack_size_;
+  bool started_;
+  bool pending_;
+  bool stop_;
+  pthread_t thread_;
+  std::mutex submit_mutex_;
+  std::mutex state_mutex_;
+  std::condition_variable work_cond_;
+  std::condition_variable done_cond_;
+  Task task_;
+  void *arg_;
+  void *result_;
+};
+// OB_CUVS_PERSISTENT_WORKER_END
+
 struct ObCuvsEntry {
   std::shared_ptr<void> bridge_;// opaque handle from seekdb_cuvs_build
   int dim_ = 0;
@@ -134,6 +224,19 @@ static inline void ob_vsag_trace(const char *fn, const void *h, long a, long b) 
 static std::shared_ptr<void> ob_cuvs_wrap(void *handle) {
   if (handle == nullptr) { return std::shared_ptr<void>(); }
   return std::shared_ptr<void>(handle, [](void *h) { seekdb_cuvs_free(h); });
+}
+typedef void *(*ObCuvsThreadTask)(void *);
+static bool ob_cuvs_run_registered_job(ObCuvsThreadTask task, void *arg)
+{
+  static ObCuvsPersistentWorker worker(32UL * 1024 * 1024);
+  if (worker.execute(task, arg)) { return true; }
+  pthread_t tid;
+  pthread_attr_t attr;
+  if (pthread_attr_init(&attr) != 0) { return false; }
+  int rc = pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
+  if (rc == 0) { rc = pthread_create(&tid, &attr, task, arg); }
+  pthread_attr_destroy(&attr);
+  return rc == 0 && pthread_join(tid, nullptr) == 0;
 }
 struct ObCuvsBuildJob {
   const float *base; long n; long dim; void *out;
@@ -283,10 +386,7 @@ static bool ob_cuvs_try_search(void *key, vsag::Allocator *alloc,
   std::vector<unsigned> off(topk);
   std::vector<float> dst(topk);
   ObCuvsJob job{ent, query, topk, static_cast<int>(ent->dim_), n, need_build, &off, &dst, -1, false};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  ob_cuvs_run_registered_job(ob_cuvs_job, &job);
   if (job.built_) { ob_vsag_trace("cuvs_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
   if (ent->bridge_ == nullptr || job.rc_ != 0) { return false; }
   // Post-filter: cuVS returned UNFILTERED top-k. Apply the query's row filter
@@ -2086,10 +2186,7 @@ long cuvs_knn_search_batch(void *key, const float *queries, long nq, long topk,
   std::vector<float> dst(static_cast<size_t>(nq) * topk);
   ObCuvsBatchJob job{ent, queries, nq, topk, n, need_build,
                      off.data(), dst.data(), 0, false};
-  pthread_t tid; pthread_attr_t attr; pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 32UL * 1024 * 1024);
-  if (pthread_create(&tid, &attr, ob_cuvs_batch_job, &job) == 0) { pthread_join(tid, nullptr); }
-  pthread_attr_destroy(&attr);
+  ob_cuvs_run_registered_job(ob_cuvs_batch_job, &job);
   if (job.built_) { ob_vsag_trace("cuvs_batch_build", key, static_cast<long>(ent->dim_), static_cast<long>(n)); }
   if (job.served_ != nq) { return 0; }
   for (long q = 0; q < nq; ++q) {
