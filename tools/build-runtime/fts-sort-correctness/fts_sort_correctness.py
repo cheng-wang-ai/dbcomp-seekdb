@@ -265,8 +265,8 @@ PARAMETERS = ("_sort_area_size", "workarea_size_policy")
 def read_parameters(client: Client) -> dict[str, Any]:
     names = ",".join(f"'{name}'" for name in PARAMETERS)
     result = client.run(
-        "SELECT name,value FROM oceanbase.__all_virtual_tenant_parameter_stat "
-        f"WHERE name IN ({names}) ORDER BY name,zone", check=False)
+        "SELECT name,value FROM oceanbase.__all_virtual_parameter_stat "
+        f"WHERE name IN ({names}) ORDER BY name", check=False)
     if not result["ok"]:
         return {"ok": False, "error": result["error"]}
     values: dict[str, set[str]] = {name: set() for name in PARAMETERS}
