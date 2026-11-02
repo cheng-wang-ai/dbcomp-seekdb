@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 
+import importlib.util
 import json
+import os
 import subprocess
+import sys
 import tempfile
+import time
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 TOOL = Path(__file__).resolve().parents[1] / "collect-fts-markers.py"
+SPEC = importlib.util.spec_from_file_location("fts_marker_collector", TOOL)
+COLLECTOR = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(COLLECTOR)
 DOMAIN = ('[2026-11-02 18:21:07.641993] WARN [SQL_DAS] concat_rows '
           '(ob_das_domain_id_merge_iter.cpp:643) [1][PX_G0]'
           '[Y200B427F000001-00065F4F32981B56-0-0] [lt=68] '
@@ -49,7 +58,7 @@ class CollectorTest(unittest.TestCase):
         log = self.root / "log/seekdb.log"
         malicious = ('SELECT "PENDING_DDL_SCHEMA_RETRY requested_schema_version=999 '
                      'secret raw SQL"\n')
-        log.write_text(PENDING + "\n" + malicious + "x" * (3 * 1024 * 1024),
+        log.write_text(PENDING + "\n" + malicious + "x" * (3 * 1024 * 1024) + "\n",
                        encoding="utf-8")
         result = self.run_tool()
         self.assertEqual("complete", result["coverage"])
@@ -90,6 +99,118 @@ class CollectorTest(unittest.TestCase):
         result = self.run_tool()
         self.assertEqual("partial", result["coverage"])
         self.assertIn("tracked_file_missing", {item["reason"] for item in result["skips"]})
+
+    def test_incomplete_marker_line_is_replayed_after_next_append(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        split = len(PENDING) // 2
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(PENDING[:split])
+        first = self.run_tool("probe-1")
+        self.assertEqual("partial", first["coverage"])
+        self.assertEqual([], first["records"])
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(PENDING[split:] + "\n")
+        second = self.run_tool("probe-2")
+        self.assertEqual("complete", second["coverage"])
+        self.assertEqual(["PENDING_DDL_SCHEMA_RETRY"],
+                         [item["tag"] for item in second["records"]])
+
+    def test_marker_missing_required_field_is_partial_without_record(self):
+        malformed = PENDING.replace(", trans_stat=1", "")
+        (self.root / "log/seekdb.log").write_text(malformed + "\n", encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual([], result["records"])
+        self.assertIn("marker_parse_error", {item["reason"] for item in result["skips"]})
+
+    def test_hard_time_limit_writes_partial_json(self):
+        (self.root / "log/seekdb.log").write_text("line\n" * 100, encoding="utf-8")
+        original_marker = COLLECTOR.marker
+        original_seconds = COLLECTOR.LIMITS["seconds"]
+        COLLECTOR.LIMITS["seconds"] = 0.02
+        COLLECTOR.marker = lambda *_: (time.sleep(0.01), False)
+        argv = [str(TOOL), "--base-dir", str(self.root), "--output", str(self.output),
+                "--state", str(self.state), "--probe", "probe-1"]
+        try:
+            with mock.patch.object(sys, "argv", argv):
+                COLLECTOR.main()
+        finally:
+            COLLECTOR.marker = original_marker
+            COLLECTOR.LIMITS["seconds"] = original_seconds
+        result = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual("partial", result["coverage"])
+        self.assertIn("time_limit", {item["reason"] for item in result["skips"]})
+        info = (self.root / "log/seekdb.log").stat()
+        self.assertLess(json.loads(self.state.read_text())[f"{info.st_dev}:{info.st_ino}"],
+                        info.st_size)
+
+    def test_require_complete_fails_after_writing_partial_json(self):
+        (self.root / "log/seekdb.log").write_text(PENDING, encoding="utf-8")
+        command = ["python3", str(TOOL), "--base-dir", str(self.root),
+                   "--output", str(self.output), "--state", str(self.state),
+                   "--probe", "probe-1", "--require-complete"]
+        result = subprocess.run(command, check=False)
+        self.assertEqual(3, result.returncode)
+        self.assertEqual("partial", json.loads(self.output.read_text())["coverage"])
+
+    def test_timeout_preserves_unvisited_file_offset(self):
+        older = self.root / "log/seekdb.log.1"
+        current = self.root / "log/seekdb.log"
+        older.write_text("old\n", encoding="utf-8")
+        current.write_text("current\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        with older.open("a", encoding="utf-8") as stream:
+            stream.write("line\n" * 100)
+        with current.open("a", encoding="utf-8") as stream:
+            stream.write("new\n")
+        os.utime(older, ns=(1_000_000_000, 1_000_000_000))
+        os.utime(current, ns=(2_000_000_000, 2_000_000_000))
+        original_marker = COLLECTOR.marker
+        original_seconds = COLLECTOR.LIMITS["seconds"]
+        COLLECTOR.LIMITS["seconds"] = 0.02
+        COLLECTOR.marker = lambda *_: (time.sleep(0.01), False)
+        argv = [str(TOOL), "--base-dir", str(self.root), "--output", str(self.output),
+                "--state", str(self.state), "--probe", "probe-1"]
+        try:
+            with mock.patch.object(sys, "argv", argv):
+                COLLECTOR.main()
+        finally:
+            COLLECTOR.marker = original_marker
+            COLLECTOR.LIMITS["seconds"] = original_seconds
+        after = json.loads(self.state.read_text())
+        current_info = current.stat()
+        current_id = f"{current_info.st_dev}:{current_info.st_ino}"
+        self.assertEqual(initial[current_id], after[current_id])
+
+    def test_record_limit_is_global_across_files(self):
+        content = (PENDING + "\n") * 200
+        (self.root / "log/seekdb.log.1").write_text(content, encoding="utf-8")
+        (self.root / "log/seekdb.log").write_text(content, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(256, len(result["records"]))
+        self.assertEqual("partial", result["coverage"])
+        self.assertIn("record_limit", {item["reason"] for item in result["skips"]})
+
+    def test_rotation_read_failure_does_not_advance_offset(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("old\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(PENDING + "\n")
+        argv = [str(TOOL), "--base-dir", str(self.root), "--output", str(self.output),
+                "--state", str(self.state), "--probe", "probe-1"]
+        fake_stat = types.SimpleNamespace(st_dev=-1, st_ino=-1)
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(
+                COLLECTOR.os, "fstat", return_value=fake_stat):
+            COLLECTOR.main()
+        self.assertEqual(initial, json.loads(self.state.read_text()))
+        result = json.loads(self.output.read_text())
+        self.assertEqual("partial", result["coverage"])
+        self.assertIn("rotated_during_scan", {item["reason"] for item in result["skips"]})
 
 
 if __name__ == "__main__":

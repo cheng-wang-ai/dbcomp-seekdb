@@ -49,7 +49,8 @@ with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-count", "a") as f: f.
 probe_number = sum(1 for _ in open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-count"))
 base = pathlib.Path(os.environ["RUNNER_TEMP"]) / "seekdb-direct-runtime/fts-instance"
 with open(base / "log/seekdb.log", "a") as f:
-    f.write('[2026-11-02 18:22:00.000001] WARN [STORAGE] check_schema_version_with_cache (ob_tablet.cpp:5371) [2][T][Y300B427F000001-00065F4F32981B56-0-0] marker="PENDING_DDL_SCHEMA_RETRY", requested_schema_version=21, pending_schema_version=22, tablet_id=200021, trans_stat=1)\n')
+    line = '[2026-11-02 18:22:00.000001] WARN [STORAGE] check_schema_version_with_cache (ob_tablet.cpp:5371) [2][T][Y300B427F000001-00065F4F32981B56-0-0] marker="PENDING_DDL_SCHEMA_RETRY", requested_schema_version=21, pending_schema_version=22, tablet_id=200021, trans_stat=1)'
+    f.write(line + ("" if os.environ.get("PARTIAL_MARKER_PROBE") == str(probe_number) else "\n"))
 out.write_text(json.dumps({"status": "passed"}))
 if os.environ.get("FAIL_PROBE") == str(probe_number): raise SystemExit(7)
 PY
@@ -72,6 +73,8 @@ run_fixture pending-schema
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 3
 test "$(wc -l < "$tmp/runner/benchmark-count")" -eq 1
 test -f "$tmp/output-pending-schema/fts-marker-coverage-probe-3.json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["diagnostics_complete"] and d["marker_coverages"] == ["complete"] * 3' \
+  "$tmp/output-pending-schema/fts-pending-schema-summary.json"
 grep -q 'ai_function=not_run' "$tmp/output-pending-schema/status.txt"
 rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
 set +e
@@ -85,6 +88,16 @@ test "$(wc -l < "$tmp/runner/probe-count")" -eq 3
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["probe_statuses"] == [0, 7, 0]' \
   "$tmp/output-pending-fail/fts-pending-schema-summary.json"
 grep -q '^fts=5$' "$tmp/output-pending-fail/status.txt"
+rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
+set +e
+RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
+  FTS_DIAGNOSTICS_MODE=pending-schema DIAGNOSTIC_PHASE=fts PARTIAL_MARKER_PROBE=2 \
+  bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-pending-partial"
+status=$?
+set -e
+test "$status" -ne 0
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["diagnostics_complete"] and "partial" in d["marker_coverages"]' \
+  "$tmp/output-pending-partial/fts-pending-schema-summary.json"
 expect_invalid() {
   set +e
   env "$@" FTS_DIAGNOSTICS_MODE=pending-schema \

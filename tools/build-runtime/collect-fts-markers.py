@@ -4,11 +4,17 @@ import argparse
 import json
 import os
 import re
+import signal
 import stat
-import time
 from pathlib import Path
 
 LIMITS = {"files": 8, "bytes": 16 * 1024 * 1024, "seconds": 2.0, "records": 256}
+
+
+class ScanTimeout(Exception):
+    pass
+
+
 MARKERS = {
     "PENDING_DDL_SCHEMA_RETRY": (
         "ob_tablet.cpp", "check_schema_version_with_cache",
@@ -50,9 +56,11 @@ def marker(line, probe):
                   "trace_id": anchor.group(2), "source": source, "function": function}
         for key, kind in fields.items():
             parsed = value(line, key, kind)
-            if parsed is not None:
-                record[key.replace("domain_ids.count()", "domain_id_count")] = parsed
-        return record
+            if parsed is None:
+                return None, True
+            record[key.replace("domain_ids.count()", "domain_id_count")] = parsed
+        return record, False
+    return None, False
 
 
 def logs(base):
@@ -70,6 +78,10 @@ def logs(base):
     return sorted(found, key=lambda item: (item[0], item[1].name))
 
 
+def timeout(*_):
+    raise ScanTimeout
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("base-dir", "output", "state"):
@@ -77,52 +89,76 @@ def main():
     parser.add_argument("--probe", choices=("initial", "correctness", "final",
                                              "probe-1", "probe-2", "probe-3"), required=True)
     parser.add_argument("--initialize", action="store_true")
+    parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args()
     candidates, previous = logs(args.base_dir), {}
     try:
         previous = json.loads(args.state.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    selected, offsets, records, skips = candidates[-LIMITS["files"]:], {}, [], []
+    selected, records, skips = candidates[-LIMITS["files"]:], [], []
+    offsets = {f"{info.st_dev}:{info.st_ino}":
+               min(int(previous.get(f"{info.st_dev}:{info.st_ino}", 0)), info.st_size)
+               for _, _, info in selected}
     if len(candidates) > LIMITS["files"]:
         skips.append({"reason": "file_limit", "count": len(candidates) - LIMITS["files"]})
     current_ids = {f"{info.st_dev}:{info.st_ino}" for _, _, info in candidates}
     if set(previous) - current_ids:
         skips.append({"reason": "tracked_file_missing", "count": len(set(previous) - current_ids)})
-    scanned, started = 0, time.monotonic()
-    for _, path, info in selected:
-        identity = f"{info.st_dev}:{info.st_ino}"
-        if int(previous.get(identity, 0)) > info.st_size:
-            skips.append({"reason": "file_truncated", "count": 1})
-        start = min(int(previous.get(identity, 0)), info.st_size)
-        offsets[identity] = info.st_size
-        if args.initialize:
-            continue
-        available, remaining = info.st_size - start, LIMITS["bytes"] - scanned
-        if remaining <= 0 or time.monotonic() - started >= LIMITS["seconds"]:
-            skips.append({"reason": "scan_limit", "count": 1}); continue
-        try:
-            with path.open("rb") as stream:
-                actual = os.fstat(stream.fileno())
-                if (actual.st_dev, actual.st_ino) != (info.st_dev, info.st_ino):
-                    skips.append({"reason": "rotated_during_scan", "count": 1}); continue
-                stream.seek(start); payload = stream.read(min(available, remaining))
-        except OSError:
-            skips.append({"reason": "read_error", "count": 1}); continue
-        scanned += len(payload); offsets[identity] = start + len(payload)
-        try:
-            if path.stat().st_size != info.st_size:
+    scanned = 0
+    if not args.initialize:
+        signal.signal(signal.SIGALRM, timeout)
+        signal.setitimer(signal.ITIMER_REAL, LIMITS["seconds"])
+    try:
+        stop = False
+        for _, path, info in selected:
+            identity = f"{info.st_dev}:{info.st_ino}"
+            old_offset = int(previous.get(identity, 0))
+            if old_offset > info.st_size:
+                skips.append({"reason": "file_truncated", "count": 1})
+            start = min(old_offset, info.st_size)
+            offsets[identity] = info.st_size if args.initialize else start
+            if args.initialize:
+                continue
+            try:
+                with path.open("rb") as stream:
+                    actual = os.fstat(stream.fileno())
+                    if (actual.st_dev, actual.st_ino) != (info.st_dev, info.st_ino):
+                        skips.append({"reason": "rotated_during_scan", "count": 1}); continue
+                    stream.seek(start)
+                    while stream.tell() < info.st_size:
+                        if len(records) >= LIMITS["records"]:
+                            skips.append({"reason": "record_limit", "count": 1})
+                            stop = True
+                            break
+                        remaining = LIMITS["bytes"] - scanned
+                        if remaining <= 0:
+                            skips.append({"reason": "byte_limit", "count": 1}); break
+                        raw = stream.readline(remaining)
+                        scanned += len(raw)
+                        if not raw.endswith(b"\n"):
+                            reason = "byte_limit" if len(raw) == remaining else "incomplete_line"
+                            skips.append({"reason": reason, "count": 1}); break
+                        parsed, malformed = marker(raw.decode("utf-8", "replace"), args.probe)
+                        if malformed:
+                            skips.append({"reason": "marker_parse_error", "count": 1})
+                        elif parsed:
+                            records.append(parsed)
+                        offsets[identity] = stream.tell()
+            except OSError:
+                skips.append({"reason": "read_error", "count": 1}); continue
+            try:
+                if path.stat().st_size != info.st_size:
+                    skips.append({"reason": "changed_during_scan", "count": 1})
+            except OSError:
                 skips.append({"reason": "changed_during_scan", "count": 1})
-        except OSError:
-            skips.append({"reason": "changed_during_scan", "count": 1})
-        if len(payload) < available:
-            skips.append({"reason": "byte_limit", "count": 1})
-        for raw in payload.splitlines():
-            if len(records) >= LIMITS["records"]:
-                skips.append({"reason": "record_limit", "count": 1}); break
-            parsed = marker(raw.decode("utf-8", "replace"), args.probe)
-            if parsed:
-                records.append(parsed)
+            if stop:
+                break
+    except ScanTimeout:
+        skips.append({"reason": "time_limit", "count": 1})
+    finally:
+        if not args.initialize:
+            signal.setitimer(signal.ITIMER_REAL, 0)
     args.state.parent.mkdir(parents=True, exist_ok=True)
     args.state.write_text(json.dumps(offsets, sort_keys=True) + "\n", encoding="utf-8")
     coverage = "complete" if candidates and not skips else "partial" if candidates else "unavailable"
@@ -132,6 +168,8 @@ def main():
               "limits": LIMITS, "skips": skips, "records": records}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if args.require_complete and coverage != "complete":
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

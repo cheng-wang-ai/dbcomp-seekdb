@@ -375,25 +375,38 @@ if [[ "$run_fts" == "1" \
           > "$output_dir/fts-correctness-probe-$probe_number.log" 2>&1
         probe_statuses+=("$?")
         collect_fts_markers "probe-$probe_number" \
-          "$output_dir/fts-marker-coverage-probe-$probe_number.json"
+          "$output_dir/fts-marker-coverage-probe-$probe_number.json" --require-complete
         marker_statuses+=("$?")
         set -e
       done
-      python3 - "$output_dir/fts-pending-schema-summary.json" "$marker_initial_status" \
-        "${probe_statuses[@]}" "${marker_statuses[@]}" <<'PY'
+      coverage_complete="$(python3 - "$output_dir/fts-pending-schema-summary.json" \
+        "$marker_initial_status" "${probe_statuses[@]}" "${marker_statuses[@]}" <<'PY'
 import json
 import sys
+from pathlib import Path
 initial = int(sys.argv[2])
 statuses = [int(value) for value in sys.argv[3:6]]
 markers = [int(value) for value in sys.argv[6:9]]
-json.dump({"schema_version": 1, "mode": "pending-schema",
-           "benchmark_runs": 1, "probe_statuses": statuses,
-           "marker_initial_status": initial, "marker_statuses": markers,
-           "all_probes_passed": all(value == 0 for value in statuses),
-           "diagnostics_complete": initial == 0 and all(value == 0 for value in markers)},
-          open(sys.argv[1], "w", encoding="utf-8"), indent=2, sort_keys=True)
+output = Path(sys.argv[1])
+coverages = []
+for number in (1, 2, 3):
+    try:
+        report = json.loads((output.parent / f"fts-marker-coverage-probe-{number}.json").read_text())
+        coverages.append(report.get("coverage", "unavailable"))
+    except (OSError, ValueError):
+        coverages.append("unavailable")
+complete = initial == 0 and all(value == 0 for value in markers) \
+    and all(value == "complete" for value in coverages)
+output.write_text(json.dumps(
+    {"schema_version": 1, "mode": "pending-schema", "benchmark_runs": 1,
+     "probe_statuses": statuses, "marker_initial_status": initial,
+     "marker_statuses": markers, "marker_coverages": coverages,
+     "all_probes_passed": all(value == 0 for value in statuses),
+     "diagnostics_complete": complete}, indent=2, sort_keys=True) + "\n")
+print("1" if complete else "0")
 PY
-      if (( marker_initial_status != 0 )) \
+      )"
+      if [[ "$coverage_complete" != "1" ]] \
           || printf '%s\n' "${probe_statuses[@]}" "${marker_statuses[@]}" | grep -qv '^0$'; then
         fts_status=5
       else
