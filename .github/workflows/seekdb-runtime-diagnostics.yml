@@ -39,6 +39,8 @@ jobs:
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
           echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be an exact 40-character commit" >&2
             exit 2
@@ -138,7 +140,7 @@ jobs:
           fi
 
           usage_json="$RUNNER_TEMP/actions-cache-usage.json"
-          if ! curl --fail --silent --show-error \
+          if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
               -H "Accept: application/vnd.github+json" \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
