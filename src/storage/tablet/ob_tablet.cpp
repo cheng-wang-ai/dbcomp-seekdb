@@ -5363,6 +5363,17 @@ int ObTablet::check_schema_version_with_cache(const int64_t schema_version)
         if (OB_FAIL(ret)) {
         } else if (mds::TwoPhaseCommitState::ON_COMMIT == trans_stat) {
           // already get valid tmp_ddl_data
+        } else if (tmp_ddl_data.is_valid()
+                   && schema_version < tmp_ddl_data.schema_version_) {
+          ret = OB_SCHEMA_EAGAIN;
+          if (REACH_TIME_INTERVAL(1000 * 1000)) {
+            LOG_DBA_WARN(OB_SCHEMA_EAGAIN,
+                         "marker", "PENDING_DDL_SCHEMA_RETRY",
+                         "requested_schema_version", schema_version,
+                         "pending_schema_version", tmp_ddl_data.schema_version_,
+                         "tablet_id", tablet_id.id(),
+                         "trans_stat", static_cast<int64_t>(trans_stat));
+          }
         } else if (OB_FAIL(get_ddl_data(tmp_ddl_data))) {
         }
 
