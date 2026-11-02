@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: seekdb-runtime-diagnostics
+  group: ${{ inputs.candidate_ref != '' && 'seekdb-runtime-diagnostics-paired-fts' || 'seekdb-runtime-diagnostics' }}
   cancel-in-progress: false
 
 jobs:
@@ -177,6 +177,7 @@ jobs:
           df -h /
 
       - name: Check bounded compiler-cache save
+        if: inputs.candidate_ref == ''
         id: ccache-save-guard
         shell: bash
         env:
@@ -239,7 +240,7 @@ jobs:
           echo "save=true" >> "$GITHUB_OUTPUT"
 
       - name: Save bounded compiler cache
-        if: steps.ccache-save-guard.outputs.save == 'true'
+        if: inputs.candidate_ref == '' && steps.ccache-save-guard.outputs.save == 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
