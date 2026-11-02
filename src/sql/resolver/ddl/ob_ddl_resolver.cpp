@@ -3846,20 +3846,27 @@ int ObDDLResolver::resolve_ai_column_arg(const ParseNode &node,
     static const ObString JSON_RESULT_INSTRUCTION =
         ObString::make_string(" Return exactly one valid JSON value.");
     ObConstRawExpr *instruction_expr = NULL;
-    ObOpRawExpr *prompt_expr = NULL;
-    ObSEArray<ObRawExpr *, 2> prompt_parts;
+    ObSysFunRawExpr *prompt_expr = NULL;
     if (ai_expr->get_param_count() < 2 || OB_ISNULL(ai_expr->get_param_expr(1))) {
       ret = OB_INVALID_ARGUMENT;
     } else if (OB_FAIL(ObRawExprUtils::build_const_string_expr(
                    expr_factory, ObVarcharType, JSON_RESULT_INSTRUCTION,
                    CS_TYPE_UTF8MB4_BIN, instruction_expr))) {
-    } else if (OB_FAIL(prompt_parts.push_back(ai_expr->get_param_expr(1)))) {
-    } else if (OB_FAIL(prompt_parts.push_back(instruction_expr))) {
-    } else if (OB_FAIL(ObRawExprUtils::create_concat_expr(
-                   expr_factory, session_info_, prompt_parts, prompt_expr))) {
+    } else if (OB_FAIL(expr_factory.create_raw_expr(T_OP_CNN, prompt_expr))) {
+    } else if (OB_ISNULL(prompt_expr)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(prompt_expr->init_param_exprs(2))) {
+    } else if (OB_FAIL(prompt_expr->add_param_expr(ai_expr->get_param_expr(1)))) {
+    } else if (OB_FAIL(prompt_expr->add_param_expr(instruction_expr))) {
     } else {
-      ai_expr->get_param_expr(1) = prompt_expr;
-      if (OB_FAIL(expr->formalize(session_info_, true))) {
+      // Persist a function call: the operator printer emits ||, which MySQL
+      // reparses as boolean OR unless PIPES_AS_CONCAT is enabled.
+      prompt_expr->set_func_name(ObString::make_string("concat"));
+      if (OB_FAIL(prompt_expr->formalize(session_info_))) {
+      } else {
+        ai_expr->get_param_expr(1) = prompt_expr;
+        if (OB_FAIL(expr->formalize(session_info_, true))) {
+        }
       }
     }
   }
