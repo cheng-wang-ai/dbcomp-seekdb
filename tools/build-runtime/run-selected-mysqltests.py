@@ -10,6 +10,9 @@ import sys
 from pathlib import Path
 
 MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
+MAX_SYSLOG_FILES = 4
+MAX_PROCESS_THREADS = 128
+MAX_PROCESS_LOG_FDS = 128
 
 
 def copy_tail(source, destination):
@@ -59,7 +62,8 @@ def main():
     destroy_instance = runner.destroy_instance
     evidence_context = {"args": None, "case": None, "log_dir": None}
     pending_post_stop = {"capture": None}
-    metadata_collected = False
+    ai_metadata_collected = False
+    runtime_parameters_collected = False
 
     def evidence_dir(instance_args, case):
         safe_name = case.name.replace("/", "_").replace("\\", "_")
@@ -89,42 +93,205 @@ def main():
         if pending_post_stop["capture"] is None:
             pending_post_stop["capture"] = (instance_args.base_dir, destination)
 
-    def open_instance_logs(base_dir):
-        base_dir = base_dir.resolve()
+    def log_family(path):
+        return "warning" if ".wf" in path.name else "main"
+
+    def collect_log_inventory(base_dir):
+        base_dir = base_dir.resolve(strict=True)
         log_dir = base_dir / "log"
-        candidates = (
-            ("main", log_dir / "seekdb.log", "seekdb.log"),
-            ("warning", log_dir / "seekdb.log.wf", "seekdb.log.wf"),
-            ("console", log_dir / "console.log", "console.log"),
+        entries = []
+        if not log_dir.is_dir():
+            return base_dir, entries
+        for path in log_dir.glob("seekdb.log*"):
+            try:
+                if path.is_symlink():
+                    continue
+                path_stat = path.stat(follow_symlinks=False)
+                if not stat.S_ISREG(path_stat.st_mode):
+                    continue
+                resolved = path.resolve(strict=True)
+                relative = resolved.relative_to(base_dir)
+                entries.append(
+                    {
+                        "family": log_family(path),
+                        "path": resolved,
+                        "relative": relative,
+                        "stat": path_stat,
+                    }
+                )
+            except (OSError, RuntimeError, ValueError):
+                continue
+        entries.sort(
+            key=lambda entry: (
+                entry["stat"].st_mtime_ns,
+                entry["relative"].as_posix(),
+            ),
+            reverse=True,
         )
+        return base_dir, entries
+
+    def open_log_entry(entry, seen):
+        stream = entry["path"].open("rb")
+        file_stat = os.fstat(stream.fileno())
+        identity = (file_stat.st_dev, file_stat.st_ino)
+        expected = (entry["stat"].st_dev, entry["stat"].st_ino)
+        if not stat.S_ISREG(file_stat.st_mode) or identity != expected or identity in seen:
+            stream.close()
+            return None
+        seen.add(identity)
+        output_name = entry["relative"].as_posix().replace("/", "__")
+        return (entry["family"], entry["relative"], output_name, stream)
+
+    def open_instance_logs(base_dir, destination):
         opened = []
         manifest = []
         seen = set()
-        for family, path, output_name in candidates:
-            stream = None
+        try:
+            base_dir, entries = collect_log_inventory(base_dir)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return [], ["inventory unavailable:{}".format(type(exc).__name__)]
+        for entry in entries:
+            path_stat = entry["stat"]
+            manifest.append(
+                "inventory family={} source={} size={} mtime_ns={} dev={} inode={}".format(
+                    entry["family"],
+                    entry["relative"],
+                    path_stat.st_size,
+                    path_stat.st_mtime_ns,
+                    path_stat.st_dev,
+                    path_stat.st_ino,
+                )
+            )
+        for entry in entries:
+            if len(opened) >= MAX_SYSLOG_FILES:
+                break
             try:
-                resolved = path.resolve(strict=True)
-                relative = resolved.relative_to(base_dir)
-                stream = resolved.open("rb")
-                file_stat = os.fstat(stream.fileno())
-                identity = (file_stat.st_dev, file_stat.st_ino)
-                if not stat.S_ISREG(file_stat.st_mode):
-                    stream.close()
-                    manifest.append("{} skipped:not-regular".format(family))
-                elif identity in seen:
-                    stream.close()
-                    manifest.append("{} skipped:duplicate-inode".format(family))
-                else:
-                    seen.add(identity)
-                    opened.append((family, relative, output_name, stream))
+                opened_entry = open_log_entry(entry, seen)
             except (OSError, RuntimeError, ValueError) as exc:
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
-                manifest.append("{} unavailable:{}".format(family, type(exc).__name__))
-        return opened[:4], manifest
+                manifest.append(
+                    "{} unavailable:{} source={}".format(
+                        entry["family"], type(exc).__name__, entry["relative"]
+                    )
+                )
+                continue
+            if opened_entry is None:
+                manifest.append(
+                    "{} skipped:changed-or-duplicate source={}".format(
+                        entry["family"], entry["relative"]
+                    )
+                )
+            else:
+                opened.append(opened_entry)
+
+        console = base_dir / "log" / "console.log"
+        try:
+            if not console.is_symlink():
+                console_stat = console.stat(follow_symlinks=False)
+                console_entry = {
+                    "family": "console",
+                    "path": console.resolve(strict=True),
+                    "relative": console.resolve(strict=True).relative_to(base_dir),
+                    "stat": console_stat,
+                }
+                if stat.S_ISREG(console_stat.st_mode):
+                    opened_console = open_log_entry(console_entry, seen)
+                    if opened_console is not None:
+                        opened.append(opened_console)
+        except (OSError, RuntimeError, ValueError) as exc:
+            manifest.append("console unavailable:{}".format(type(exc).__name__))
+
+        for family, relative, output_name, stream in opened:
+            try:
+                byte_count = copy_open_tail(
+                    stream, destination / "pre_stop_logs" / output_name
+                )
+                manifest.append(
+                    "{} pre-stop:{} bytes={} source={}".format(
+                        family, output_name, byte_count, relative
+                    )
+                )
+            except OSError as exc:
+                manifest.append(
+                    "{} pre-stop-failed:{} source={}".format(
+                        family, type(exc).__name__, relative
+                    )
+                )
+        return opened, manifest
+
+    def write_process_diagnostics(base_dir, destination):
+        owner_lines = []
+        try:
+            base_dir = base_dir.resolve(strict=True)
+            marker = base_dir / ".sdb-instance"
+            pid_path = base_dir / "run" / "seekdb.pid"
+            if marker.is_symlink() or pid_path.is_symlink():
+                raise ValueError("instance ownership files must not be symlinks")
+            marker_stat = marker.stat(follow_symlinks=False)
+            pid_stat = pid_path.stat(follow_symlinks=False)
+            if not stat.S_ISREG(marker_stat.st_mode) or not stat.S_ISREG(pid_stat.st_mode):
+                raise ValueError("instance ownership files must be regular files")
+            if marker.read_text(encoding="utf-8").splitlines()[:1] != ["seekdb-instance-v1"]:
+                raise ValueError("invalid instance marker")
+            pid = int(pid_path.read_text(encoding="utf-8").strip())
+            if pid <= 0:
+                raise ValueError("invalid instance pid")
+            proc_dir = Path("/proc") / str(pid)
+            proc_cwd = Path(os.readlink(str(proc_dir / "cwd"))).resolve(strict=True)
+            proc_cwd.relative_to(base_dir)
+            owner_lines.append("owned=true pid={} cwd={}".format(pid, proc_cwd.relative_to(base_dir)))
+
+            thread_lines = []
+            task_dir = proc_dir / "task"
+            for task in sorted(task_dir.iterdir(), key=lambda item: int(item.name)):
+                if len(thread_lines) >= MAX_PROCESS_THREADS:
+                    break
+                try:
+                    name = " ".join(
+                        (task / "comm").read_text(encoding="utf-8", errors="replace").split()
+                    )
+                    thread_lines.append("tid={} comm={}".format(task.name, name))
+                except OSError:
+                    continue
+            (destination / "process-threads.txt").write_text(
+                "\n".join(thread_lines) + ("\n" if thread_lines else ""),
+                encoding="utf-8",
+            )
+
+            fd_lines = []
+            fd_dir = proc_dir / "fd"
+            for fd_path in sorted(fd_dir.iterdir(), key=lambda item: int(item.name)):
+                if len(fd_lines) >= MAX_PROCESS_LOG_FDS:
+                    break
+                try:
+                    resolved = fd_path.resolve(strict=True)
+                    relative = resolved.relative_to(base_dir)
+                    if not relative.parts or relative.parts[0] != "log":
+                        continue
+                    target_stat = resolved.stat()
+                    if not stat.S_ISREG(target_stat.st_mode):
+                        continue
+                    fd_lines.append(
+                        "fd={} target={} dev={} inode={}".format(
+                            fd_path.name,
+                            relative,
+                            target_stat.st_dev,
+                            target_stat.st_ino,
+                        )
+                    )
+                except (OSError, RuntimeError, ValueError):
+                    continue
+            (destination / "process-log-fds.txt").write_text(
+                "\n".join(fd_lines) + ("\n" if fd_lines else ""),
+                encoding="utf-8",
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            owner_lines.append("owned=false error={}".format(type(exc).__name__))
+        try:
+            (destination / "process-owner.txt").write_text(
+                "\n".join(owner_lines) + "\n", encoding="utf-8"
+            )
+        except OSError:
+            pass
 
     def capture_after_stop(opened, manifest, destination):
         output_dir = destination / "post_stop_logs"
@@ -160,7 +327,8 @@ def main():
         if pending is not None:
             base_dir, destination = pending
             try:
-                opened, manifest = open_instance_logs(base_dir)
+                write_process_diagnostics(base_dir, destination)
+                opened, manifest = open_instance_logs(base_dir, destination)
             except OSError as exc:
                 manifest.append("capture setup failed:{}".format(type(exc).__name__))
         try:
@@ -231,7 +399,7 @@ def main():
         return cases
 
     def prepare_bounded(instance_args, repo_root, sdb_script, deploy_dir):
-        nonlocal metadata_collected
+        nonlocal ai_metadata_collected, runtime_parameters_collected
         runner.destroy_instance(sdb_script, instance_args.base_dir, repo_root)
         start_arguments = [
             "--binary", instance_args.seekdb,
@@ -244,6 +412,7 @@ def main():
             "log_disk_size=2G",
             "cpu_count=2",
             "syslog_level=WARN",
+            "enable_async_syslog=false",
         ):
             start_arguments.extend(("--parameter", parameter))
         runner.run_sdb(
@@ -264,19 +433,44 @@ def main():
             repo_root,
         )
         runner.execute_init_sql(instance_args.obclient, instance_args.host, instance_args.port, deploy_dir)
-        if "ai_function" in args.suite and not metadata_collected:
-            metadata_collected = True
+        command = [
+            str(instance_args.obclient),
+            "-h", instance_args.host,
+            "-P", str(instance_args.port),
+            "-uroot",
+            "-A",
+            "-c",
+            "-Doceanbase",
+            "--force",
+        ]
+        if not runtime_parameters_collected:
+            runtime_parameters_collected = True
+            sql = (
+                "SHOW PARAMETERS WHERE NAME IN "
+                "('syslog_level','enable_async_syslog','max_syslog_file_count',"
+                "'syslog_io_bandwidth_limit');"
+            )
+            try:
+                result = subprocess.run(
+                    command,
+                    input=sql,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    timeout=10,
+                    universal_newlines=True,
+                    check=False,
+                )
+                output = "suite={}\nexit={}\n{}".format(
+                    ",".join(args.suite), result.returncode, result.stdout or ""
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                output = "suite={}\nparameter diagnostic failed: {}\n".format(
+                    ",".join(args.suite), exc
+                )
+            write_tail(output, instance_args.work_dir / "runtime-log-parameters.txt")
+        if "ai_function" in args.suite and not ai_metadata_collected:
+            ai_metadata_collected = True
             metadata_output = instance_args.work_dir / "ai-model-metadata.txt"
-            command = [
-                str(instance_args.obclient),
-                "-h", instance_args.host,
-                "-P", str(instance_args.port),
-                "-uroot",
-                "-A",
-                "-c",
-                "-Doceanbase",
-                "--force",
-            ]
             sql = "\n".join(
                 (
                     "DESC oceanbase.DBA_OB_AI_MODELS;",
