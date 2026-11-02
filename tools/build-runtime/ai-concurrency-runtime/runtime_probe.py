@@ -282,7 +282,7 @@ def run_companion_visibility(client: Client, owned: Owned) -> tuple[dict, bool]:
         report["failure_stage"] = "create_table"
         return report, False
     metadata = client.run(
-        "SELECT c.column_name FROM oceanbase.__all_ai_column a "
+        "SELECT a.table_id,c.column_name FROM oceanbase.__all_ai_column a "
         "JOIN oceanbase.__all_table t ON t.table_id=a.table_id "
         "JOIN oceanbase.__all_database d ON d.database_id=t.database_id "
         "JOIN oceanbase.__all_column c ON c.table_id=a.table_id AND c.column_id IN "
@@ -290,14 +290,20 @@ def run_companion_visibility(client: Client, owned: Owned) -> tuple[dict, bool]:
         f"WHERE d.database_name={sql_literal(owned.database)} "
         f"AND t.table_name={sql_literal(table)} ORDER BY c.column_id", check=False)
     rows = metadata.get("rows", [])
-    if not metadata.get("ok") or len(rows) != 3 or any(len(row) != 1 for row in rows):
+    try:
+        table_ids = {int(row[0]) for row in rows}
+    except (ValueError, TypeError, IndexError):
+        table_ids = set()
+    if (not metadata.get("ok") or len(rows) != 3 or any(len(row) != 2 for row in rows)
+            or len(table_ids) != 1 or next(iter(table_ids), 0) <= 0):
         report["failure_stage"] = "companion_metadata"
         return report, True
+    report["table_id"] = next(iter(table_ids))
     visible = client.run(f"SELECT content FROM {table_ref} LIMIT 0", check=False)
     select_results = [client.run(
-        f"SELECT {sql_identifier(row[0])} FROM {table_ref} LIMIT 0", check=False) for row in rows]
+        f"SELECT {sql_identifier(row[1])} FROM {table_ref} LIMIT 0", check=False) for row in rows]
     update_results = [client.run(
-        f"UPDATE {table_ref} SET {sql_identifier(row[0])}=NULL", check=False) for row in rows]
+        f"UPDATE {table_ref} SET {sql_identifier(row[1])}=NULL", check=False) for row in rows]
 
     def denied_1054(result: dict) -> bool:
         return (not result.get("ok")
@@ -313,6 +319,22 @@ def run_companion_visibility(client: Client, owned: Owned) -> tuple[dict, bool]:
     else:
         report["failure_stage"] = "ordinary_visibility"
     return report, True
+
+
+def cleanup_companion_visibility(client: Client, owned: Owned, table_id) -> dict:
+    validate_owned(owned)
+    try:
+        dropped = client.run(
+            f"DROP TABLE IF EXISTS {sql_identifier(owned.database)}."
+            f"{sql_identifier('companion_visibility')}", check=False)
+        verified = ({"ok": False, "rows": []} if not isinstance(table_id, int) or table_id <= 0
+                    else client.run("SELECT COUNT(*) FROM oceanbase.__all_ai_column "
+                                    f"WHERE table_id={table_id}", check=False))
+    except Exception:
+        dropped = {"ok": False}
+        verified = {"ok": False, "rows": []}
+    return {"drop_table": bool(dropped.get("ok")),
+            "metadata_absent": verified.get("ok") and verified.get("rows") == [["0"]]}
 
 
 def execute(args) -> dict:
@@ -379,22 +401,8 @@ def execute(args) -> dict:
         report["error"] = str(exc)[:400]
     finally:
         if database_created:
-            try:
-                dropped = client.run(
-                    f"DROP TABLE IF EXISTS {sql_identifier(owned.database)}."
-                    f"{sql_identifier('companion_visibility')}", check=False)
-                verified = client.run(
-                    "SELECT COUNT(*) FROM oceanbase.__all_ai_column a "
-                    "JOIN oceanbase.__all_table t ON t.table_id=a.table_id "
-                    "JOIN oceanbase.__all_database d ON d.database_id=t.database_id "
-                    f"WHERE d.database_name={sql_literal(owned.database)} "
-                    f"AND t.table_name={sql_literal('companion_visibility')}", check=False)
-            except Exception:
-                dropped = {"ok": False}
-                verified = {"ok": False, "rows": []}
-            report["companion_visibility"]["cleanup"] = {
-                "drop_table": bool(dropped.get("ok")),
-                "metadata_absent": verified.get("ok") and verified.get("rows") == [["0"]]}
+            report["companion_visibility"]["cleanup"] = cleanup_companion_visibility(
+                client, owned, report["companion_visibility"].get("table_id"))
             if not all(report["companion_visibility"]["cleanup"].values()):
                 report["status"] = "failed"
         else:

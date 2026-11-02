@@ -29,9 +29,10 @@ class VisibilityClient:
 
     def run(self, sql, *, check=True):
         self.sql.append((sql, check))
-        if "SELECT c.column_name FROM oceanbase.__all_ai_column" in sql:
-            return {"ok": True, "rows": [["__ai_state_18"], ["__ai_request_18"],
-                                           ["__ai_spec_18"]]}
+        if "SELECT a.table_id,c.column_name FROM oceanbase.__all_ai_column" in sql:
+            return {"ok": True, "rows": [["500024", "__ai_state_18"],
+                                           ["500024", "__ai_request_18"],
+                                           ["500024", "__ai_spec_18"]]}
         if sql.startswith("SELECT `__ai_") or sql.startswith("UPDATE "):
             self.denial_count += 1
             if self.allow_one and self.denial_count == 1:
@@ -168,6 +169,20 @@ class RuntimeProbeTest(unittest.TestCase):
                         "aiep_0123456789abcdef", "0123456789abcdef"))
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["select_denied_1054"], 2)
+
+    def test_companion_cleanup_rejects_stale_ai_metadata_after_drop(self):
+        class StaleMetadataClient(FakeClient):
+            def run(self, sql, *, check=True):
+                if sql.startswith("SELECT COUNT(*) FROM oceanbase.__all_ai_column"):
+                    return {"ok": True, "rows": [["1"]]}
+                return super().run(sql, check=check)
+
+        result = probe.cleanup_companion_visibility(
+            StaleMetadataClient(),
+            probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                        "aiep_0123456789abcdef", "0123456789abcdef"), 500024)
+        self.assertTrue(result["drop_table"])
+        self.assertFalse(result["metadata_absent"])
 
 
 if __name__ == "__main__":
