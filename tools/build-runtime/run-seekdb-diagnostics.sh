@@ -7,15 +7,15 @@ output_dir="${2:-${RUNNER_TEMP:-/tmp}/seekdb-runtime-diagnostics}"
 run_fts="${RUN_FTS:-0}"
 profile_fts="${PROFILE_FTS:-0}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cluster_name="runtime_diag"
-deploy_script="$repo_root/tools/deploy/obd.sh"
 binary="$repo_root/build_release/src/observer/seekdb"
-
-# The checked-in activate_obd.sh falls back to "$DIR/tools/deploy", but DIR is
-# not defined on a GitHub-hosted runner. Keep all OBD runtime state inside the
-# exact source checkout instead of accidentally resolving OBD_HOME to
-# /tools/deploy.
-export _OBD_HOME="$repo_root/tools/deploy"
+sdb_script="$repo_root/.github/script/seekdb/sdb.py"
+mysqltest_runner="$repo_root/.github/script/seekdb/mysqltest_for_seekdb.py"
+selected_runner="$script_dir/run-selected-mysqltests.py"
+direct_root="${RUNNER_TEMP:-/tmp}/seekdb-direct-runtime"
+fts_base_dir="$direct_root/fts-instance"
+client="$repo_root/deps/3rd/u01/obclient/bin/obclient"
+mysqltest_bin="$repo_root/deps/3rd/u01/obclient/bin/mysqltest"
+mysql_port=10100
 
 if [[ "$run_fts" != "0" && "$run_fts" != "1" ]]; then
   echo "RUN_FTS must be 0 or 1" >&2
@@ -29,7 +29,9 @@ if [[ "$profile_fts" == "1" && "$run_fts" != "1" ]]; then
   echo "PROFILE_FTS=1 requires RUN_FTS=1 so the unprofiled benchmark runs first" >&2
   exit 2
 fi
-if [[ ! -d "$repo_root/.git" || ! -f "$deploy_script" || ! -x "$binary" ]]; then
+if [[ ! -d "$repo_root/.git" || ! -x "$binary" || ! -f "$sdb_script" \
+    || ! -f "$mysqltest_runner" || ! -f "$selected_runner" \
+    || ! -x "$client" || ! -x "$mysqltest_bin" ]]; then
   echo "Expected a built seekdb checkout: $repo_root" >&2
   exit 2
 fi
@@ -52,6 +54,9 @@ collect_logs() {
     if [[ -n "$home_path" && -d "$home_path" ]]; then
       search_roots+=("$home_path")
     fi
+  fi
+  if [[ -d "$direct_root" ]]; then
+    search_roots+=("$direct_root")
   fi
   for search_root in "${search_roots[@]}"; do
     if (( collected_count >= max_collected_files )); then
@@ -82,9 +87,9 @@ collect_logs() {
 
 resolve_observer_pid() {
   local home_path pid_output candidate proc_path exe_path exe_name cwd_path cmdline
-  home_path="$(awk '$1 == "home_path:" {print $2; exit}' "$repo_root/tools/deploy/single.yaml")"
+  home_path="$fts_base_dir"
   pid_output="$output_dir/observer-pid-command.txt"
-  "$deploy_script" pid -n "$cluster_name" > "$pid_output" 2>&1 || true
+  cat "$fts_base_dir/run/seekdb.pid" > "$pid_output" 2>&1 || true
 
   while IFS= read -r candidate; do
     [[ "$candidate" =~ ^[0-9]+$ && -e "/proc/$candidate/exe" ]] || continue
@@ -195,32 +200,14 @@ cleanup() {
     kill "$mock_pid" 2>/dev/null || true
     wait "$mock_pid" 2>/dev/null || true
   fi
-  "$deploy_script" destroy -n "$cluster_name" --rm > "$output_dir/destroy.log" 2>&1
+  python3 "$sdb_script" destroy --base-dir "$fts_base_dir" \
+    > "$output_dir/destroy.log" 2>&1
 }
 trap cleanup EXIT
 
 cd "$repo_root"
 git rev-parse HEAD > "$output_dir/commit.txt"
 "$binary" -V > "$output_dir/version.txt" 2>&1
-
-"$deploy_script" prepare -b "$repo_root/build_release" \
-  -p "${RUNNER_TEMP:-/tmp}/seekdb-runtime-data" --seekdb "$binary" \
-  > "$output_dir/prepare.log" 2>&1
-single_yaml="$repo_root/tools/deploy/single.yaml"
-for key in memory_budget datafile_size log_disk_size cpu_count; do
-  if grep -Eq "^[[:space:]]+$key:" "$single_yaml"; then
-    echo "Generated single.yaml already defines $key; refusing a duplicate runtime override" >&2
-    exit 3
-  fi
-done
-printf '%s\n' \
-  "    memory_budget: '2G'" \
-  "    datafile_size: '2G'" \
-  "    log_disk_size: '2G'" \
-  "    cpu_count: '2'" >> "$single_yaml"
-cp "$single_yaml" "$output_dir/single.yaml"
-"$deploy_script" deploy -c "$repo_root/tools/deploy/single.yaml" \
-  -n "$cluster_name" -N > "$output_dir/deploy.log" 2>&1
 
 python3 "$script_dir/ai-function-mock.py" --port 8000 \
   --log "$output_dir/ai-function-mock-requests.jsonl" \
@@ -243,11 +230,17 @@ if ! kill -0 "$mock_pid" 2>/dev/null; then
 fi
 
 set +e
-"$deploy_script" mysqltest -n "$cluster_name" --disable-reboot \
-  --suite ai_function --collect-all > "$output_dir/ai-function.log" 2>&1
+python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_function -- \
+  run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
+  --base-dir "$direct_root/ai-function-instance" \
+  --work-dir "$output_dir/ai-function" --port 10101 \
+  --slice-index 0 --slice-count 1 > "$output_dir/ai-function.log" 2>&1
 ai_function_status=$?
-"$deploy_script" mysqltest -n "$cluster_name" --disable-reboot \
-  --suite ai_column --collect-all > "$output_dir/ai-column.log" 2>&1
+python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_column -- \
+  run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
+  --base-dir "$direct_root/ai-column-instance" \
+  --work-dir "$output_dir/ai-column" --port 10102 \
+  --slice-index 0 --slice-count 1 > "$output_dir/ai-column.log" 2>&1
 ai_column_status=$?
 set -e
 
@@ -256,12 +249,14 @@ printf 'ai_function=%s\nai_column=%s\n' \
 collect_logs
 
 if [[ "$run_fts" == "1" ]]; then
-  mysql_port="$(awk '/mysql_port:/ {print $2; exit}' "$repo_root/tools/deploy/single.yaml")"
-  client="$repo_root/deps/3rd/u01/obclient/bin/obclient"
-  if [[ ! "$mysql_port" =~ ^[0-9]+$ || ! -x "$client" ]]; then
-    echo "Cannot resolve generated mysql port or obclient" >&2
-    exit 3
-  fi
+  python3 "$sdb_script" destroy --base-dir "$fts_base_dir" >/dev/null 2>&1 || true
+  python3 "$sdb_script" start --binary "$binary" --base-dir "$fts_base_dir" \
+    --port "$mysql_port" --parameter memory_budget=2G \
+    --parameter datafile_size=2G --parameter log_disk_size=2G \
+    --parameter cpu_count=2 > "$output_dir/fts-start.log" 2>&1
+  python3 "$sdb_script" wait-ready --client "$client" --base-dir "$fts_base_dir" \
+    --host 127.0.0.1 --port "$mysql_port" --user root --timeout 180 \
+    > "$output_dir/fts-ready.log" 2>&1
   export MYSQL="$client -h127.0.0.1 -P${mysql_port} -uroot -N -s -A --default-character-set=utf8mb4"
   export MYSQL_VERBOSE="$client -h127.0.0.1 -P${mysql_port} -uroot -A --default-character-set=utf8mb4"
   LABEL="$(git rev-parse --short=12 HEAD)" ROWS=20000 BATCH=500 \
