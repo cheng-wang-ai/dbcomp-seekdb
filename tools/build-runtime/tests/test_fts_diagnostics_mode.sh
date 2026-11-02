@@ -23,11 +23,12 @@ echo fixture
 EOF
 cat > "$repo/.github/script/seekdb/sdb.py" <<'PY'
 #!/usr/bin/env python3
-import pathlib, sys
+import os, pathlib, sys
 if sys.argv[1] == "start":
     base = pathlib.Path(sys.argv[sys.argv.index("--base-dir") + 1])
     (base / "log").mkdir(parents=True, exist_ok=True)
-    (base / "log/seekdb.log").write_text("startup\n")
+    (base / "log/seekdb.log").write_text(
+        "startup" if os.environ.get("INITIAL_PARTIAL") == "1" else "startup\n")
 PY
 cat > "$repo/.github/script/seekdb/mysqltest_for_seekdb.py" <<'PY'
 #!/usr/bin/env python3
@@ -98,6 +99,16 @@ set -e
 test "$status" -ne 0
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["diagnostics_complete"] and "partial" in d["marker_coverages"]' \
   "$tmp/output-pending-partial/fts-pending-schema-summary.json"
+rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
+set +e
+RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
+  FTS_DIAGNOSTICS_MODE=pending-schema DIAGNOSTIC_PHASE=fts INITIAL_PARTIAL=1 \
+  bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-initial-partial"
+status=$?
+set -e
+test "$status" -ne 0
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["diagnostics_complete"] and d["marker_initial_coverage"] == "partial" and d["marker_coverages"] == ["complete"] * 3' \
+  "$tmp/output-initial-partial/fts-pending-schema-summary.json"
 expect_invalid() {
   set +e
   env "$@" FTS_DIAGNOSTICS_MODE=pending-schema \

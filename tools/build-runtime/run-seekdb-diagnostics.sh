@@ -360,7 +360,8 @@ if [[ "$run_fts" == "1" \
   if [[ "$run_fts_correctness" == "1" ]]; then
     if [[ "$fts_diagnostics_mode" == "pending-schema" ]]; then
       set +e
-      collect_fts_markers initial "$output_dir/fts-marker-coverage-initial.json" --initialize
+      collect_fts_markers initial "$output_dir/fts-marker-coverage-initial.json" \
+        --initialize --require-complete
       marker_initial_status=$?
       set -e
       probe_statuses=()
@@ -388,6 +389,12 @@ initial = int(sys.argv[2])
 statuses = [int(value) for value in sys.argv[3:6]]
 markers = [int(value) for value in sys.argv[6:9]]
 output = Path(sys.argv[1])
+try:
+    initial_coverage = json.loads(
+        (output.parent / "fts-marker-coverage-initial.json").read_text()).get(
+            "coverage", "unavailable")
+except (OSError, ValueError):
+    initial_coverage = "unavailable"
 coverages = []
 for number in (1, 2, 3):
     try:
@@ -395,11 +402,13 @@ for number in (1, 2, 3):
         coverages.append(report.get("coverage", "unavailable"))
     except (OSError, ValueError):
         coverages.append("unavailable")
-complete = initial == 0 and all(value == 0 for value in markers) \
+complete = initial == 0 and initial_coverage == "complete" \
+    and all(value == 0 for value in markers) \
     and all(value == "complete" for value in coverages)
 output.write_text(json.dumps(
     {"schema_version": 1, "mode": "pending-schema", "benchmark_runs": 1,
      "probe_statuses": statuses, "marker_initial_status": initial,
+     "marker_initial_coverage": initial_coverage,
      "marker_statuses": markers, "marker_coverages": coverages,
      "all_probes_passed": all(value == 0 for value in statuses),
      "diagnostics_complete": complete}, indent=2, sort_keys=True) + "\n")

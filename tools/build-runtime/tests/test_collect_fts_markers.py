@@ -212,6 +212,17 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual("partial", result["coverage"])
         self.assertIn("rotated_during_scan", {item["reason"] for item in result["skips"]})
 
+    def test_copytruncate_restarts_at_zero_and_extracts_new_marker(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("x" * 4096 + "\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        log.write_text(PENDING + "\n", encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual(["PENDING_DDL_SCHEMA_RETRY"],
+                         [item["tag"] for item in result["records"]])
+        self.assertIn("file_truncated", {item["reason"] for item in result["skips"]})
+
 
 if __name__ == "__main__":
     unittest.main()

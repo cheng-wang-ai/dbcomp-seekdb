@@ -98,7 +98,8 @@ def main():
         pass
     selected, records, skips = candidates[-LIMITS["files"]:], [], []
     offsets = {f"{info.st_dev}:{info.st_ino}":
-               min(int(previous.get(f"{info.st_dev}:{info.st_ino}", 0)), info.st_size)
+               (int(previous.get(f"{info.st_dev}:{info.st_ino}", 0))
+                if int(previous.get(f"{info.st_dev}:{info.st_ino}", 0)) <= info.st_size else 0)
                for _, _, info in selected}
     if len(candidates) > LIMITS["files"]:
         skips.append({"reason": "file_limit", "count": len(candidates) - LIMITS["files"]})
@@ -116,7 +117,7 @@ def main():
             old_offset = int(previous.get(identity, 0))
             if old_offset > info.st_size:
                 skips.append({"reason": "file_truncated", "count": 1})
-            start = min(old_offset, info.st_size)
+            start = old_offset if old_offset <= info.st_size else 0
             offsets[identity] = info.st_size if args.initialize else start
             if args.initialize:
                 continue
