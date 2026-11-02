@@ -225,35 +225,39 @@ int ObAIFuncClient::send_post_batch(ObArray<ObJsonObject *> &data_array, ObArray
   if (OB_SUCC(ret)) {
     const int64_t num_data = data_array.count();
     for (int64_t i = 0; OB_SUCC(ret) && i < num_data; ++i) {
-      ObJsonObject *data = data_array.at(i);
-      CURL *curl_handle = curl_easy_init();
-      ObStringBuffer* response_buf = OB_NEWx(ObStringBuffer, allocator_, allocator_);
-      if (OB_ISNULL(data)) {
-        ret = OB_INVALID_ARGUMENT;
-        if (OB_NOT_NULL(curl_handle)) {
+      if (is_timeout()) {
+        ret = OB_TIMEOUT;
+      } else {
+        ObJsonObject *data = data_array.at(i);
+        CURL *curl_handle = curl_easy_init();
+        ObStringBuffer* response_buf = OB_NEWx(ObStringBuffer, allocator_, allocator_);
+        if (OB_ISNULL(data)) {
+          ret = OB_INVALID_ARGUMENT;
+          if (OB_NOT_NULL(curl_handle)) {
+            curl_easy_cleanup(curl_handle);
+          }
+          if (OB_NOT_NULL(response_buf)) {
+            OB_DELETEx(ObStringBuffer, allocator_, response_buf);
+          }
+        } else if (OB_ISNULL(curl_handle) || OB_ISNULL(response_buf)) {
+          ret = OB_ALLOCATE_MEMORY_FAILED;
+          if (OB_NOT_NULL(curl_handle)) {
+            curl_easy_cleanup(curl_handle);
+          }
+          if (OB_NOT_NULL(response_buf)) {
+            OB_DELETEx(ObStringBuffer, allocator_, response_buf);
+          }
+        } else if (OB_FAIL(init_easy_handle(curl_handle, data, *response_buf))) {
           curl_easy_cleanup(curl_handle);
-        }
-        if (OB_NOT_NULL(response_buf)) {
+          OB_DELETEx(ObStringBuffer, allocator_, response_buf);
+        } else if (OB_FAIL(curl_handles_.push_back(curl_handle))) {
+          curl_easy_cleanup(curl_handle);
+          OB_DELETEx(ObStringBuffer, allocator_, response_buf);
+        } else if (OB_FAIL(response_buffers_.push_back(response_buf))) {
+          curl_handles_.pop_back();
+          curl_easy_cleanup(curl_handle);
           OB_DELETEx(ObStringBuffer, allocator_, response_buf);
         }
-      } else if (OB_ISNULL(curl_handle) || OB_ISNULL(response_buf)) {
-        ret = OB_ALLOCATE_MEMORY_FAILED;
-        if (OB_NOT_NULL(curl_handle)) {
-          curl_easy_cleanup(curl_handle);
-        }
-        if (OB_NOT_NULL(response_buf)) {
-          OB_DELETEx(ObStringBuffer, allocator_, response_buf);
-        }
-      } else if (OB_FAIL(init_easy_handle(curl_handle, data, *response_buf))) {
-        curl_easy_cleanup(curl_handle);
-        OB_DELETEx(ObStringBuffer, allocator_, response_buf);
-      } else if (OB_FAIL(curl_handles_.push_back(curl_handle))) {
-        curl_easy_cleanup(curl_handle);
-        OB_DELETEx(ObStringBuffer, allocator_, response_buf);
-      } else if (OB_FAIL(response_buffers_.push_back(response_buf))) {
-        curl_handles_.pop_back();
-        curl_easy_cleanup(curl_handle);
-        OB_DELETEx(ObStringBuffer, allocator_, response_buf);
       }
     }
     if (OB_SUCC(ret)) {
@@ -262,12 +266,20 @@ int ObAIFuncClient::send_post_batch(ObArray<ObJsonObject *> &data_array, ObArray
                                   : num_data;
       int64_t next_handle_idx = 0;
       for (; OB_SUCC(ret) && next_handle_idx < concurrency; ++next_handle_idx) {
-        if (CURLM_OK != curl_multi_add_handle(curlm_, curl_handles_.at(next_handle_idx))) {
+        if (is_timeout()) {
+          ret = OB_TIMEOUT;
+        } else if (CURLM_OK != curl_multi_add_handle(
+                       curlm_, curl_handles_.at(next_handle_idx))) {
           ret = OB_CURL_ERROR;
         }
       }
       int running_handles = 0;
-      CURLMcode mc = OB_SUCC(ret) ? curl_multi_perform(curlm_, &running_handles) : CURLM_OK;
+      CURLMcode mc = CURLM_OK;
+      if (OB_SUCC(ret) && is_timeout()) {
+        ret = OB_TIMEOUT;
+      } else if (OB_SUCC(ret)) {
+        mc = curl_multi_perform(curlm_, &running_handles);
+      }
       if (mc != CURLM_OK) {
         ret = OB_CURL_ERROR;
       } else {
@@ -281,13 +293,17 @@ int ObAIFuncClient::send_post_batch(ObArray<ObJsonObject *> &data_array, ObArray
             int64_t added_handles = 0;
             for (; OB_SUCC(ret) && added_handles < available_slots && next_handle_idx < num_data;
                  ++added_handles, ++next_handle_idx) {
-              if (CURLM_OK != curl_multi_add_handle(curlm_, curl_handles_.at(next_handle_idx))) {
+              if (is_timeout()) {
+                ret = OB_TIMEOUT;
+              } else if (CURLM_OK != curl_multi_add_handle(
+                             curlm_, curl_handles_.at(next_handle_idx))) {
                 ret = OB_CURL_ERROR;
               }
             }
             if (OB_SUCC(ret) && added_handles > 0) {
-              mc = curl_multi_perform(curlm_, &running_handles);
-              if (mc != CURLM_OK) {
+              if (is_timeout()) {
+                ret = OB_TIMEOUT;
+              } else if (CURLM_OK != (mc = curl_multi_perform(curlm_, &running_handles))) {
                 ret = OB_CURL_ERROR;
               }
             } else if (OB_SUCC(ret) && running_handles > 0) {
@@ -295,6 +311,8 @@ int ObAIFuncClient::send_post_batch(ObArray<ObJsonObject *> &data_array, ObArray
               mc = curl_multi_wait(curlm_, nullptr, 0, 1000, &numfds);
               if (mc != CURLM_OK) {
                 ret = OB_CURL_ERROR;
+              } else if (is_timeout()) {
+                ret = OB_TIMEOUT;
               } else if (CURLM_OK != (mc = curl_multi_perform(curlm_, &running_handles))) {
                 ret = OB_CURL_ERROR;
               }
@@ -398,6 +416,7 @@ bool ObAIFuncClient::check_batch_finished()
 int ObAIFuncClient::get_batch_result(ObArray<ObJsonObject *> &responses) 
 {
   int ret = OB_SUCCESS;
+  const int64_t original_response_count = responses.count();
   if (is_finished_.load()) {
     CURLMsg *msg;
     int msgs_in_queue;
@@ -434,6 +453,11 @@ int ObAIFuncClient::get_batch_result(ObArray<ObJsonObject *> &responses)
         ret = OB_INVALID_DATA;
       } else if (OB_FAIL(responses.push_back(static_cast<ObJsonObject *>(j_tree)))) {
       }
+    }
+  }
+  if (OB_FAIL(ret)) {
+    while (responses.count() > original_response_count) {
+      responses.pop_back();
     }
   }
   return ret;

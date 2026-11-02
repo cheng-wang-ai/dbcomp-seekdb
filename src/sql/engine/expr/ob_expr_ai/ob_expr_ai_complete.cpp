@@ -192,6 +192,99 @@ int ObExprAIComplete::eval_ai_complete(const ObExpr &expr,
   return ret;
 }
 
+int ObExprAIComplete::eval_ai_complete_batch(const ObExpr &expr,
+                                             ObEvalCtx &ctx,
+                                             const ObBitVector &skip,
+                                             int64_t size)
+{
+  INIT_SUCC(ret);
+  if (expr.arg_cnt_ != 2
+      || !ob_is_string_type(expr.args_[PROMPT_IDX]->datum_meta_.type_)
+      || expr.args_[MODEL_IDX]->is_batch_result()) {
+    ret = expr_default_eval_batch_func(expr, ctx, skip, size);
+  } else {
+    ObDatumVector model_datums;
+    ObDatumVector prompt_datums;
+    if (OB_FAIL(expr.eval_batch_param_value(
+            ctx, skip, size, model_datums, prompt_datums))) {
+    } else {
+      ObEvalCtx::TempAllocGuard tmp_alloc_g(ctx);
+      MultimodeAlloctor allocator(tmp_alloc_g.get_allocator());
+      lib::ObMallocHookAttrGuard malloc_guard(lib::ObMemAttr(N_AI_COMPLETE));
+      ObDatumVector result_datums = expr.locate_expr_datumvector(ctx);
+      ObBitVector &eval_flags = expr.get_evaluated_flags(ctx);
+      ObArray<int64_t> row_indices;
+      ObArray<ObString> prompts;
+      ObString model_id;
+      bool has_model_id = false;
+
+      for (int64_t i = 0; OB_SUCC(ret) && i < size; ++i) {
+        if (skip.at(i) || eval_flags.at(i)) {
+        } else if (model_datums.at(i)->is_null() || prompt_datums.at(i)->is_null()) {
+          ret = OB_INVALID_ARGUMENT;
+          LOG_USER_ERROR(OB_INVALID_ARGUMENT, "ai_complete, parameters is null");
+        } else {
+          ObString prompt;
+          if (!has_model_id) {
+            model_id = model_datums.at(i)->get_string();
+            has_model_id = true;
+          }
+          if (OB_FAIL(ObTextStringHelper::read_real_string_data(
+                  ctx.exec_ctx_, allocator, *prompt_datums.at(i),
+                  expr.args_[PROMPT_IDX]->datum_meta_,
+                  expr.args_[PROMPT_IDX]->obj_meta_.has_lob_header(), prompt))) {
+          } else if (model_id.empty() || prompt.empty()) {
+            ret = OB_INVALID_ARGUMENT;
+            LOG_USER_ERROR(OB_INVALID_ARGUMENT, "ai_complete, model id or input is empty");
+          } else if (OB_FAIL(row_indices.push_back(i))) {
+          } else if (OB_FAIL(prompts.push_back(prompt))) {
+          }
+        }
+      }
+
+      if (OB_SUCC(ret) && !row_indices.empty()) {
+        ObAIFuncExprInfo *info = nullptr;
+        share::ObAiModelEndpointInfo endpoint_info;
+        query::ObIAiEndpointResolver *endpoint_resolver =
+            ::oceanbase::share::server_service<::oceanbase::query::ObIAiEndpointResolver>();
+        if (OB_FAIL(ObAIFuncUtils::get_ai_func_info(allocator, model_id, info))) {
+        } else if (OB_ISNULL(endpoint_resolver)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_FAIL(endpoint_resolver->resolve_by_model_name(
+                       model_id, allocator, endpoint_info))) {
+        } else {
+          ObAIFuncModel model(allocator, *info, endpoint_info);
+          ObArray<ObString> results;
+          ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+          const bool ai_column_mode = OB_NOT_NULL(session)
+              && session->is_ai_column_completion_mode();
+          const ObString system_instruction = ai_column_mode
+              ? session->get_ai_column_completion_instruction()
+              : ObString();
+          if (OB_FAIL(model.call_completion_vector(
+                  prompts, nullptr, results, system_instruction, ai_column_mode))) {
+          } else if (results.count() != row_indices.count()) {
+            ret = OB_INVALID_DATA;
+          } else {
+            for (int64_t i = 0; OB_SUCC(ret) && i < results.count(); ++i) {
+              const int64_t batch_idx = row_indices[i];
+              ObTextStringDatumResult output(
+                  expr.datum_meta_.type_, &expr, &ctx, result_datums.at(batch_idx));
+              if (OB_FAIL(output.init_with_batch_idx(results[i].length(), batch_idx))) {
+              } else if (OB_FAIL(output.append(results[i]))) {
+              } else {
+                output.set_result();
+                eval_flags.set(batch_idx);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return ret;
+}
+
 int ObExprAIComplete::cg_expr(ObExprCGCtx &expr_cg_ctx,
                               const ObRawExpr &raw_expr,
                               ObExpr &rt_expr) const 
@@ -227,6 +320,7 @@ int ObExprAIComplete::cg_expr(ObExprCGCtx &expr_cg_ctx,
 
   if (OB_SUCC(ret)) {
     rt_expr.eval_func_ = ObExprAIComplete::eval_ai_complete;
+    rt_expr.eval_batch_func_ = ObExprAIComplete::eval_ai_complete_batch;
   }
   return ret;
 }

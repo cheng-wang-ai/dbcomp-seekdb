@@ -37,6 +37,8 @@ public:
                                 int64_t param_num,
                                 common::ObExprTypeCtx &type_ctx) const override;
   static int eval_ai_complete(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &res);
+  static int eval_ai_complete_batch(const ObExpr &expr, ObEvalCtx &ctx,
+                                    const ObBitVector &skip, int64_t size);
   virtual int cg_expr(ObExprCGCtx &expr_cg_ctx, 
                       const ObRawExpr &raw_expr,
                       ObExpr &rt_expr) const override;
