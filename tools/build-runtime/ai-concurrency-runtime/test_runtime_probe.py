@@ -42,6 +42,31 @@ class VisibilityClient:
         return {"ok": True, "rows": []}
 
 
+class VectorRegressionClient:
+    def __init__(self, duplicate_code=1062, wrong_ann=False, cleanup_ok=True):
+        self.sql = []
+        self.duplicate_code = duplicate_code
+        self.wrong_ann = wrong_ann
+        self.cleanup_ok = cleanup_ok
+
+    def run(self, sql, *, check=True):
+        self.sql.append((sql, check))
+        if sql.startswith("INSERT INTO") and "VALUES(2,'[2,0,0,0]')" in sql:
+            return {"ok": False, "rows": [], "returncode": 1,
+                    "error": f"ERROR {self.duplicate_code} (23000): duplicate"}
+        if sql.startswith("START TRANSACTION"):
+            return {"ok": True, "rows": [["1"], ["1"], ["2"]]}
+        if sql.startswith("SELECT COUNT(*)=0"):
+            return {"ok": True, "rows": [["1"]]}
+        if sql.startswith("SELECT id FROM"):
+            return {"ok": True, "rows": [["3" if self.wrong_ann else "2"]]}
+        if sql.startswith("SELECT v=") or sql.startswith("SELECT v IS NULL"):
+            return {"ok": True, "rows": [["1"]]}
+        if sql.startswith("DROP TABLE"):
+            return {"ok": self.cleanup_ok, "rows": []}
+        return {"ok": True, "rows": []}
+
+
 class RuntimeProbeTest(unittest.TestCase):
     def test_peak_below_cap_is_inconclusive(self):
         self.assertEqual(probe.classify_peak(2, 3), "inconclusive")
@@ -235,6 +260,46 @@ class RuntimeProbeTest(unittest.TestCase):
                         "aiep_0123456789abcdef", "0123456789abcdef"), 500024)
         self.assertFalse(result["drop_table"])
         self.assertFalse(result["session_recyclebin_restored"])
+
+    def test_vector_update_regression_covers_updates_null_rollback_and_duplicate(self):
+        client = VectorRegressionClient()
+        report = probe.run_vector_update_regression(
+            client, "ai_mc_probe_0123456789abcdef")
+        self.assertEqual("passed", report["status"])
+        self.assertEqual(["vector_30", "vector_5", "null", "vector_1"],
+                         [stage["name"] for stage in report["stages"]])
+        self.assertTrue(all(stage["passed"] for stage in report["stages"]))
+        self.assertTrue(report["rollback_restored"])
+        self.assertTrue(report["duplicate_primary_key_1062"])
+        combined = "\n".join(sql for sql, _ in client.sql)
+        self.assertIn("CREATE VECTOR INDEX idx_vector_regression", combined)
+        self.assertIn("SET v=NULL WHERE id=2", combined)
+        self.assertIn("START TRANSACTION", combined)
+        self.assertIn("ROLLBACK", combined)
+        self.assertNotIn("CAST(v AS CHAR)", combined)
+
+    def test_vector_update_regression_requires_exact_1062_and_ann_results(self):
+        wrong_duplicate = probe.run_vector_update_regression(
+            VectorRegressionClient(duplicate_code=4016),
+            "ai_mc_probe_0123456789abcdef")
+        wrong_ann = probe.run_vector_update_regression(
+            VectorRegressionClient(wrong_ann=True),
+            "ai_mc_probe_0123456789abcdef")
+        self.assertEqual("failed", wrong_duplicate["status"])
+        self.assertFalse(wrong_duplicate["duplicate_primary_key_1062"])
+        self.assertEqual("failed", wrong_ann["status"])
+        self.assertTrue(any(not stage["passed"] for stage in wrong_ann["stages"]))
+
+    def test_vector_update_regression_fails_closed_on_cleanup_and_unsafe_database(self):
+        report = probe.run_vector_update_regression(
+            VectorRegressionClient(cleanup_ok=False),
+            "ai_mc_probe_0123456789abcdef")
+        self.assertEqual("failed", report["status"])
+        self.assertFalse(report["cleanup"])
+        client = VectorRegressionClient()
+        with self.assertRaises(ValueError):
+            probe.run_vector_update_regression(client, "production")
+        self.assertEqual([], client.sql)
 
 
 if __name__ == "__main__":

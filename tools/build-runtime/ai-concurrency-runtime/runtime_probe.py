@@ -280,6 +280,92 @@ def run_nested_transaction_regression(client: Client, database: str) -> list[int
         raise RuntimeError("nested transaction regression returned a non-integer") from exc
 
 
+def run_vector_update_regression(client: Client, database: str) -> dict:
+    if not DB_RE.fullmatch(database):
+        raise ValueError("unsafe probe database name")
+    table = f"{sql_identifier(database)}.{sql_identifier('vector_update_regression')}"
+    report = {"status": "failed", "stages": [], "duplicate_primary_key_1062": False,
+              "rollback_restored": False, "cleanup": False}
+
+    def stage(name: str, update: str, value_check: str, ann_sql: str,
+              expected_ann: list[list[str]]) -> bool:
+        update_result = client.run(update, check=False)
+        value_result = client.run(value_check, check=False)
+        ann_result = client.run(ann_sql, check=False)
+        passed = (update_result.get("ok") and value_result.get("ok")
+                  and value_result.get("rows") == [["1"]]
+                  and ann_result.get("ok") and ann_result.get("rows") == expected_ann)
+        report["stages"].append({"name": name, "passed": bool(passed),
+                                 "update_ok": bool(update_result.get("ok")),
+                                 "value_rows": value_result.get("rows", []),
+                                 "ann_rows": ann_result.get("rows", [])})
+        return bool(passed)
+
+    try:
+        created = client.run(
+            f"CREATE TABLE {table}(id INT PRIMARY KEY,v VECTOR(4))", check=False)
+        inserted = client.run(
+            f"INSERT INTO {table} VALUES(1,'[0,0,0,0]'),(2,'[10,0,0,0]'),"
+            "(3,'[20,0,0,0]')", check=False)
+        indexed = client.run(
+            f"CREATE VECTOR INDEX idx_vector_regression ON {table}(v) "
+            "WITH(distance=l2,type=hnsw,lib=vsag,m=10,ef_construction=12,ef_search=40)",
+            check=False)
+        setup_ok = all(item.get("ok") for item in (created, inserted, indexed))
+        report["setup"] = bool(setup_ok)
+        if not setup_ok:
+            report["failure_stage"] = "setup"
+            return report
+        stages_ok = setup_ok
+        for name, value in (("vector_30", "[30,0,0,0]"),
+                            ("vector_5", "[5,0,0,0]")):
+            stages_ok = stage(
+                name, f"UPDATE {table} SET v={value} WHERE id=2",
+                f"SELECT v={value} FROM {table} WHERE id=2",
+                f"SELECT id FROM {table} WHERE v IS NOT NULL "
+                f"ORDER BY l2_distance(v,{value}) APPROXIMATE LIMIT 1", [["2"]]) and stages_ok
+        stages_ok = stage(
+            "null", f"UPDATE {table} SET v=NULL WHERE id=2",
+            f"SELECT v IS NULL FROM {table} WHERE id=2",
+            f"SELECT COUNT(*)=0 FROM (SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3) ann WHERE id=2",
+            [["1"]]) and stages_ok
+        stages_ok = stage(
+            "vector_1", f"UPDATE {table} SET v=[1,0,0,0] WHERE id=2",
+            f"SELECT v=[1,0,0,0] FROM {table} WHERE id=2",
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[1,0,0,0]) APPROXIMATE LIMIT 1", [["2"]]) and stages_ok
+        rollback = client.run(
+            f"START TRANSACTION;UPDATE {table} SET v=[40,0,0,0] WHERE id=2;"
+            f"SELECT v=[40,0,0,0] FROM {table} WHERE id=2;ROLLBACK;"
+            f"SELECT v=[1,0,0,0] FROM {table} WHERE id=2;"
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[1,0,0,0]) APPROXIMATE LIMIT 1", check=False)
+        report["rollback_restored"] = rollback.get("ok") and rollback.get("rows") == [
+            ["1"], ["1"], ["2"]]
+        report["rollback_rows"] = rollback.get("rows", [])
+        duplicate = client.run(
+            f"INSERT INTO {table} VALUES(2,'[2,0,0,0]')", check=False)
+        report["duplicate_primary_key_1062"] = (
+            not duplicate.get("ok")
+            and re.search(r"\bERROR\s+1062\b", duplicate.get("error", "")) is not None)
+        report["duplicate_error"] = duplicate.get("error", "")[:300]
+        if (stages_ok and report["rollback_restored"]
+                and report["duplicate_primary_key_1062"]):
+            report["status"] = "passed"
+    except Exception as exc:
+        report["error"] = str(exc)[:300]
+    finally:
+        try:
+            dropped = client.run(f"DROP TABLE IF EXISTS {table}", check=False)
+            report["cleanup"] = bool(dropped.get("ok"))
+        except Exception:
+            report["cleanup"] = False
+        if not report["cleanup"]:
+            report["status"] = "failed"
+    return report
+
+
 def run_companion_visibility(client: Client, owned: Owned) -> tuple[dict, bool]:
     validate_owned(owned)
     table = "companion_visibility"
@@ -365,6 +451,7 @@ def execute(args) -> dict:
     thread.start()
     report = {"status": "failed", "rows": ROWS, "limits": [1, 1024],
               "nested_transaction_regression": None,
+              "vector_update_regression": {"status": "not_run"},
               "ordinary_suffix_echo": False,
               "companion_visibility": {"status": "not_run"}}
     try:
@@ -404,13 +491,16 @@ def execute(args) -> dict:
         preserved = read_cap(client, owned.endpoint) == 7
         nested = run_nested_transaction_regression(client, owned.database)
         nested_ok = nested == [3, 1, 0, 0, 0]
+        vector_update = run_vector_update_regression(client, owned.database)
         report.update({"batches": [cap3, cap7], "invalid_rejected": invalid,
                        "invalid_preserved_7": preserved,
-                       "nested_transaction_regression": nested})
+                       "nested_transaction_regression": nested,
+                       "vector_update_regression": vector_update})
         if (any(batch["status"] == "failed" for batch in (cap3, cap7))
                 or visibility["status"] != "passed"
                 or not report["ordinary_suffix_echo"]
-                or not all(invalid.values()) or not preserved or not nested_ok):
+                or not all(invalid.values()) or not preserved or not nested_ok
+                or vector_update["status"] != "passed"):
             report["status"] = "failed"
         elif any(batch["status"] == "inconclusive" for batch in (cap3, cap7)):
             report["status"] = "inconclusive"
