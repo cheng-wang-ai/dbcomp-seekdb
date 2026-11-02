@@ -1367,6 +1367,7 @@ int ObAIFuncModel::call_completion(ObString &prompt,
   ObString prompt_str = system_prompt;
   ObString result_str;
   ObAIFuncClient client;
+  client.set_http_retry_enabled(http_retry_enabled_);
   ObString unencrypted_access_key;
   ObString request_model_name = get_request_model_name();
   if (!is_completion_type()) {
@@ -1420,6 +1421,7 @@ int ObAIFuncModel::call_completion_vector(ObArray<ObString> &prompts,
   ObString prompt_str = system_prompt;
   ObString result_str;
   ObAIFuncClient client;
+  client.set_http_retry_enabled(http_retry_enabled_);
   client.set_max_concurrency(endpoint_info_.get_max_concurrency());
   ObString unencrypted_access_key;
   ObString request_model_name = get_request_model_name();
@@ -1495,6 +1497,7 @@ int ObAIFuncModel::call_dense_embedding_vector(ObArray<ObString> &contents, ObJs
   ObIJsonBase *result_base = nullptr;
   ObAIFuncIEmbed *embed_provider = nullptr;
   ObAIFuncClient client;
+  client.set_http_retry_enabled(http_retry_enabled_);
   client.set_max_concurrency(endpoint_info_.get_max_concurrency());
   ObString request_model_name = get_request_model_name();
   ObString unencrypted_access_key;
@@ -1542,6 +1545,7 @@ int ObAIFuncModel::call_dense_embedding_vector_v2(ObArray<ObString> &content, Ob
   ObAIFuncIEmbed *embed_provider = nullptr;
   ObString result_str;
   ObAIFuncClient client;
+  client.set_http_retry_enabled(http_retry_enabled_);
   int64_t dimension = 0;
   if (OB_NOT_NULL(config)) {
     ObJsonNode *dimension_node = config->get_value("dimensions");

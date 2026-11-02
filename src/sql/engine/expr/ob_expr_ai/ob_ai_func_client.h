@@ -35,6 +35,7 @@ public:
   void reset();
   void set_timeout_sec(int64_t timeout_sec) { timeout_sec_ = timeout_sec; }
   void set_max_concurrency(int64_t max_concurrency) { max_concurrency_ = max_concurrency; }
+  void set_http_retry_enabled(bool enabled) { http_retry_enabled_ = enabled; }
   // ai function interface
   virtual int send_post(common::ObIAllocator &allocator, 
                         const ObString &url,
@@ -73,6 +74,7 @@ private:
   int64_t abs_timeout_ts_;
   int64_t timeout_sec_;
   int64_t max_concurrency_;
+  bool http_retry_enabled_;
   DISALLOW_COPY_AND_ASSIGN(ObAIFuncClient);
 };
 

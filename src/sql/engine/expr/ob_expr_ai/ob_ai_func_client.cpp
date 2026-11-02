@@ -32,6 +32,7 @@ ObAIFuncClient::ObAIFuncClient()
   max_retry_times_ = 3;  // default retry 3 times
   timeout_sec_ = 60; // default timeout 1 minute
   max_concurrency_ = 0; // zero preserves the original unlimited batch behavior
+  http_retry_enabled_ = true;
 }
 
 void ObAIFuncClient::reset() 
@@ -144,7 +145,8 @@ int ObAIFuncClient::send_post(ObJsonObject *data, ObJsonObject *&response)
     if (OB_FAIL(init_easy_handle(curl_, data, response_buf))) {
     } 
     // retry if need
-    for (int64_t i = 0; OB_SUCC(ret) && i <= max_retry_times_; ++i) {
+    const int64_t retry_limit = http_retry_enabled_ ? max_retry_times_ : 0;
+    for (int64_t i = 0; OB_SUCC(ret) && i <= retry_limit; ++i) {
       http_code = 0;
       if (CURLE_OK != (res = curl_easy_perform(curl_))) {
         LOG_WARN("perform curl failed", K(res));
@@ -159,9 +161,11 @@ int ObAIFuncClient::send_post(ObJsonObject *data, ObJsonObject *&response)
         break;
       } else {
         LOG_WARN("retryable http status code", K(http_code), K(i));
-        int64_t delay_ms = 1000 * (1 << i) + rand() % 1000;
-        ob_usleep(delay_ms * 1000);
-        response_buf.reset();
+        if (http_retry_enabled_) {
+          int64_t delay_ms = 1000 * (1 << i) + rand() % 1000;
+          ob_usleep(delay_ms * 1000);
+          response_buf.reset();
+        }
       }
     }
     if (OB_SUCC(ret)) {
@@ -348,11 +352,12 @@ int ObAIFuncClient::send_post_batch(common::ObIAllocator &allocator,
     if (OB_FAIL(init(allocator, url, headers))) {
     }
     // retry if need
-    for (int64_t i = 0; OB_SUCC(ret) && i < max_retry_times_; ++i) {
+    const int64_t attempt_count = http_retry_enabled_ ? max_retry_times_ : 1;
+    for (int64_t i = 0; OB_SUCC(ret) && i < attempt_count; ++i) {
       ret = send_post_batch(data_array, responses);
       if (is_timeout()) {
         ret = OB_TIMEOUT;
-      } else if (OB_CURL_ERROR == ret && i + 1 < max_retry_times_) {
+      } else if (OB_CURL_ERROR == ret && i + 1 < attempt_count) {
         ret = OB_SUCCESS;
         int64_t delay_ms = 1000 * (1 << i) + rand() % 1000;
         ob_usleep(delay_ms * 1000);

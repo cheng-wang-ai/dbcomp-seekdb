@@ -151,6 +151,9 @@ int ObExprAIEmbed::eval_ai_embed(const ObExpr &expr, ObEvalCtx &ctx, ObDatum &re
                    model_id, temp_allocator, resolved_endpoint))) {
     } else {
       ObAIFuncModel model(temp_allocator, *info, *endpoint_info);
+      ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+      model.set_http_retry_enabled(
+          OB_ISNULL(session) || !session->is_ai_column_completion_mode());
       ObString result;
       if (OB_FAIL(model.call_dense_embedding(content, config, result))) {
       } else if (OB_FAIL(ObAIFuncUtils::set_string_result(expr, ctx, res, result))) {
@@ -181,6 +184,9 @@ int ObExprAIEmbed::eval_ai_embed_batch(const ObExpr &expr, ObEvalCtx &ctx,
     ObArray<ObString> contents;
     ObArray<int64_t> dimensions;
     ObArray<int8_t> assigned;
+    ObSQLSessionInfo *session = ctx.exec_ctx_.get_my_session();
+    const bool http_retry_enabled = OB_ISNULL(session)
+        || !session->is_ai_column_completion_mode();
 
     for (int64_t i = 0; OB_SUCC(ret) && i < size; ++i) {
       if (skip.at(i) || eval_flags.at(i)) {
@@ -255,6 +261,7 @@ int ObExprAIEmbed::eval_ai_embed_batch(const ObExpr &expr, ObEvalCtx &ctx,
                      model_ids[first], allocator, endpoint_info))) {
       } else {
         ObAIFuncModel model(allocator, *info, endpoint_info);
+        model.set_http_retry_enabled(http_retry_enabled);
         ObArray<ObString> results;
         if (OB_FAIL(model.call_dense_embedding_vector_v2(group_contents, config, results))) {
         } else if (results.count() != group_positions.count()) {

@@ -205,6 +205,7 @@ int ObExprAIComplete::eval_ai_complete(const ObExpr &expr,
                    model_id, temp_allocator, resolved_endpoint))) {
     } else {
       ObAIFuncModel model(temp_allocator, *info, *endpoint_info);
+      model.set_http_retry_enabled(!ai_column_mode);
       ObString result;
       if (OB_FAIL(model.call_completion(
               prompt, config, result, system_instruction, ai_column_mode))) {
@@ -285,6 +286,7 @@ int ObExprAIComplete::eval_ai_complete_batch(const ObExpr &expr,
                        model_id, allocator, endpoint_info))) {
         } else {
           ObAIFuncModel model(allocator, *info, endpoint_info);
+          model.set_http_retry_enabled(!ai_column_mode);
           ObArray<ObString> results;
           if (OB_FAIL(model.call_completion_vector(
                   prompts, nullptr, results, system_instruction, ai_column_mode))) {

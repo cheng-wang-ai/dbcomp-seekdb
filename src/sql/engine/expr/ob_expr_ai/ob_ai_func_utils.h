@@ -351,6 +351,7 @@ public:
     endpoint_info_(endpoint_info)
   {}
    virtual ~ObAIFuncModel() {}
+   void set_http_retry_enabled(bool enabled) { http_retry_enabled_ = enabled; }
    // completion
    int call_completion(ObString &prompt,
                        ObJsonObject *config,
@@ -376,6 +377,7 @@ public:
    ObIAllocator *allocator_;
    const ObAIFuncExprInfo &info_;
    const share::ObAiModelEndpointInfo &endpoint_info_;
+   bool http_retry_enabled_ = true;
    DISALLOW_COPY_AND_ASSIGN(ObAIFuncModel);
 };
 
