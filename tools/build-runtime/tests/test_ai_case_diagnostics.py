@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 import json
+from unittest import mock as unittest_mock
 from pathlib import Path
 
 
@@ -226,6 +227,105 @@ class AiCaseDiagnosticsTest(unittest.TestCase):
                 (mock / "events.jsonl").unlink()
                 (mock / "events.jsonl").symlink_to(root / "outside")
                 self.assertEqual("unavailable", MODULE.capture_mock_events(19121)["status"])
+            finally:
+                MODULE.MOCK_ROOT = old_root
+
+    def test_mock_capture_uses_open_directory_after_parent_path_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "seekdb_ai_column_mock_19121"
+            directory.mkdir()
+            safe_event = {"path": "/safe", "status": 200, "attempt": 1,
+                          "system": "safe", "user": "safe-user"}
+            (directory / "events.jsonl").write_text(json.dumps(safe_event) + "\n")
+            external = root / "external"
+            external.mkdir()
+            (external / "events.jsonl").write_text(json.dumps(
+                {"path": "/external", "user": "external-secret"}) + "\n")
+            original = root / "original"
+            real_open = os.open
+            swapped = False
+
+            def swapping_open(path, flags, mode=0o777, *, dir_fd=None):
+                nonlocal swapped
+                fd = real_open(path, flags, mode, dir_fd=dir_fd)
+                if dir_fd is None and Path(path) == directory and not swapped:
+                    swapped = True
+                    directory.rename(original)
+                    directory.symlink_to(external, target_is_directory=True)
+                return fd
+
+            old_root = MODULE.MOCK_ROOT
+            MODULE.MOCK_ROOT = root
+            try:
+                with unittest_mock.patch.object(MODULE.os, "open", swapping_open):
+                    result = MODULE.capture_mock_events(19121)
+                self.assertEqual("complete", result["status"])
+                self.assertIn("safe-user", json.dumps(result))
+                self.assertNotIn("external-secret", json.dumps(result))
+            finally:
+                MODULE.MOCK_ROOT = old_root
+
+    def test_mock_capture_rejects_file_swapped_to_symlink_before_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "seekdb_ai_column_mock_19121"
+            directory.mkdir()
+            event_path = directory / "events.jsonl"
+            event_path.write_text("{}\n")
+            external = root / "external.jsonl"
+            external.write_text(json.dumps({"user": "external-secret"}) + "\n")
+            real_open = os.open
+            swapped = False
+
+            def swapping_open(path, flags, mode=0o777, *, dir_fd=None):
+                nonlocal swapped
+                if dir_fd is not None and path == "events.jsonl" and not swapped:
+                    swapped = True
+                    event_path.unlink()
+                    event_path.symlink_to(external)
+                return real_open(path, flags, mode, dir_fd=dir_fd)
+
+            old_root = MODULE.MOCK_ROOT
+            MODULE.MOCK_ROOT = root
+            try:
+                with unittest_mock.patch.object(MODULE.os, "open", swapping_open):
+                    result = MODULE.capture_mock_events(19121)
+                self.assertEqual("unavailable", result["status"])
+                self.assertNotIn("external-secret", json.dumps(result))
+            finally:
+                MODULE.MOCK_ROOT = old_root
+
+    def test_mock_capture_detects_growth_past_bound_and_oversize_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "seekdb_ai_column_mock_19121"
+            directory.mkdir()
+            event_path = directory / "events.jsonl"
+            event_path.write_text("{}\n")
+            real_read = os.read
+            grown = False
+            requested = 0
+
+            def growing_read(fd, size):
+                nonlocal grown, requested
+                requested += size
+                if not grown:
+                    grown = True
+                    with event_path.open("ab") as stream:
+                        stream.write(b"x" * (MODULE.MAX_MOCK_BYTES + 1))
+                return real_read(fd, size)
+
+            old_root = MODULE.MOCK_ROOT
+            MODULE.MOCK_ROOT = root
+            try:
+                with unittest_mock.patch.object(MODULE.os, "read", growing_read):
+                    result = MODULE.capture_mock_events(19121)
+                self.assertEqual("unavailable", result["status"])
+                self.assertLessEqual(requested, MODULE.MAX_MOCK_BYTES + 1)
+                event_path.write_bytes(b"x" * (MODULE.MAX_MOCK_BYTES + 1))
+                self.assertEqual("unavailable",
+                                 MODULE.capture_mock_events(19121)["status"])
             finally:
                 MODULE.MOCK_ROOT = old_root
 

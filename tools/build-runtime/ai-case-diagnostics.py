@@ -167,36 +167,57 @@ def capture_fixed_sql(args, sql):
 
 def capture_mock_events(port):
     directory = MOCK_ROOT / "seekdb_ai_column_mock_{}".format(port)
-    path = directory / "events.jsonl"
     result = {"status": "unavailable", "events": []}
+    directory_fd = None
+    event_fd = None
     try:
-        directory_info = directory.lstat()
-        info = path.lstat()
-        if (directory.is_symlink() or not stat.S_ISDIR(directory_info.st_mode)
-                or directory_info.st_uid != os.getuid() or path.is_symlink()
-                or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+        directory_fd = os.open(
+            directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        directory_info = os.fstat(directory_fd)
+        if (not stat.S_ISDIR(directory_info.st_mode)
+                or directory_info.st_uid != os.getuid()):
+            return result
+        event_fd = os.open(
+            "events.jsonl", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd)
+        info = os.fstat(event_fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_size > MAX_MOCK_BYTES):
             return result
+        chunks = []
+        remaining = MAX_MOCK_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(event_fd, min(64 * 1024, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        payload = b"".join(chunks)
+        if len(payload) > MAX_MOCK_BYTES:
+            return result
         events = []
-        with path.open("r", encoding="utf-8") as stream:
-            for line in stream:
-                if len(events) >= MAX_MOCK_EVENTS:
-                    result["truncated"] = True
-                    break
-                event = json.loads(line)
-                if not isinstance(event, dict):
-                    continue
-                safe = {}
-                for key in ("path", "status", "attempt", "system", "user"):
-                    value = event.get(key)
-                    if isinstance(value, str):
-                        safe[key] = value[:4096]
-                    elif key in ("status", "attempt") and isinstance(value, int):
-                        safe[key] = value
-                events.append(safe)
+        for line in payload.decode("utf-8").splitlines():
+            if len(events) >= MAX_MOCK_EVENTS:
+                result["truncated"] = True
+                break
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                continue
+            safe = {}
+            for key in ("path", "status", "attempt", "system", "user"):
+                value = event.get(key)
+                if isinstance(value, str):
+                    safe[key] = value[:4096]
+                elif key in ("status", "attempt") and isinstance(value, int):
+                    safe[key] = value
+            events.append(safe)
         result.update(status="complete", events=events)
-    except (OSError, ValueError, json.JSONDecodeError):
+    except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
         pass
+    finally:
+        if event_fd is not None:
+            os.close(event_fd)
+        if directory_fd is not None:
+            os.close(directory_fd)
     return result
 
 
