@@ -9,6 +9,7 @@
 #include <cuda_runtime.h>
 #endif
 #include <stdint.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,8 @@ typedef struct {
   uint8_t                value_bits;
   long n, dim;
 } sk_cuvs_index;
+
+static const float SEEKDB_CUVS_HALF_MAX = 65504.0f;
 
 static int seekdb_cuvs_mul_size(size_t lhs, size_t rhs, size_t* result)
 {
@@ -129,22 +132,35 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
 {
   size_t value_count = 0, dataset_bytes = 0;
   _Float16* base_half = NULL;
+  int use_half = 1;
   sk_cuvs_index* h = (sk_cuvs_index*)calloc(1, sizeof(*h));
   if (!h || !base || n <= 0 || dim <= 0 ||
-      seekdb_cuvs_mul_size((size_t)n, (size_t)dim, &value_count) ||
-      seekdb_cuvs_mul_size(value_count, sizeof(*base_half), &dataset_bytes) ||
-      (base_half = (_Float16*)malloc(dataset_bytes)) == NULL) {
+      seekdb_cuvs_mul_size((size_t)n, (size_t)dim, &value_count)) {
     free(h); return NULL;
   }
-  for (size_t i = 0; i < value_count; ++i) base_half[i] = (_Float16)base[i];
+  for (size_t i = 0; i < value_count; ++i) {
+    if (!isfinite(base[i])) {
+      fprintf(stderr, "[seekdb_cuvs] non-finite dataset value\n");
+      free(h); return NULL;
+    }
+    if (base[i] > SEEKDB_CUVS_HALF_MAX || base[i] < -SEEKDB_CUVS_HALF_MAX) use_half = 0;
+  }
+  if (use_half) {
+    if (seekdb_cuvs_mul_size(value_count, sizeof(*base_half), &dataset_bytes) ||
+        (base_half = (_Float16*)malloc(dataset_bytes)) == NULL) {
+      free(h); return NULL;
+    }
+    for (size_t i = 0; i < value_count; ++i) base_half[i] = (_Float16)base[i];
+  }
   if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) { free(base_half); free(h); return NULL; }
 
   DLManagedTensor dset; long ds[2] = {n, dim};
   memset(&dset, 0, sizeof(dset));
-  dset.dl_tensor.data = (void*)base_half;
+  dset.dl_tensor.data = use_half ? (void*)base_half : (void*)base;
   dset.dl_tensor.device.device_type = kDLCPU; dset.dl_tensor.device.device_id = 0;
   dset.dl_tensor.ndim = 2;
-  dset.dl_tensor.dtype.code = kDLFloat; dset.dl_tensor.dtype.bits = 16; dset.dl_tensor.dtype.lanes = 1;
+  dset.dl_tensor.dtype.code = kDLFloat; dset.dl_tensor.dtype.bits = use_half ? 16 : 32;
+  dset.dl_tensor.dtype.lanes = 1;
   dset.dl_tensor.shape = ds; dset.dl_tensor.strides = 0; dset.dl_tensor.byte_offset = 0;
 
   if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail_res;
@@ -154,7 +170,7 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
   h->ip->nn_descent_niter = 100;
   if (cuvsCagraIndexCreate(&h->idx)      != CUVS_SUCCESS) goto fail_ip;
   if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
-  h->value_bits = 16; h->n = n; h->dim = dim;
+  h->value_bits = use_half ? 16 : 32; h->n = n; h->dim = dim;
   free(base_half);
   return h;
 
@@ -181,6 +197,12 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
       seekdb_cuvs_mul_size(result_count, sizeof(unsigned), &neighbors_bytes) ||
       seekdb_cuvs_mul_size(result_count, sizeof(float), &distances_bytes) ||
       neighbors_bytes != distances_bytes) { rc=9; goto done; }
+  if (h->value_bits == 16) {
+    for (size_t i = 0; i < query_count; ++i) {
+      if (!isfinite(query[i]) || query[i] > SEEKDB_CUVS_HALF_MAX ||
+          query[i] < -SEEKDB_CUVS_HALF_MAX) { rc=18; goto done; }
+    }
+  }
   if (seekdb_cuvs_mul_size((size_t)topk, 4, &required_itopk)) { rc=9; goto done; }
   if (required_itopk < 512) required_itopk = 512;
   if (!h->sp) {
@@ -199,7 +221,8 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
     qt.dl_tensor.data=h->query_device; qt.dl_tensor.device.device_type=kDLCUDA; qt.dl_tensor.device.device_id=0;
     qt.dl_tensor.ndim=2; qt.dl_tensor.dtype.code=kDLFloat; qt.dl_tensor.dtype.bits=h->value_bits; qt.dl_tensor.dtype.lanes=1;
     qt.dl_tensor.shape=qs; qt.dl_tensor.strides=0; qt.dl_tensor.byte_offset=0;
-    nt=qt; nt.dl_tensor.data=h->neighbors_device; nt.dl_tensor.dtype.code=kDLUInt; nt.dl_tensor.shape=nsh;
+    nt=qt; nt.dl_tensor.data=h->neighbors_device; nt.dl_tensor.dtype.code=kDLUInt;
+    nt.dl_tensor.dtype.bits=32; nt.dl_tensor.shape=nsh;
     dt=qt; dt.dl_tensor.data=h->distances_device; dt.dl_tensor.dtype.code=kDLFloat;
     dt.dl_tensor.dtype.bits=32; dt.dl_tensor.shape=dsh;
     h->sp->itopk_size = h->default_itopk_size > required_itopk
