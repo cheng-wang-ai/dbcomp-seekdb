@@ -131,13 +131,13 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
   if (!h || !query || !out_ids || nq <= 0 || topk <= 0 || h->dim <= 0) return 1;
   int rc = 0;
   size_t query_count = 0, result_count = 0, query_bytes = 0, neighbors_bytes = 0, distances_bytes = 0;
+  size_t required_itopk = 0;
   if (seekdb_cuvs_mul_size((size_t)nq, (size_t)h->dim, &query_count) ||
       seekdb_cuvs_mul_size(query_count, sizeof(float), &query_bytes) ||
       seekdb_cuvs_mul_size((size_t)nq, (size_t)topk, &result_count) ||
       seekdb_cuvs_mul_size(result_count, sizeof(unsigned), &neighbors_bytes) ||
       seekdb_cuvs_mul_size(result_count, sizeof(float), &distances_bytes) ||
       neighbors_bytes != distances_bytes) { rc=9; goto done; }
-  size_t required_itopk = 0;
   if (seekdb_cuvs_mul_size((size_t)topk, 4, &required_itopk)) { rc=9; goto done; }
   if (required_itopk < 512) required_itopk = 512;
   if (!h->sp) {
