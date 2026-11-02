@@ -193,16 +193,16 @@ int ObAiColumnProxy::build_meta_(ObIAllocator &allocator, ObMySQLResult &result,
   ObString column_name, normalized_expr, dependency_ids, sync_mode;
   int64_t result_type = 0;
   meta.reset();
-  EXTRACT_UINT_FIELD_MYSQL(result, "table_id", meta.table_id_, uint64_t);
-  EXTRACT_UINT_FIELD_MYSQL(result, "column_id", meta.column_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "table_id", meta.table_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "column_id", meta.column_id_, uint64_t);
   EXTRACT_VARCHAR_FIELD_MYSQL(result, "column_name", column_name);
   EXTRACT_VARCHAR_FIELD_MYSQL(result, "normalized_expr", normalized_expr);
   EXTRACT_VARCHAR_FIELD_MYSQL(result, "dependency_column_ids", dependency_ids);
   EXTRACT_VARCHAR_FIELD_MYSQL(result, "sync_mode", sync_mode);
   EXTRACT_INT_FIELD_MYSQL(result, "max_retries", meta.max_retries_, int64_t);
-  EXTRACT_UINT_FIELD_MYSQL(result, "state_column_id", meta.state_column_id_, uint64_t);
-  EXTRACT_UINT_FIELD_MYSQL(result, "request_column_id", meta.request_column_id_, uint64_t);
-  EXTRACT_UINT_FIELD_MYSQL(result, "result_spec_column_id", meta.result_spec_column_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "state_column_id", meta.state_column_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "request_column_id", meta.request_column_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "result_spec_column_id", meta.result_spec_column_id_, uint64_t);
   EXTRACT_INT_FIELD_MYSQL(result, "definition_version", meta.definition_version_, int64_t);
   EXTRACT_INT_FIELD_MYSQL(result, "result_type", result_type, int64_t);
   EXTRACT_INT_FIELD_MYSQL(result, "vector_dim", meta.vector_dim_, int64_t);
@@ -249,7 +249,12 @@ int ObAiColumnProxy::read_meta_list_(ObIAllocator &allocator, ObISQLClient &clie
     else {
       while (OB_SUCC(ret)) {
         ObAiColumnMeta meta;
-        if (OB_FAIL(result->next())) { if (OB_ITER_END == ret) { ret = OB_SUCCESS; } }
+        if (OB_FAIL(result->next())) {
+          if (OB_ITER_END == ret) {
+            ret = OB_SUCCESS;
+            break;
+          }
+        }
         else if (OB_FAIL(build_meta_(allocator, *result, history, meta))) {}
         else if (OB_FAIL(metas.push_back(meta))) {}
       }
@@ -298,8 +303,8 @@ int ObAiColumnProxy::build_task_(ObIAllocator &allocator, ObMySQLResult &result,
   ObString request_id, predicate, owner, staged_result, last_error;
   task.reset();
   EXTRACT_VARCHAR_FIELD_MYSQL(result, "request_id", request_id);
-  EXTRACT_UINT_FIELD_MYSQL(result, "column_id", task.column_id_, uint64_t);
-  EXTRACT_UINT_FIELD_MYSQL(result, "table_id", task.table_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "column_id", task.column_id_, uint64_t);
+  EXTRACT_INT_FIELD_MYSQL(result, "table_id", task.table_id_, uint64_t);
   EXTRACT_UINT_FIELD_MYSQL(result, "rowkey_hash", task.rowkey_hash_, uint64_t);
   EXTRACT_VARCHAR_FIELD_MYSQL(result, "rowkey_predicate", predicate);
   EXTRACT_INT_FIELD_MYSQL(result, "definition_version", task.definition_version_, int64_t);
@@ -338,7 +343,12 @@ int ObAiColumnProxy::read_task_list_(ObIAllocator &allocator, ObISQLClient &clie
     else {
       while (OB_SUCC(ret)) {
         ObAiColumnTask task;
-        if (OB_FAIL(result->next())) { if (OB_ITER_END == ret) { ret = OB_SUCCESS; } }
+        if (OB_FAIL(result->next())) {
+          if (OB_ITER_END == ret) {
+            ret = OB_SUCCESS;
+            break;
+          }
+        }
         else if (OB_FAIL(build_task_(allocator, *result, task))) {}
         else if (OB_FAIL(tasks.push_back(task))) {}
       }

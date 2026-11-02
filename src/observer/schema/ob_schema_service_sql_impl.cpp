@@ -4221,13 +4221,14 @@ int ObSchemaServiceSQLImpl::fetch_ai_column_dependencies(
             if (OB_FAIL(result->next())) {
               if (OB_ITER_END == ret) {
                 ret = OB_SUCCESS;
+                break;
               }
             } else {
-              EXTRACT_UINT_FIELD_MYSQL(*result, "column_id", column_id, uint64_t);
+              EXTRACT_INT_FIELD_MYSQL(*result, "column_id", column_id, uint64_t);
               EXTRACT_VARCHAR_FIELD_MYSQL(*result, "dependency_column_ids", dependency_ids);
-              EXTRACT_UINT_FIELD_MYSQL(*result, "state_column_id", state_column_id, uint64_t);
-              EXTRACT_UINT_FIELD_MYSQL(*result, "request_column_id", request_column_id, uint64_t);
-              EXTRACT_UINT_FIELD_MYSQL(
+              EXTRACT_INT_FIELD_MYSQL(*result, "state_column_id", state_column_id, uint64_t);
+              EXTRACT_INT_FIELD_MYSQL(*result, "request_column_id", request_column_id, uint64_t);
+              EXTRACT_INT_FIELD_MYSQL(
                   *result, "result_spec_column_id", result_spec_column_id, uint64_t);
               EXTRACT_INT_FIELD_MYSQL(*result, "definition_version", definition_version, int64_t);
               EXTRACT_INT_FIELD_MYSQL(*result, "max_retries", max_retries, int64_t);
