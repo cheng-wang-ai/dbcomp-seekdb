@@ -3,8 +3,6 @@
  * Licensed under the Apache License, Version 2.0.
  */
 
-#include <cstdio>
-
 #define USING_LOG_PREFIX SQL_ENG
 #include "sql/engine/dml/ob_ai_column_dml_handle.h"
 
@@ -26,20 +24,6 @@ using namespace common;
 
 namespace
 {
-
-void print_flush_diag(const char *stage, const int ret, const int64_t delete_count,
-    const int64_t task_count, const int64_t task_index = -1)
-{
-  std::fprintf(stderr, "DBCOMP_AI_DIAG stage=%s ret=%d delete_count=%lld task_count=%lld task_index=%lld logger_level=%d share_level=%d sql_eng_level=%d thread_level=%d has_thread_map=%d need_share_warn=%d\n",
-      stage, ret, static_cast<long long>(delete_count), static_cast<long long>(task_count),
-      static_cast<long long>(task_index), static_cast<int>(OB_LOGGER.get_log_level()),
-      static_cast<int>(OB_LOGGER.get_log_level(OB_LOG_ROOT::M_SHARE)),
-      static_cast<int>(OB_LOGGER.get_log_level(OB_LOG_ROOT::M_SQL, OB_LOG_SQL::M_ENG)),
-      static_cast<int>(ObThreadLogLevelUtils::get_level()),
-      static_cast<int>(nullptr != ObThreadLogLevelUtils::get()),
-      static_cast<int>(OB_LOGGER.need_to_print(OB_LOG_ROOT::M_SHARE, OB_LOG_LEVEL_WARN)));
-  std::fflush(stderr);
-}
 
 class BorrowedInnerConnectionClient : public ObISQLClient
 {
@@ -599,19 +583,12 @@ int ObAiColumnDmlHandle::flush(ObTableModifyOp &op)
 {
   int ret = OB_SUCCESS;
   bool nested_session_started = false;
-  const int64_t delete_count = op.ai_column_deletes_.count();
-  const int64_t task_count = op.ai_column_tasks_.count();
-  if (delete_count > 0 || task_count > 0) {
-    print_flush_diag("flush_enter", ret, delete_count, task_count);
-  }
   if (op.ai_column_deletes_.empty() && op.ai_column_tasks_.empty()) {
   } else if (OB_FAIL(op.open_inner_conn())) {
-    print_flush_diag("flush_open", ret, delete_count, task_count);
     LOG_WARN("open inner connection for ai column flush failed", KR(ret),
         "delete_count", op.ai_column_deletes_.count(),
         "task_count", op.ai_column_tasks_.count());
   } else if (OB_FAIL(op.begin_nested_session(false))) {
-    print_flush_diag("flush_begin", ret, delete_count, task_count);
     LOG_WARN("begin nested session for ai column flush failed", KR(ret),
         "delete_count", op.ai_column_deletes_.count(),
         "task_count", op.ai_column_tasks_.count());
@@ -630,7 +607,6 @@ int ObAiColumnDmlHandle::flush(ObTableModifyOp &op)
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < op.ai_column_tasks_.count(); ++i) {
       if (OB_FAIL(share::ObAiColumnProxy::insert_task(client, op.ai_column_tasks_.at(i)))) {
-        print_flush_diag("flush_insert", ret, delete_count, task_count, i);
         LOG_WARN("insert task during ai column flush failed", KR(ret),
             "task_index", i, "task_count", op.ai_column_tasks_.count());
       }
@@ -639,7 +615,6 @@ int ObAiColumnDmlHandle::flush(ObTableModifyOp &op)
   if (nested_session_started) {
     const int tmp_ret = op.end_nested_session();
     if (OB_SUCCESS != tmp_ret) {
-      print_flush_diag("flush_end", tmp_ret, delete_count, task_count);
       LOG_WARN("end nested session for ai column flush failed", KR(tmp_ret),
           "flush_ret", ret);
     }
