@@ -27,8 +27,8 @@ import os, pathlib, sys
 if sys.argv[1] == "start":
     base = pathlib.Path(sys.argv[sys.argv.index("--base-dir") + 1])
     (base / "log").mkdir(parents=True, exist_ok=True)
-    (base / "log/seekdb.log").write_text(
-        "startup" if os.environ.get("INITIAL_PARTIAL") == "1" else "startup\n")
+    if os.environ.get("INITIAL_UNAVAILABLE") != "1":
+        (base / "log/seekdb.log").write_text("startup\n")
 PY
 cat > "$repo/.github/script/seekdb/mysqltest_for_seekdb.py" <<'PY'
 #!/usr/bin/env python3
@@ -102,12 +102,12 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["diagn
 rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
 set +e
 RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
-  FTS_DIAGNOSTICS_MODE=pending-schema DIAGNOSTIC_PHASE=fts INITIAL_PARTIAL=1 \
+  FTS_DIAGNOSTICS_MODE=pending-schema DIAGNOSTIC_PHASE=fts INITIAL_UNAVAILABLE=1 \
   bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-initial-partial"
 status=$?
 set -e
 test "$status" -ne 0
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["diagnostics_complete"] and d["marker_initial_coverage"] == "partial" and d["marker_coverages"] == ["complete"] * 3' \
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert not d["diagnostics_complete"] and d["marker_initial_coverage"] == "unavailable" and d["marker_coverages"] == ["complete"] * 3' \
   "$tmp/output-initial-partial/fts-pending-schema-summary.json"
 expect_invalid() {
   set +e
