@@ -780,13 +780,15 @@ int execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
   const ObTableSchema *table = NULL;
   const ObColumnSchemaV2 *column = NULL;
   const ObColumnSchemaV2 *state_column = NULL;
+  ObSchemaGetterGuard schema_guard;
   ObSqlString update;
   std::string predicate;
   bool no_backslash_escapes = false;
-  if (OB_ISNULL(session) || OB_ISNULL(ctx.get_sql_ctx())
-      || OB_ISNULL(ctx.get_sql_ctx()->schema_guard_)) {
-    ret = OB_ERR_UNEXPECTED;
-  } else if (OB_FAIL(ctx.get_sql_ctx()->schema_guard_->get_table_schema(
+  if (OB_ISNULL(session) || OB_ISNULL(GCTX.schema_service_)) {
+    ret = OB_NOT_INIT;
+  } else if (OB_FAIL(GCTX.schema_service_->get_runtime_schema_guard(schema_guard))) {
+  } else if (FALSE_IT(schema_guard.set_session_id(session->get_sessid_for_table()))) {
+  } else if (OB_FAIL(schema_guard.get_table_schema(
                  stmt.get_org_database_name(), stmt.get_org_table_name(), false, table))) {
   } else if (OB_ISNULL(table)) {
     ret = OB_TABLE_NOT_EXIST;
