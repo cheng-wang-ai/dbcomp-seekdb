@@ -450,7 +450,7 @@ int ObAlterTableResolver::resolve_action_list(const ParseNode &node)
             if (is_retry_ai_column) {
               if (1 != node.num_child_) {
                 ret = OB_NOT_SUPPORTED;
-                LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY AI COLUMN with other ALTER actions");
+                LOG_USER_ERROR(OB_NOT_SUPPORTED, "combining AI COLUMN RETRY with another ALTER action");
               } else if (OB_FAIL(resolve_retry_ai_column(*retry_node))) {
               }
               break;
@@ -799,7 +799,7 @@ int ObAlterTableResolver::resolve_retry_ai_column(const ParseNode &node)
       LOG_USER_ERROR(OB_NOT_SUPPORTED, "invalid RETRY AI COLUMN syntax");
     } else if (OB_ISNULL(column) || !column->is_ai_result_column()) {
       ret = OB_NOT_SUPPORTED;
-      LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY target is not an AI column");
+      LOG_USER_ERROR(OB_NOT_SUPPORTED, "retrying a column that is not an AI column");
     } else {
       stmt->set_retry_ai_column_name(column_name);
       ObString predicate;
