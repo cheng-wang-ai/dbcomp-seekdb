@@ -41,15 +41,30 @@ mock_pid=""
 
 collect_logs() {
   local collected="$output_dir/runtime-files"
+  local home_path relative search_root source target
+  local -a search_roots=("$repo_root/tools/deploy")
   mkdir -p "$collected"
-  while IFS= read -r -d '' source; do
-    relative="${source#"$repo_root/"}"
-    target="$collected/$relative"
-    mkdir -p "$(dirname "$target")"
-    tail -c 2097152 "$source" > "$target" 2>/dev/null || true
-  done < <(find "$repo_root/tools/deploy" -type f -newer "$marker" \
-    \( -name '*.reject' -o -name '*.log' -o -name '*.out' -o -name '*.result' \) \
-    -print0 2>/dev/null)
+  if [[ -f "$repo_root/tools/deploy/single.yaml" ]]; then
+    home_path="$(awk '$1 == "home_path:" {print $2; exit}' \
+      "$repo_root/tools/deploy/single.yaml")"
+    if [[ -n "$home_path" && -d "$home_path" ]]; then
+      search_roots+=("$home_path")
+    fi
+  fi
+  for search_root in "${search_roots[@]}"; do
+    while IFS= read -r -d '' source; do
+      if [[ "$source" == "$repo_root"/* ]]; then
+        relative="${source#"$repo_root/"}"
+      else
+        relative="runtime-home/${source#"$search_root/"}"
+      fi
+      target="$collected/$relative"
+      mkdir -p "$(dirname "$target")"
+      tail -c 2097152 "$source" > "$target" 2>/dev/null || true
+    done < <(find "$search_root" -type f -newer "$marker" \
+      \( -name '*.reject' -o -name '*.log' -o -name '*.wf' \
+         -o -name '*.out' -o -name '*.result' \) -print0 2>/dev/null)
+  done
 }
 
 resolve_observer_pid() {
@@ -178,6 +193,19 @@ git rev-parse HEAD > "$output_dir/commit.txt"
 "$deploy_script" prepare -b "$repo_root/build_release" \
   -p "${RUNNER_TEMP:-/tmp}/seekdb-runtime-data" --seekdb "$binary" \
   > "$output_dir/prepare.log" 2>&1
+single_yaml="$repo_root/tools/deploy/single.yaml"
+for key in memory_budget datafile_size log_disk_size cpu_count; do
+  if grep -Eq "^[[:space:]]+$key:" "$single_yaml"; then
+    echo "Generated single.yaml already defines $key; refusing a duplicate runtime override" >&2
+    exit 3
+  fi
+done
+printf '%s\n' \
+  "    memory_budget: '2G'" \
+  "    datafile_size: '2G'" \
+  "    log_disk_size: '2G'" \
+  "    cpu_count: '2'" >> "$single_yaml"
+cp "$single_yaml" "$output_dir/single.yaml"
 "$deploy_script" deploy -c "$repo_root/tools/deploy/single.yaml" \
   -n "$cluster_name" -N > "$output_dir/deploy.log" 2>&1
 
