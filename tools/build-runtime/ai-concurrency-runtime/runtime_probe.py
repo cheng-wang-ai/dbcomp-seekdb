@@ -31,6 +31,10 @@ def sql_literal(value: str) -> str:
     return f"CONVERT(UNHEX('{value.encode('utf-8').hex().upper()}') USING utf8mb4)"
 
 
+def sql_identifier(value: str) -> str:
+    return f"`{value.replace('`', '``')}`"
+
+
 def parse_rows(stdout: str) -> list[list[str]]:
     return [line.split("\t") for line in stdout.splitlines()]
 
@@ -265,6 +269,52 @@ def run_nested_transaction_regression(client: Client, database: str) -> list[int
         raise RuntimeError("nested transaction regression returned a non-integer") from exc
 
 
+def run_companion_visibility(client: Client, owned: Owned) -> tuple[dict, bool]:
+    validate_owned(owned)
+    table = "companion_visibility"
+    table_ref = f"{sql_identifier(owned.database)}.{sql_identifier(table)}"
+    created = client.run(
+        f"CREATE TABLE {table_ref}(id INT PRIMARY KEY,content VARCHAR(64),"
+        f"result VARCHAR(400) AI COLUMN (AI_COMPLETE('{owned.model}',content)) "
+        "WITH (sync_mode='async',max_retries=0))", check=False)
+    report = {"status": "failed", "table_created": bool(created.get("ok"))}
+    if not report["table_created"]:
+        report["failure_stage"] = "create_table"
+        return report, False
+    metadata = client.run(
+        "SELECT c.column_name FROM oceanbase.__all_ai_column a "
+        "JOIN oceanbase.__all_table t ON t.table_id=a.table_id "
+        "JOIN oceanbase.__all_database d ON d.database_id=t.database_id "
+        "JOIN oceanbase.__all_column c ON c.table_id=a.table_id AND c.column_id IN "
+        "(a.state_column_id,a.request_column_id,a.result_spec_column_id) "
+        f"WHERE d.database_name={sql_literal(owned.database)} "
+        f"AND t.table_name={sql_literal(table)} ORDER BY c.column_id", check=False)
+    rows = metadata.get("rows", [])
+    if not metadata.get("ok") or len(rows) != 3 or any(len(row) != 1 for row in rows):
+        report["failure_stage"] = "companion_metadata"
+        return report, True
+    visible = client.run(f"SELECT content FROM {table_ref} LIMIT 0", check=False)
+    select_results = [client.run(
+        f"SELECT {sql_identifier(row[0])} FROM {table_ref} LIMIT 0", check=False) for row in rows]
+    update_results = [client.run(
+        f"UPDATE {table_ref} SET {sql_identifier(row[0])}=NULL", check=False) for row in rows]
+
+    def denied_1054(result: dict) -> bool:
+        return (not result.get("ok")
+                and re.search(r"\bERROR\s+1054\b", result.get("error", "")) is not None)
+
+    report.update({"metadata_count": len(rows),
+                   "visible_select_ok": bool(visible.get("ok")),
+                   "select_denied_1054": sum(map(denied_1054, select_results)),
+                   "update_denied_1054": sum(map(denied_1054, update_results))})
+    if (report["visible_select_ok"] and report["select_denied_1054"] == 3
+            and report["update_denied_1054"] == 3):
+        report["status"] = "passed"
+    else:
+        report["failure_stage"] = "ordinary_visibility"
+    return report, True
+
+
 def execute(args) -> dict:
     token = secrets.token_hex(8)
     owned = Owned(f"ai_mc_probe_{token}", f"aimc_{token}", f"aiep_{token}", token)
@@ -276,7 +326,8 @@ def execute(args) -> dict:
     database_created = model_created = endpoint_created = False
     thread.start()
     report = {"status": "failed", "rows": ROWS, "limits": [1, 1024],
-              "nested_transaction_regression": None}
+              "nested_transaction_regression": None,
+              "companion_visibility": {"status": "not_run"}}
     try:
         client.run(f"CREATE DATABASE `{owned.database}`")
         marker_sql = (f"CREATE TABLE `{owned.database}`.probe_marker(token VARCHAR(16));"
@@ -298,6 +349,12 @@ def execute(args) -> dict:
         client.run("CALL DBMS_AI_SERVICE.CREATE_AI_MODEL_ENDPOINT"
                    f"({sql_literal(owned.endpoint)},{sql_literal(endpoint_cfg)})")
         endpoint_created = True
+        visibility, _ = run_companion_visibility(client, owned)
+        visibility["http_request_count"] = tracker.snapshot()["request_count"]
+        if visibility["http_request_count"] != 0:
+            visibility["status"] = "failed"
+            visibility["failure_stage"] = "unexpected_ai_request"
+        report["companion_visibility"] = visibility
         cap3 = run_batch(client, owned, tracker, 3)
         if not alter_cap(client, owned.endpoint, 7)["ok"] or read_cap(client, owned.endpoint) != 7:
             raise RuntimeError("failed to activate max_concurrency=7")
@@ -311,6 +368,7 @@ def execute(args) -> dict:
                        "invalid_preserved_7": preserved,
                        "nested_transaction_regression": nested})
         if (any(batch["status"] == "failed" for batch in (cap3, cap7))
+                or visibility["status"] != "passed"
                 or not all(invalid.values()) or not preserved or not nested_ok):
             report["status"] = "failed"
         elif any(batch["status"] == "inconclusive" for batch in (cap3, cap7)):
@@ -320,6 +378,27 @@ def execute(args) -> dict:
     except Exception as exc:
         report["error"] = str(exc)[:400]
     finally:
+        if database_created:
+            try:
+                dropped = client.run(
+                    f"DROP TABLE IF EXISTS {sql_identifier(owned.database)}."
+                    f"{sql_identifier('companion_visibility')}", check=False)
+                verified = client.run(
+                    "SELECT COUNT(*) FROM oceanbase.__all_ai_column a "
+                    "JOIN oceanbase.__all_table t ON t.table_id=a.table_id "
+                    "JOIN oceanbase.__all_database d ON d.database_id=t.database_id "
+                    f"WHERE d.database_name={sql_literal(owned.database)} "
+                    f"AND t.table_name={sql_literal('companion_visibility')}", check=False)
+            except Exception:
+                dropped = {"ok": False}
+                verified = {"ok": False, "rows": []}
+            report["companion_visibility"]["cleanup"] = {
+                "drop_table": bool(dropped.get("ok")),
+                "metadata_absent": verified.get("ok") and verified.get("rows") == [["0"]]}
+            if not all(report["companion_visibility"]["cleanup"].values()):
+                report["status"] = "failed"
+        else:
+            report["companion_visibility"]["cleanup"] = {"required": False}
         cleanup_result = cleanup(client, owned, endpoint_created, model_created,
                                  database_created)
         report["cleanup"] = cleanup_result

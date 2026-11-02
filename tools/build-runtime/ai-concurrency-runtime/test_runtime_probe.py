@@ -20,6 +20,27 @@ class FakeClient:
         return {"ok": True, "rows": rows}
 
 
+class VisibilityClient:
+    def __init__(self, denied_code=1054, allow_one=False):
+        self.sql = []
+        self.denied_code = denied_code
+        self.allow_one = allow_one
+        self.denial_count = 0
+
+    def run(self, sql, *, check=True):
+        self.sql.append((sql, check))
+        if "SELECT c.column_name FROM oceanbase.__all_ai_column" in sql:
+            return {"ok": True, "rows": [["__ai_state_18"], ["__ai_request_18"],
+                                           ["__ai_spec_18"]]}
+        if sql.startswith("SELECT `__ai_") or sql.startswith("UPDATE "):
+            self.denial_count += 1
+            if self.allow_one and self.denial_count == 1:
+                return {"ok": True, "rows": []}
+            return {"ok": False, "rows": [],
+                    "error": f"ERROR {self.denied_code} (42S22): hidden column"}
+        return {"ok": True, "rows": []}
+
+
 class RuntimeProbeTest(unittest.TestCase):
     def test_peak_below_cap_is_inconclusive(self):
         self.assertEqual(probe.classify_peak(2, 3), "inconclusive")
@@ -59,6 +80,8 @@ class RuntimeProbeTest(unittest.TestCase):
     def test_sql_literal_encodes_untrusted_text(self):
         literal = probe.sql_literal("x'); DROP DATABASE prod; --")
         self.assertRegex(literal, r"^CONVERT\(UNHEX\('[0-9A-F]+'\) USING utf8mb4\)$")
+        self.assertEqual(probe.sql_identifier("hidden` FROM prod --"),
+                         "`hidden`` FROM prod --`")
 
     def test_rows_preserve_empty_fields(self):
         self.assertEqual(probe.parse_rows("1\t\n2\tvalue\n"), [["1", ""], ["2", "value"]])
@@ -119,6 +142,32 @@ class RuntimeProbeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.cleanup(client, owned, False, False, True)
         self.assertEqual(client.sql, [])
+
+    def test_companion_visibility_requires_select_and_update_1054(self):
+        client = VisibilityClient()
+        report, created = probe.run_companion_visibility(
+            client, probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                                "aiep_0123456789abcdef", "0123456789abcdef"))
+        self.assertTrue(created)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["select_denied_1054"], 3)
+        self.assertEqual(report["update_denied_1054"], 3)
+
+    def test_companion_visibility_rejects_wrong_error_code(self):
+        report, _ = probe.run_companion_visibility(
+            VisibilityClient(denied_code=1044),
+            probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                        "aiep_0123456789abcdef", "0123456789abcdef"))
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["failure_stage"], "ordinary_visibility")
+
+    def test_companion_visibility_rejects_accidental_access(self):
+        report, _ = probe.run_companion_visibility(
+            VisibilityClient(allow_one=True),
+            probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                        "aiep_0123456789abcdef", "0123456789abcdef"))
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["select_denied_1054"], 2)
 
 
 if __name__ == "__main__":
