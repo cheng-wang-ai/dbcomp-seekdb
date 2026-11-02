@@ -282,8 +282,15 @@ def main():
                     "DESC oceanbase.DBA_OB_AI_MODELS;",
                     "SHOW CREATE VIEW oceanbase.DBA_OB_AI_MODELS;",
                     "DESC oceanbase.__all_ai_model;",
-                    "SELECT model_id, name, type, model_name "
-                    "FROM oceanbase.__all_ai_model LIMIT 5;",
+                    "SELECT model_id, name, `type`, model_name "
+                    "FROM oceanbase.__all_ai_model LIMIT 1;",
+                    "SELECT CASE m.`type` WHEN 1 THEN 'DENSE_EMBEDDING' "
+                    "ELSE 'INVALID' END AS `TYPE` "
+                    "FROM oceanbase.__all_ai_model m LIMIT 1;",
+                    "SELECT NAME, MODEL_NAME FROM oceanbase.DBA_OB_AI_MODELS LIMIT 1;",
+                    "SELECT COLUMN_NAME, ORDINAL_POSITION FROM information_schema.columns "
+                    "WHERE TABLE_SCHEMA='oceanbase' AND TABLE_NAME='DBA_OB_AI_MODELS' "
+                    "ORDER BY ORDINAL_POSITION;",
                 )
             )
             try:
