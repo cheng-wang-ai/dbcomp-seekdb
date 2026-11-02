@@ -573,12 +573,18 @@ int ObCharset::strcmpsp(ObCollationType collation_type,
   int result = 0;
   if (is_argument_valid(collation_type, str1, str1_len, str2, str2_len)) {
     const ObCharsetInfo *cs = get_charset(collation_type);
-    result = cs->coll->strnncollsp(cs,
-                                reinterpret_cast<const unsigned char *>(str1),
-                                str1_len,
-                                reinterpret_cast<const unsigned char *>(str2),
-                                str2_len,
-                                cmp_endspace);
+    const bool can_check_byte_equal = str1_len == str2_len
+        && (CS_TYPE_UTF8MB4_GENERAL_CI == collation_type || CS_TYPE_UTF8MB4_BIN == collation_type);
+    // Equal short UTF-8 byte strings are equal under both collations; cap the probe at one cache line.
+    if (!can_check_byte_equal
+        || (0 != str1_len && str1 != str2 && (64 < str1_len || 0 != MEMCMP(str1, str2, str1_len)))) {
+      result = cs->coll->strnncollsp(cs,
+                                  reinterpret_cast<const unsigned char *>(str1),
+                                  str1_len,
+                                  reinterpret_cast<const unsigned char *>(str2),
+                                  str2_len,
+                                  cmp_endspace);
+    }
   }
   return result;
 }
