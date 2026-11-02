@@ -6,6 +6,26 @@ import importlib.util
 import sys
 from pathlib import Path
 
+MAX_EVIDENCE_BYTES = 2 * 1024 * 1024
+
+
+def copy_tail(source, destination):
+    try:
+        with source.open("rb") as stream:
+            stream.seek(0, 2)
+            stream.seek(max(0, stream.tell() - MAX_EVIDENCE_BYTES))
+            content = stream.read(MAX_EVIDENCE_BYTES)
+    except OSError:
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(content)
+
+
+def write_tail(text, destination):
+    content = text.encode("utf-8", "replace")[-MAX_EVIDENCE_BYTES:]
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(content)
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -22,6 +42,64 @@ def main():
     spec.loader.exec_module(runner)
 
     discover_cases = runner.discover_cases
+    run_case = runner.run_case
+    compare_results = runner.files_equal_ignoring_trailing_whitespace
+    evidence_context = {"args": None, "case": None, "log_dir": None}
+
+    def evidence_dir(instance_args, case):
+        safe_name = case.name.replace("/", "_").replace("\\", "_")
+        return instance_args.work_dir / "attempt_evidence" / safe_name
+
+    def snapshot_reject(instance_args, case, log_dir, destination):
+        reject = log_dir / (case.result_file.stem + ".reject")
+        copy_tail(reject, destination / "raw.reject")
+
+    def snapshot_startup_log(instance_args, destination):
+        log_dir = instance_args.base_dir / "log"
+        if not log_dir.is_dir():
+            return
+        candidates = [
+            path for path in log_dir.glob("seekdb.log*")
+            if path.is_file() and not path.is_symlink()
+        ]
+        if candidates:
+            newest = max(candidates, key=lambda path: path.stat().st_mtime_ns)
+            copy_tail(newest, destination / "startup.log")
+
+    def compare_with_snapshot(expected_path, actual_path):
+        equal = compare_results(expected_path, actual_path)
+        instance_args = evidence_context["args"]
+        case = evidence_context["case"]
+        if equal and instance_args is not None and case is not None:
+            destination = evidence_dir(instance_args, case) / "whitespace_normalized"
+            if not destination.exists():
+                destination.mkdir(parents=True)
+                copy_tail(Path(actual_path), destination / "raw.reject")
+                copy_tail(Path(expected_path), destination / "expected.result")
+                (destination / "normalization.txt").write_text(
+                    "official comparator treated the files as equal after trimming trailing horizontal whitespace\n",
+                    encoding="utf-8",
+                )
+        return equal
+
+    def run_case_with_evidence(instance_args, deploy_dir, case, tmp_dir, log_dir):
+        evidence_context.update(
+            {"args": instance_args, "case": case, "log_dir": log_dir}
+        )
+        try:
+            return_code, output = run_case(
+                instance_args, deploy_dir, case, tmp_dir, log_dir
+            )
+            if return_code != 0:
+                destination = evidence_dir(instance_args, case) / "first_nonzero"
+                if not destination.exists():
+                    destination.mkdir(parents=True)
+                    write_tail(output, destination / "stdout.log")
+                    snapshot_reject(instance_args, case, log_dir, destination)
+                    snapshot_startup_log(instance_args, destination)
+            return return_code, output
+        finally:
+            evidence_context.update({"args": None, "case": None, "log_dir": None})
 
     def discover_selected(repo_root):
         prefixes = tuple(suite + "." for suite in args.suite)
@@ -65,6 +143,8 @@ def main():
 
     runner.discover_cases = discover_selected
     runner.prepare_instance = prepare_bounded
+    runner.files_equal_ignoring_trailing_whitespace = compare_with_snapshot
+    runner.run_case = run_case_with_evidence
     return runner.main(runner_args)
 
 
