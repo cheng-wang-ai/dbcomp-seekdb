@@ -139,26 +139,37 @@ if (( ${#candidate_line[@]} != 2 )) || [[ "${candidate_line[1]}" != "$source_ref
   exit 2
 fi
 
-declare -A allowed_paths=(
+declare -A reviewed_paths=(
   [src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp]=0
   [src/sql/optimizer/ob_optimizer_util.cpp]=0
+  [src/oblib/lib/charset/ob_charset.cpp]=0
 )
 changed_count=0
 while IFS=$'\t' read -r status path extra; do
   [[ -n "$status" ]] || continue
-  if [[ "$status" != "M" || -n "${extra:-}" || -z "${allowed_paths[$path]+present}" ]]; then
+  if [[ "$status" != "M" || -n "${extra:-}" || -z "${reviewed_paths[$path]+present}" ]]; then
     echo "candidate contains an unapproved change: $status $path ${extra:-}" >&2
     exit 2
   fi
-  allowed_paths[$path]=1
+  reviewed_paths[$path]=1
   changed_count=$((changed_count + 1))
 done < <(git -C "$repo_root" diff --name-status "$source_ref" "$candidate_ref")
-if (( changed_count != 2 )) \
-    || (( allowed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] != 1 )) \
-    || (( allowed_paths[src/sql/optimizer/ob_optimizer_util.cpp] != 1 )); then
-  echo "candidate must modify exactly the reviewed FTS optimizer source files" >&2
+candidate_strategy=""
+if (( changed_count == 2 )) \
+    && (( reviewed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] == 1 )) \
+    && (( reviewed_paths[src/sql/optimizer/ob_optimizer_util.cpp] == 1 )) \
+    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 0 )); then
+  candidate_strategy="encoded_sort"
+elif (( changed_count == 1 )) \
+    && (( reviewed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] == 0 )) \
+    && (( reviewed_paths[src/sql/optimizer/ob_optimizer_util.cpp] == 0 )) \
+    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 1 )); then
+  candidate_strategy="byte_equal"
+else
+  echo "candidate must match exactly one reviewed FTS strategy" >&2
   exit 2
 fi
+printf 'candidate_strategy=%s\n' "$candidate_strategy"
 
 if [[ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no)" ]]; then
   echo "source checkout has tracked modifications before paired build" >&2

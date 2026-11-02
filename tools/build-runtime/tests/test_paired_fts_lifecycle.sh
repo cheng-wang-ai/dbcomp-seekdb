@@ -19,11 +19,13 @@ git -C "$repo" init -q
 git -C "$repo" config user.email fixture@example.invalid
 git -C "$repo" config user.name fixture
 mkdir -p \
+  "$repo/src/oblib/lib/charset" \
   "$repo/src/rootserver/ddl_task" \
   "$repo/src/sql/optimizer" \
   "$repo/src/observer/ai_service" \
   "$repo/.github/script/seekdb"
 for path in \
+  src/oblib/lib/charset/ob_charset.cpp \
   src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp \
   src/sql/optimizer/ob_optimizer_util.cpp \
   src/observer/ai_service/ob_ai_column_worker.cpp \
@@ -56,6 +58,25 @@ echo candidate >> "$repo/src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp"
 echo candidate >> "$repo/src/sql/optimizer/ob_optimizer_util.cpp"
 git -C "$repo" commit -qam valid
 candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc byte-equal-candidate
+echo candidate >> "$repo/src/oblib/lib/charset/ob_charset.cpp"
+git -C "$repo" commit -qam byte-equal
+byte_equal_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc mixed-candidate
+echo mixed >> "$repo/src/oblib/lib/charset/ob_charset.cpp"
+echo mixed >> "$repo/src/sql/optimizer/ob_optimizer_util.cpp"
+git -C "$repo" commit -qam mixed
+mixed_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$candidate_ref"
+git -C "$repo" switch -qc invalid-parent-candidate
+echo child >> "$repo/src/oblib/lib/charset/ob_charset.cpp"
+git -C "$repo" commit -qam invalid-parent
+invalid_parent_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
 
 git -C "$repo" switch -q --detach "$source_ref"
 git -C "$repo" switch -qc old-worker-candidate
@@ -129,7 +150,7 @@ cat > "$destination/fts-correctness.json" <<JSON
 {
   "schema_version": 2,
   "label": "${FTS_CORRECTNESS_LABEL}",
-  "seed": "fts-sort-correctness-v1",
+  "seed": "fts-sort-correctness-v2",
   "status": "passed",
   "extended": true,
   "cleanup": {"dropped": true},
@@ -181,29 +202,38 @@ test -x "$repo/build_release/src/observer/seekdb"
 test -f "$runtime_helper"
 test -f "$comparator"
 
-set +e
-PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
-  PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
-  bash "$paired" "$repo" "$source_ref" "$old_candidate_ref" \
-    "$base_before" "$fixture_root/old-output" \
-    > "$fixture_root/old-candidate.log" 2>&1
-old_status=$?
-set -e
-test "$old_status" -eq 2
-if ! grep -q 'unapproved change.*ob_ai_column_worker' "$fixture_root/old-candidate.log"; then
-  cat "$fixture_root/old-candidate.log" >&2
-  exit 1
-fi
+expect_rejected() {
+  local candidate="$1" label="$2" expected="$3"
+  local log="$fixture_root/$label.log"
+  git -C "$repo" switch -q --detach "$source_ref"
+  set +e
+  PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
+    PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
+    bash "$paired" "$repo" "$source_ref" "$candidate" \
+      "$base_before" "$fixture_root/$label-output" > "$log" 2>&1
+  local status=$?
+  set -e
+  test "$status" -eq 2
+  if ! grep -q "$expected" "$log"; then
+    cat "$log" >&2
+    exit 1
+  fi
+}
 
-git -C "$repo" switch -q --detach "$source_ref"
-PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
-  GITHUB_OUTPUT="$fixture_root/github-output.txt" \
-  PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
-  bash "$paired" "$repo" "$source_ref" "$candidate_ref" \
-    "$base_before" "$fixture_root/valid-output"
+run_valid_candidate() {
+  local candidate="$1" label="$2" strategy="$3"
+  local output="$fixture_root/$label-output"
+  local github_output="$fixture_root/$label-github-output.txt"
+  git -C "$repo" switch -q --detach "$source_ref"
+  (cd "$repo" && bash build.sh)
+  PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
+    GITHUB_OUTPUT="$github_output" \
+    PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
+    bash "$paired" "$repo" "$source_ref" "$candidate" "$base_before" "$output"
 
-grep -q '^candidate_ready=true$' "$fixture_root/github-output.txt"
-python3 - "$fixture_root/valid-output/comparison.json" <<'PY'
+  grep -q '^candidate_ready=true$' "$github_output"
+  grep -q "^candidate_strategy=$strategy$" "$output/lifecycle.log"
+  python3 - "$output/comparison.json" <<'PY'
 import json
 import sys
 
@@ -212,5 +242,15 @@ assert result["valid"] is True
 assert result["accepted"] is True
 assert result["correctness"]["passed"] is True
 PY
-test "$(git -C "$repo" rev-parse HEAD)" = "$candidate_ref"
+  test "$(git -C "$repo" rev-parse HEAD)" = "$candidate"
+}
+
+expect_rejected "$old_candidate_ref" old-candidate \
+  'unapproved change.*ob_ai_column_worker'
+expect_rejected "$mixed_candidate_ref" mixed-candidate \
+  'must match exactly one reviewed FTS strategy'
+expect_rejected "$invalid_parent_candidate_ref" invalid-parent-candidate \
+  'candidate_ref must have source_ref as its sole parent'
+run_valid_candidate "$candidate_ref" encoded-sort encoded_sort
+run_valid_candidate "$byte_equal_candidate_ref" byte-equal byte_equal
 echo 'paired lifecycle fixture: PASS'
