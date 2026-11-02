@@ -70,7 +70,7 @@ int ObAiModelEndpointInfo::parse_from_json_base(common::ObArenaAllocator &alloca
   name_ = name;
   if (OB_FAIL(merge_delta_endpoint(allocator, params_jbase))) {
   }
-  LOG_INFO("parse from json base", K(ret), K(params_jbase), K(params_jbase.json_type()), K(params_jbase.element_count()));
+  LOG_INFO("parse from json base", K(ret), K(params_jbase.json_type()), K(params_jbase.element_count()));
   return ret;
 }
 
@@ -81,6 +81,7 @@ int ObAiModelEndpointInfo::deep_copy(
   int ret = OB_SUCCESS;
   reset();
   endpoint_id_ = other.endpoint_id_;
+  max_concurrency_ = other.max_concurrency_;
   if (OB_FAIL(ob_write_string(allocator, other.name_, name_))) {
   } else if (OB_FAIL(ob_write_string(allocator, other.scope_, scope_))) {
   } else if (OB_FAIL(ob_write_string(allocator, other.ai_model_name_, ai_model_name_))) {
@@ -132,6 +133,9 @@ int ObAiModelEndpointInfo::check_valid() const
   } else if (!response_transform_fn_.empty()) {
     ret = OB_AI_FUNC_PARAM_VALUE_INVALID;
     LOG_USER_ERROR(OB_AI_FUNC_PARAM_VALUE_INVALID, strlen("response_transform_fn"), "response_transform_fn");
+  } else if (max_concurrency_ < 0 || max_concurrency_ > 1024) {
+    ret = OB_AI_FUNC_PARAM_VALUE_INVALID;
+    LOG_USER_ERROR(OB_AI_FUNC_PARAM_VALUE_INVALID, strlen("max_concurrency"), "max_concurrency");
   }
   return ret;
 }
@@ -166,6 +170,26 @@ int ObAiModelEndpointInfo::merge_delta_endpoint(common::ObArenaAllocator &alloca
       EXTRACT_JSON_ELEM_STR("parameters", parameters_)
       EXTRACT_JSON_ELEM_STR("request_transform_fn", request_transform_fn_)
       EXTRACT_JSON_ELEM_STR("response_transform_fn", response_transform_fn_)
+      if (elem.first.case_compare("max_concurrency") == 0) {
+        const ObJsonNodeType json_type = elem.second->json_type();
+        int64_t max_concurrency = 0;
+        if (json_type == ObJsonNodeType::J_INT) {
+          max_concurrency = elem.second->get_int();
+        } else if (json_type == ObJsonNodeType::J_UINT && elem.second->get_uint() <= INT64_MAX) {
+          max_concurrency = static_cast<int64_t>(elem.second->get_uint());
+        } else {
+          ret = OB_AI_FUNC_PARAM_VALUE_INVALID;
+        }
+        if (OB_SUCC(ret) && (max_concurrency < 1 || max_concurrency > 1024)) {
+          ret = OB_AI_FUNC_PARAM_VALUE_INVALID;
+        }
+        if (OB_FAIL(ret)) {
+          LOG_USER_ERROR(OB_AI_FUNC_PARAM_VALUE_INVALID, elem.first.length(), elem.first.ptr());
+          LOG_WARN("invalid max_concurrency", K(ret), K(json_type));
+        } else {
+          max_concurrency_ = max_concurrency;
+        }
+      } else
       EXTRACT_JSON_ELEM_END()
     }
     iter.next();
@@ -178,7 +202,7 @@ int ObAiModelEndpointInfo::merge_delta_endpoint(common::ObArenaAllocator &alloca
     }
   }
 
-  LOG_INFO("merge delta endpoint", K(ret), K(delta_jbase), K(delta_jbase.json_type()), K(delta_jbase.element_count()));
+  LOG_INFO("merge delta endpoint", K(ret), K(delta_jbase.json_type()), K(delta_jbase.element_count()));
   return ret;
 }
 
@@ -250,7 +274,7 @@ int ObAiServiceModelInfo::parse_from_json_base(const ObString &name, const commo
     }
   }
 
-  LOG_TRACE("parse from json base", K(ret), K(params_jbase), K(params_jbase.json_type()), K(params_jbase.element_count()));
+  LOG_TRACE("parse from json base", K(ret), K(params_jbase.json_type()), K(params_jbase.element_count()));
   return ret;
 }
 

@@ -1420,6 +1420,7 @@ int ObAIFuncModel::call_completion_vector(ObArray<ObString> &prompts,
   ObString prompt_str = system_prompt;
   ObString result_str;
   ObAIFuncClient client;
+  client.set_max_concurrency(endpoint_info_.get_max_concurrency());
   ObString unencrypted_access_key;
   ObString request_model_name = get_request_model_name();
   if (!is_completion_type()) {
@@ -1494,6 +1495,7 @@ int ObAIFuncModel::call_dense_embedding_vector(ObArray<ObString> &contents, ObJs
   ObIJsonBase *result_base = nullptr;
   ObAIFuncIEmbed *embed_provider = nullptr;
   ObAIFuncClient client;
+  client.set_max_concurrency(endpoint_info_.get_max_concurrency());
   ObString request_model_name = get_request_model_name();
   ObString unencrypted_access_key;
   if (!is_dense_embedding_type()) {
