@@ -7,6 +7,11 @@ on:
         description: Exact 40-character commit to build
         required: true
         type: string
+      candidate_ref:
+        description: Optional exact sole-child commit for same-runner paired FTS
+        required: false
+        default: ''
+        type: string
       run_fts:
         description: Run the complete fixed FTS benchmark after AI mysqltests
         required: true
@@ -35,6 +40,9 @@ jobs:
         shell: bash
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+          RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
+          PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
@@ -45,6 +53,16 @@ jobs:
           echo "CCACHE_COMPRESSLEVEL=1" >> "$GITHUB_ENV"
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be an exact 40-character commit" >&2
+            exit 2
+          fi
+          if [[ -n "$CANDIDATE_REF" && ! "$CANDIDATE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "candidate_ref must be empty or an exact 40-character commit" >&2
+            exit 2
+          fi
+          if [[ -n "$CANDIDATE_REF" \
+              && ( "$CANDIDATE_REF" == "$SOURCE_REF" || "$RUN_FTS" != "1" \
+                   || "$PROFILE_FTS" != "0" ) ]]; then
+            echo "paired FTS requires a distinct candidate, run_fts=true, profile_fts=false" >&2
             exit 2
           fi
 
@@ -67,6 +85,15 @@ jobs:
           path: .runtime-tools
           sparse-checkout: tools/build-runtime
           fetch-depth: 1
+
+      - name: Fetch optional paired candidate
+        if: inputs.candidate_ref != ''
+        shell: bash
+        env:
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
+        run: |
+          git fetch --no-tags --depth=2 origin "$CANDIDATE_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_REF"
 
       - name: Install host packages
         shell: bash
@@ -216,6 +243,8 @@ jobs:
 
       - name: Reclaim build objects and record runtime capacity
         shell: bash
+        env:
+          CANDIDATE_REF: ${{ inputs.candidate_ref }}
         run: |
           set -euo pipefail
           mkdir -p "$DIAGNOSTIC_DIR"
@@ -225,7 +254,13 @@ jobs:
             free -h
             grep -E '^(MemTotal|MemFree|MemAvailable|Cached|SwapTotal|SwapFree):' /proc/meminfo
           } > "$DIAGNOSTIC_DIR/runner-resources.txt"
-          find "$GITHUB_WORKSPACE/build_release" -type f -name '*.o' -delete
+          if [[ -z "$CANDIDATE_REF" ]]; then
+            find "$GITHUB_WORKSPACE/build_release" -type f -name '*.o' -delete
+            echo "object_cleanup=completed" >> "$DIAGNOSTIC_DIR/runner-resources.txt"
+          else
+            echo "object_cleanup=deferred_for_paired_incremental_build" \
+              >> "$DIAGNOSTIC_DIR/runner-resources.txt"
+          fi
           sync
           if ! echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null; then
             echo "drop_caches=unavailable" >> "$DIAGNOSTIC_DIR/runner-resources.txt"
@@ -274,9 +309,59 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Run same-runner paired FTS comparison
+        id: paired_fts
+        if: >-
+          ${{ !cancelled() && inputs.candidate_ref != '' &&
+          steps.build_seekdb.outcome == 'success' &&
+          steps.diagnostics_fts.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        run: >-
+          bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-paired-fts.sh"
+          "$GITHUB_WORKSPACE" "${{ inputs.source_ref }}" "${{ inputs.candidate_ref }}"
+          "$DIAGNOSTIC_DIR/fts-phase" "$DIAGNOSTIC_DIR/paired-fts"
+
+      - name: Cap paired FTS artifact size
+        if: ${{ always() && inputs.candidate_ref != '' }}
+        shell: bash
+        run: |
+          phase_dir="$DIAGNOSTIC_DIR/paired-fts"
+          mkdir -p "$phase_dir"
+          find "$phase_dir" -type f -size +2M -exec sh -c \
+            'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
+          du -sh "$phase_dir"
+
+      - name: Upload paired FTS diagnostics
+        if: ${{ always() && inputs.candidate_ref != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekdb-paired-fts-${{ inputs.source_ref }}-${{ inputs.candidate_ref }}
+          path: ${{ env.DIAGNOSTIC_DIR }}/paired-fts
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Record AI suites not run for invalid paired candidate
+        if: >-
+          ${{ always() && inputs.candidate_ref != '' &&
+          steps.paired_fts.outputs.candidate_ready != 'true' }}
+        shell: bash
+        run: |
+          for phase in ai-function ai-column; do
+            phase_dir="$DIAGNOSTIC_DIR/$phase-phase"
+            mkdir -p "$phase_dir"
+            printf 'ai_function=not_run\nfts=not_run\nai_column=not_run\n' \
+              > "$phase_dir/status.txt"
+            echo "candidate_ready=false" > "$phase_dir/not-run-reason.txt"
+          done
+
       - name: Run AI function mysqltests
         id: diagnostics_ai_function
-        if: ${{ !cancelled() && steps.build_seekdb.outcome == 'success' }}
+        if: >-
+          ${{ !cancelled() && steps.build_seekdb.outcome == 'success' &&
+          (inputs.candidate_ref == '' ||
+          (steps.paired_fts.outcome == 'success' &&
+          steps.paired_fts.outputs.candidate_ready == 'true')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -304,14 +389,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: seekdb-ai-function-diagnostics-${{ inputs.source_ref }}
+          name: seekdb-ai-function-diagnostics-${{ inputs.candidate_ref || inputs.source_ref }}
           path: ${{ env.DIAGNOSTIC_DIR }}/ai-function-phase
           retention-days: 1
           if-no-files-found: error
 
       - name: Run AI column mysqltests
         id: diagnostics_ai_column
-        if: ${{ !cancelled() && steps.build_seekdb.outcome == 'success' }}
+        if: >-
+          ${{ !cancelled() && steps.build_seekdb.outcome == 'success' &&
+          (inputs.candidate_ref == '' ||
+          (steps.paired_fts.outcome == 'success' &&
+          steps.paired_fts.outputs.candidate_ready == 'true')) }}
         continue-on-error: true
         shell: bash
         env:
@@ -339,7 +428,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: seekdb-ai-column-diagnostics-${{ inputs.source_ref }}
+          name: seekdb-ai-column-diagnostics-${{ inputs.candidate_ref || inputs.source_ref }}
           path: ${{ env.DIAGNOSTIC_DIR }}/ai-column-phase
           retention-days: 1
           if-no-files-found: error
@@ -348,6 +437,9 @@ jobs:
         if: >-
           steps.diagnostics_ai_function.outcome == 'failure' ||
           steps.diagnostics_fts.outcome == 'failure' ||
-          steps.diagnostics_ai_column.outcome == 'failure'
+          steps.diagnostics_ai_column.outcome == 'failure' ||
+          steps.paired_fts.outcome == 'failure' ||
+          (inputs.candidate_ref != '' &&
+          steps.paired_fts.outputs.candidate_ready != 'true')
         shell: bash
         run: exit 1
