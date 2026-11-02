@@ -30,27 +30,31 @@ class RuntimeProbeTest(unittest.TestCase):
     def test_peak_above_cap_fails(self):
         self.assertEqual(probe.classify_peak(4, 3), "failed")
 
-    def test_validate_result_rows_accepts_json_string_values(self):
-        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
+    def test_validate_result_rows_accepts_plain_text_values(self):
+        rows = [[str(i), f"reply:probe-{i:03d}"] for i in range(1, probe.ROWS + 1)]
         self.assertEqual(probe.validate_result_rows(rows), (True, None))
 
-    def test_validate_result_rows_rejects_malformed_json(self):
-        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
-        rows[2][1] = '"unterminated'
+    def test_validate_result_rows_rejects_quoted_json_string(self):
+        rows = [[str(i), f"reply:probe-{i:03d}"] for i in range(1, probe.ROWS + 1)]
+        rows[2][1] = '"reply:probe-003"'
         self.assertEqual(probe.validate_result_rows(rows),
-                         (False, {"reason": "invalid_json", "row": 3}))
+                         (False, {"reason": "response_format_or_value_mismatch",
+                                  "row": 3, "expected_format": "plain_text"}))
 
-    def test_validate_result_rows_rejects_raw_unquoted_text(self):
-        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
-        rows[4][1] = "reply:probe-005"
+    def test_validate_result_rows_rejects_null_text(self):
+        rows = [[str(i), f"reply:probe-{i:03d}"] for i in range(1, probe.ROWS + 1)]
+        rows[4][1] = "NULL"
         self.assertEqual(probe.validate_result_rows(rows),
-                         (False, {"reason": "invalid_json", "row": 5}))
+                         (False, {"reason": "response_format_or_value_mismatch",
+                                  "row": 5, "expected_format": "plain_text"}))
 
-    def test_validate_result_rows_rejects_json_null(self):
-        rows = [[str(i), f'"reply:probe-{i:03d}"'] for i in range(1, probe.ROWS + 1)]
-        rows[6][1] = "null"
+    def test_validate_result_rows_rejects_wrong_row_count(self):
+        rows = [[str(i), f"reply:probe-{i:03d}"] for i in range(1, probe.ROWS)]
         self.assertEqual(probe.validate_result_rows(rows),
-                         (False, {"reason": "not_json_string", "row": 7}))
+                         (False, {"reason": "wrong_row_count", "count": 23}))
+
+    def test_probe_server_backlog_exceeds_batch_size(self):
+        self.assertGreater(probe.ProbeHTTPServer.request_queue_size, probe.ROWS)
 
     def test_sql_literal_encodes_untrusted_text(self):
         literal = probe.sql_literal("x'); DROP DATABASE prod; --")

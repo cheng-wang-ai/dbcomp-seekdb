@@ -23,6 +23,10 @@ DB_RE = re.compile(r"^ai_mc_probe_[0-9a-f]{16}$")
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+class ProbeHTTPServer(ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 def sql_literal(value: str) -> str:
     return f"CONVERT(UNHEX('{value.encode('utf-8').hex().upper()}') USING utf8mb4)"
 
@@ -190,14 +194,11 @@ def validate_result_rows(rows: list[list[str]]) -> tuple[bool, dict | None]:
     for index, row in enumerate(rows, 1):
         if len(row) != 2 or row[0] != str(index):
             return False, {"reason": "wrong_row_shape_or_id", "row": index}
-        try:
-            decoded = json.loads(row[1])
-        except (json.JSONDecodeError, TypeError):
-            return False, {"reason": "invalid_json", "row": index}
-        if not isinstance(decoded, str):
-            return False, {"reason": "not_json_string", "row": index}
-        if decoded != f"reply:probe-{index:03d}":
-            return False, {"reason": "wrong_value", "row": index}
+        # call_completion[_vector] uses ObJsonBase::print(buf, 0); the second
+        # argument is is_quoted=false, so SQL returns exact unquoted text.
+        if row[1] != f"reply:probe-{index:03d}":
+            return False, {"reason": "response_format_or_value_mismatch",
+                           "row": index, "expected_format": "plain_text"}
     return True, None
 
 
@@ -223,6 +224,7 @@ def run_batch(client: Client, owned: Owned, tracker: Tracker, cap: int) -> dict:
     return {"status": status, "cap": cap,
             "observed_peak_active_handlers_until_response_ready": stats["peak"],
             "exercised_configured_bound": stats["peak"] == cap,
+            "expected_response_format": "plain_text",
             "request_count": stats["request_count"], "mapping_ok": mapping_ok,
             "mapping_diagnostic": mapping_diagnostic,
             "varied_completion_order": stats["completion_order"] !=
@@ -235,7 +237,7 @@ def execute(args) -> dict:
     validate_owned(owned)
     client = Client(args.obclient.resolve(), args.host, args.port, args.user, args.timeout)
     tracker = Tracker()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(tracker))
+    server = ProbeHTTPServer(("127.0.0.1", 0), handler_for(tracker))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     database_created = model_created = endpoint_created = False
     thread.start()
