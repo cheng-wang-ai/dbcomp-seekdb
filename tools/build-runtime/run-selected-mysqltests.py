@@ -3,6 +3,7 @@
 
 import argparse
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -45,6 +46,7 @@ def main():
     run_case = runner.run_case
     compare_results = runner.files_equal_ignoring_trailing_whitespace
     evidence_context = {"args": None, "case": None, "log_dir": None}
+    metadata_collected = False
 
     def evidence_dir(instance_args, case):
         safe_name = case.name.replace("/", "_").replace("\\", "_")
@@ -109,6 +111,7 @@ def main():
         return cases
 
     def prepare_bounded(instance_args, repo_root, sdb_script, deploy_dir):
+        nonlocal metadata_collected
         runner.destroy_instance(sdb_script, instance_args.base_dir, repo_root)
         start_arguments = [
             "--binary", instance_args.seekdb,
@@ -140,6 +143,42 @@ def main():
             repo_root,
         )
         runner.execute_init_sql(instance_args.obclient, instance_args.host, instance_args.port, deploy_dir)
+        if "ai_function" in args.suite and not metadata_collected:
+            metadata_collected = True
+            metadata_output = instance_args.work_dir / "ai-model-metadata.txt"
+            command = [
+                str(instance_args.obclient),
+                "-h", instance_args.host,
+                "-P", str(instance_args.port),
+                "-uroot",
+                "-A",
+                "-c",
+                "-Doceanbase",
+                "--force",
+            ]
+            sql = "\n".join(
+                (
+                    "DESC oceanbase.DBA_OB_AI_MODELS;",
+                    "SHOW CREATE VIEW oceanbase.DBA_OB_AI_MODELS;",
+                    "DESC oceanbase.__all_ai_model;",
+                    "SELECT model_id, name, type, model_name "
+                    "FROM oceanbase.__all_ai_model LIMIT 5;",
+                )
+            )
+            try:
+                result = subprocess.run(
+                    command,
+                    input=sql,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    timeout=10,
+                    universal_newlines=True,
+                    check=False,
+                )
+                output = "exit={}\n{}".format(result.returncode, result.stdout or "")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                output = "metadata diagnostic failed: {}\n".format(exc)
+            write_tail(output, metadata_output)
 
     runner.discover_cases = discover_selected
     runner.prepare_instance = prepare_bounded
