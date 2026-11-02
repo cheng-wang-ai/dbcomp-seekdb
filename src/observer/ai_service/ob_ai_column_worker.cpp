@@ -363,6 +363,10 @@ int ObAiColumnWorker::process_task_(const ObAiColumnTask &task)
     bool deterministic_failure = false;
     const int eval_ret = evaluate_task_(
         allocator, task, result, is_null, deterministic_failure);
+    if (OB_SUCCESS != eval_ret) {
+      LOG_WARN("AI column evaluation failed", KR(eval_ret), K(task.table_id_),
+          K(task.column_id_), K(task.retry_count_), K(deterministic_failure));
+    }
     if (OB_FAIL(persist_result_(task, lease_owner, eval_ret, result, is_null,
             deterministic_failure))) {
     } else if (OB_FAIL(process_publish_group_(task))) {

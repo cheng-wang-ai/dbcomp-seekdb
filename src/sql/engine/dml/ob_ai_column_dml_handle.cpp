@@ -214,6 +214,16 @@ int build_rowkey(const ObDMLBaseCtDef &ctdef, const bool use_new_row, ObTableMod
       } else {
         ret = sql.append(" IS NULL");
       }
+    } else if (ob_is_integer_type(key.column_type_)) {
+      // Integer datums already serialize as safe decimal SQL literals. Keep
+      // their canonical predicate text without a redundant hex-string cast.
+      ObString plain;
+      if (OB_FAIL(append_escaped_identifier(key.column_name_, sql))) {
+      } else if (OB_FAIL(datum_to_plain_string(*expr, *datum, op, allocator, plain))) {
+      } else if (OB_FAIL(sql.append(" = "))) {
+      } else {
+        ret = sql.append(plain);
+      }
     } else if (ObTimestampType == key.column_type_) {
       char timestamp_buf[32];
       int64_t pos = 0;
