@@ -144,6 +144,7 @@ def main():
             "datafile_size=2G",
             "log_disk_size=2G",
             "cpu_count=2",
+            "syslog_level=WARN",
         ):
             start_arguments.extend(("--parameter", parameter))
         runner.run_sdb(
