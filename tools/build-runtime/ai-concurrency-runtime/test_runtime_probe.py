@@ -390,10 +390,14 @@ class RuntimeProbeTest(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "", "")
             args = SimpleNamespace(base_dir=base, host="127.0.0.1", port=2881,
                                    user="root", obclient=base / "obclient")
-            result = probe.restart_owned_instance(args, lambda _base: next(pids), run)
+            result = probe.restart_owned_instance(
+                args, lambda _base: next(pids), lambda _pid: binary.resolve(), run)
             self.assertEqual({"ok": True, "old_pid": 11, "new_pid": 12}, result)
             self.assertEqual(["stop", "start", "wait-ready"],
                              [command[0][2] for command in commands])
+            self.assertIn("--require-match", commands[0][0])
+            start = commands[1][0]
+            self.assertEqual(str(binary.resolve()), start[start.index("--binary") + 1])
             self.assertTrue(all("destroy" not in command[0] for command in commands))
 
     def test_owned_restart_does_not_stop_when_proof_fails(self):
@@ -405,8 +409,45 @@ class RuntimeProbeTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "proof failed"):
                 probe.restart_owned_instance(
                     args, lambda _base: (_ for _ in ()).throw(RuntimeError("proof failed")),
+                    run_command=lambda *call, **kwargs: calls.append((call, kwargs)))
+            self.assertEqual([], calls)
+
+    def test_owned_restart_rejects_marker_swap_before_stop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            pinned = base / "seekdb-a"
+            swapped = base / "seekdb-b"
+            pinned.write_text("a", encoding="utf-8")
+            swapped.write_text("b", encoding="utf-8")
+            (base / ".sdb-instance").write_text(
+                "seekdb-instance-v1\n{}\n".format(swapped), encoding="utf-8")
+            calls = []
+            args = SimpleNamespace(base_dir=base, host="127.0.0.1", port=2881,
+                                   user="root", obclient=base / "obclient")
+            with self.assertRaisesRegex(RuntimeError, "marker changed"):
+                probe.restart_owned_instance(
+                    args, lambda _base: 11, lambda _pid: pinned.resolve(),
                     lambda *call, **kwargs: calls.append((call, kwargs)))
             self.assertEqual([], calls)
+
+    def test_owned_restart_rejects_new_process_with_different_executable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            pinned = base / "seekdb-a"
+            other = base / "seekdb-b"
+            pinned.write_text("a", encoding="utf-8")
+            other.write_text("b", encoding="utf-8")
+            (base / ".sdb-instance").write_text(
+                "seekdb-instance-v1\n{}\n".format(pinned), encoding="utf-8")
+            pids = iter((11, 12))
+            exes = iter((pinned.resolve(), other.resolve()))
+            args = SimpleNamespace(base_dir=base, host="127.0.0.1", port=2881,
+                                   user="root", obclient=base / "obclient")
+            with self.assertRaisesRegex(RuntimeError, "pinned binary"):
+                probe.restart_owned_instance(
+                    args, lambda _base: next(pids), lambda _pid: next(exes),
+                    lambda command, **kwargs: subprocess.CompletedProcess(
+                        command, 0, "", ""))
 
     def test_vector_update_regression_fails_closed_on_cleanup_and_unsafe_database(self):
         report = probe.run_vector_update_regression(

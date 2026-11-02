@@ -426,7 +426,8 @@ def run_vector_update_regression(client: Client, database: str, restart=None) ->
     return report
 
 
-def restart_owned_instance(args, read_pid=None, run_command=subprocess.run) -> dict:
+def restart_owned_instance(args, read_pid=None, read_exe=None,
+                           run_command=subprocess.run) -> dict:
     if args.host not in LOCAL_HOSTS or args.user != "root" or args.base_dir.is_symlink():
         raise RuntimeError("owned restart requires loopback root and a non-symlink base-dir")
     base_dir = args.base_dir.resolve(strict=True)
@@ -439,13 +440,21 @@ def restart_owned_instance(args, read_pid=None, run_command=subprocess.run) -> d
         spec.loader.exec_module(diagnostics)
         read_pid = diagnostics.read_owned_pid
     old_pid = read_pid(base_dir)
-    marker = (base_dir / ".sdb-instance").read_text(encoding="utf-8").splitlines()
+    if read_exe is None:
+        read_exe = lambda pid: Path(os.readlink(f"/proc/{pid}/exe")).resolve(strict=True)
+    binary = read_exe(old_pid)
+    marker_path = base_dir / ".sdb-instance"
+    if marker_path.is_symlink():
+        raise RuntimeError("owned instance marker must not be a symbolic link")
+    marker = marker_path.read_text(encoding="utf-8").splitlines()
     if len(marker) != 2 or marker[0] != "seekdb-instance-v1":
         raise RuntimeError("invalid owned instance marker")
-    binary = Path(marker[1]).resolve(strict=True)
+    if Path(marker[1]).resolve(strict=True) != binary:
+        raise RuntimeError("owned instance marker changed after process proof")
     common = {"text": True, "capture_output": True, "check": False, "timeout": 180}
     commands = [
-        [sys.executable, str(sdb), "stop", "--base-dir", str(base_dir)],
+        [sys.executable, str(sdb), "stop", "--base-dir", str(base_dir),
+         "--require-match"],
         [sys.executable, str(sdb), "start", "--binary", str(binary), "--base-dir",
          str(base_dir), "--port", str(args.port), "--log-level", "WDIAG",
          "--parameter", "memory_budget=2G", "--parameter", "datafile_size=2G",
@@ -462,6 +471,8 @@ def restart_owned_instance(args, read_pid=None, run_command=subprocess.run) -> d
     new_pid = read_pid(base_dir)
     if new_pid == old_pid:
         raise RuntimeError("owned instance did not acquire a new pid")
+    if read_exe(new_pid) != binary:
+        raise RuntimeError("restarted process executable does not match pinned binary")
     return {"ok": True, "old_pid": old_pid, "new_pid": new_pid}
 
 

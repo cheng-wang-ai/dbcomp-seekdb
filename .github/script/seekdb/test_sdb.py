@@ -67,6 +67,14 @@ class StartLogLevelTest(unittest.TestCase):
                 ]
             )
 
+    def test_stop_parser_requires_explicit_strict_match(self):
+        parser = sdb.create_parser()
+        default = parser.parse_args(["stop", "--base-dir", "/tmp/instance"])
+        strict = parser.parse_args(
+            ["stop", "--base-dir", "/tmp/instance", "--require-match"])
+        self.assertFalse(default.require_match)
+        self.assertTrue(strict.require_match)
+
 
 if __name__ == "__main__":
     unittest.main()

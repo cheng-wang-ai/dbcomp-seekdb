@@ -545,6 +545,11 @@ def create_parser():
 
     stop = subparsers.add_parser("stop", help="stop seekdb using its pid file")
     stop.add_argument("--base-dir", required=True, help="seekdb base directory")
+    stop.add_argument(
+        "--require-match",
+        action="store_true",
+        help="fail instead of discarding a live pid that does not match the instance",
+    )
     stop.set_defaults(handler=command_stop)
 
     destroy = subparsers.add_parser(
