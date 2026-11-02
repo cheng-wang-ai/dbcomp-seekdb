@@ -20,6 +20,8 @@ AI_CONCURRENCY_TIMEOUT = 180
 AI_CONCURRENCY_FAILURE = 5
 WATCHDOG_DELAY = 120
 WATCHDOG_STOP_TIMEOUT = 3
+# LOG_WARN uses level 4, named WDIAG in the runtime string table; WARN is level 1.
+AI_DIAGNOSTIC_LOG_LEVEL = "WDIAG"
 
 
 def copy_tail(source, destination):
@@ -612,7 +614,8 @@ def main():
             "--port", instance_args.port,
         ]
         start_sdb_script = sdb_script
-        if "ai_function" in args.suite or "ai_column" in args.suite:
+        is_ai_suite = "ai_function" in args.suite or "ai_column" in args.suite
+        if is_ai_suite:
             start_sdb_script = (
                 Path(__file__).resolve().parents[2]
                 / ".github" / "script" / "seekdb" / "sdb.py"
@@ -623,13 +626,13 @@ def main():
                         start_sdb_script
                     )
                 )
-            start_arguments.extend(("--log-level", "WARN"))
+            start_arguments.extend(("--log-level", AI_DIAGNOSTIC_LOG_LEVEL))
         for parameter in (
             "memory_budget=2G",
             "datafile_size=2G",
             "log_disk_size=2G",
             "cpu_count=2",
-            "syslog_level=WARN",
+            "syslog_level={}".format(AI_DIAGNOSTIC_LOG_LEVEL if is_ai_suite else "WARN"),
             "enable_async_syslog=false",
         ):
             start_arguments.extend(("--parameter", parameter))

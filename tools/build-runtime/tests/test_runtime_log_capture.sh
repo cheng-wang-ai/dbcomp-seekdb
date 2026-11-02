@@ -59,12 +59,13 @@ grep -q 'comm=OB_PLOG' "$evidence/process-threads.txt"
 grep -q 'target=log/seekdb.log' "$evidence/process-log-fds.txt"
 ! grep -q 'external\|secret' "$evidence/process-log-fds.txt"
 grep -q 'enable_async_syslog=false' "$test_root/work-fail/start-arguments.txt"
-grep -q 'syslog_level=WARN' "$test_root/work-fail/start-arguments.txt"
+grep -q 'syslog_level=WDIAG' "$test_root/work-fail/start-arguments.txt"
 grep -q '^--log-level$' "$test_root/work-fail/start-arguments.txt"
-grep -q '^WARN$' "$test_root/work-fail/start-arguments.txt"
+grep -q '^WDIAG$' "$test_root/work-fail/start-arguments.txt"
 grep -q '/\.github/script/seekdb/sdb.py$' "$test_root/work-fail/start-sdb-script.txt"
 test "$(cat "$test_root/work-non-ai/start-sdb-script.txt")" = fake-sdb.py
 ! grep -q '^--log-level$' "$test_root/work-non-ai/start-arguments.txt"
+grep -q 'syslog_level=WARN' "$test_root/work-non-ai/start-arguments.txt"
 python3 - "$test_root/work-fail/current-case.json" \
   "$test_root/work-interrupt/current-case.json" <<'PY'
 import json
