@@ -44,12 +44,15 @@ class VisibilityClient:
 
 class VectorRegressionClient:
     def __init__(self, duplicate_code=1062, wrong_ann=False, empty_null_ann=False,
-                 cleanup_ok=True):
+                 wrong_delete_rollback=False, empty_delete_ann=False, cleanup_ok=True):
         self.sql = []
         self.duplicate_code = duplicate_code
         self.wrong_ann = wrong_ann
         self.empty_null_ann = empty_null_ann
+        self.wrong_delete_rollback = wrong_delete_rollback
+        self.empty_delete_ann = empty_delete_ann
         self.cleanup_ok = cleanup_ok
+        self.deleted = False
 
     def run(self, sql, *, check=True):
         self.sql.append((sql, check))
@@ -57,10 +60,20 @@ class VectorRegressionClient:
             return {"ok": False, "rows": [], "returncode": 1,
                     "error": f"ERROR {self.duplicate_code} (23000): duplicate"}
         if sql.startswith("START TRANSACTION"):
+            if "DELETE FROM" in sql:
+                return {"ok": True, "rows": ([['1'], ['1'], ['3'], ['0'], ['3']]
+                                                if self.wrong_delete_rollback else
+                                                [["1"], ["1"], ["3"], ["1"], ["2"]])}
             return {"ok": True, "rows": [["1"], ["1"], ["2"]]}
+        if sql.startswith("DELETE FROM"):
+            self.deleted = True
+            return {"ok": True, "rows": []}
+        if sql.startswith("SELECT COUNT(*)=0"):
+            return {"ok": True, "rows": [["1"]]}
         if sql.startswith("SELECT id FROM"):
             if "l2_distance(v,[0,0,0,0])" in sql and "LIMIT 3" in sql:
-                return {"ok": True, "rows": [] if self.empty_null_ann else [["1"], ["3"]]}
+                empty = self.empty_null_ann or (self.deleted and self.empty_delete_ann)
+                return {"ok": True, "rows": [] if empty else [["1"], ["3"]]}
             return {"ok": True, "rows": [["3" if self.wrong_ann else "2"]]}
         if sql.startswith("SELECT v=") or sql.startswith("SELECT v IS NULL"):
             return {"ok": True, "rows": [["1"]]}
@@ -268,16 +281,22 @@ class RuntimeProbeTest(unittest.TestCase):
         report = probe.run_vector_update_regression(
             client, "ai_mc_probe_0123456789abcdef")
         self.assertEqual("passed", report["status"])
-        self.assertEqual(["vector_30", "vector_5", "null", "vector_1"],
+        self.assertEqual(["vector_30", "vector_5", "null", "vector_1", "delete"],
                          [stage["name"] for stage in report["stages"]])
         self.assertTrue(all(stage["passed"] for stage in report["stages"]))
         self.assertTrue(report["rollback_restored"])
         self.assertTrue(report["duplicate_primary_key_1062"])
+        self.assertTrue(report["delete_rollback_restored"])
+        delete_stage = next(stage for stage in report["stages"] if stage["name"] == "delete")
+        self.assertTrue(delete_stage["passed"])
+        self.assertEqual([["1"], ["3"]], delete_stage["ann_rows"])
         combined = "\n".join(sql for sql, _ in client.sql)
         self.assertIn("CREATE VECTOR INDEX idx_vector_regression", combined)
         self.assertIn("SET v=NULL WHERE id=2", combined)
         self.assertIn("START TRANSACTION", combined)
         self.assertIn("ROLLBACK", combined)
+        self.assertLess(combined.index("VALUES(2,'[2,0,0,0]')"),
+                        combined.index("DELETE FROM"))
         self.assertNotIn("CAST(v AS CHAR)", combined)
 
     def test_vector_update_regression_requires_exact_1062_and_ann_results(self):
@@ -299,6 +318,23 @@ class RuntimeProbeTest(unittest.TestCase):
                           if stage["name"] == "null")
         self.assertFalse(null_stage["passed"])
         self.assertEqual([], null_stage["ann_rows"])
+
+    def test_vector_update_regression_rejects_delete_ann_loss_and_rollback_loss(self):
+        empty_delete = probe.run_vector_update_regression(
+            VectorRegressionClient(empty_delete_ann=True),
+            "ai_mc_probe_0123456789abcdef")
+        rollback_lost = probe.run_vector_update_regression(
+            VectorRegressionClient(wrong_delete_rollback=True),
+            "ai_mc_probe_0123456789abcdef")
+        self.assertEqual("failed", empty_delete["status"])
+        delete_stage = next(stage for stage in empty_delete["stages"]
+                            if stage["name"] == "delete")
+        self.assertFalse(delete_stage["passed"])
+        self.assertEqual([], delete_stage["ann_rows"])
+        self.assertEqual("failed", rollback_lost["status"])
+        self.assertFalse(rollback_lost["delete_rollback_restored"])
+        self.assertEqual([["1"], ["1"], ["3"], ["0"], ["3"]],
+                         rollback_lost["delete_rollback_rows"])
 
     def test_vector_update_regression_fails_closed_on_cleanup_and_unsafe_database(self):
         report = probe.run_vector_update_regression(

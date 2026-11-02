@@ -285,7 +285,8 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
         raise ValueError("unsafe probe database name")
     table = f"{sql_identifier(database)}.{sql_identifier('vector_update_regression')}"
     report = {"status": "failed", "stages": [], "duplicate_primary_key_1062": False,
-              "rollback_restored": False, "cleanup": False}
+              "rollback_restored": False, "delete_rollback_restored": False,
+              "cleanup": False}
 
     def stage(name: str, update: str, value_check: str, ann_sql: str,
               expected_ann: list[list[str]]) -> bool:
@@ -350,8 +351,27 @@ def run_vector_update_regression(client: Client, database: str) -> dict:
             not duplicate.get("ok")
             and re.search(r"\bERROR\s+1062\b", duplicate.get("error", "")) is not None)
         report["duplicate_error"] = duplicate.get("error", "")[:300]
+        delete_rollback = client.run(
+            f"START TRANSACTION;DELETE FROM {table} WHERE id=2;"
+            f"SELECT COUNT(*)=0 FROM {table} WHERE id=2;"
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3;ROLLBACK;"
+            f"SELECT v=[1,0,0,0] FROM {table} WHERE id=2;"
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[1,0,0,0]) APPROXIMATE LIMIT 1", check=False)
+        report["delete_rollback_rows"] = delete_rollback.get("rows", [])
+        report["delete_rollback_restored"] = (
+            delete_rollback.get("ok")
+            and delete_rollback.get("rows") == [["1"], ["1"], ["3"], ["1"], ["2"]])
+        delete_ok = stage(
+            "delete", f"DELETE FROM {table} WHERE id=2",
+            f"SELECT COUNT(*)=0 FROM {table} WHERE id=2",
+            f"SELECT id FROM {table} WHERE v IS NOT NULL "
+            "ORDER BY l2_distance(v,[0,0,0,0]) APPROXIMATE LIMIT 3",
+            [["1"], ["3"]])
         if (stages_ok and report["rollback_restored"]
-                and report["duplicate_primary_key_1062"]):
+                and report["duplicate_primary_key_1062"]
+                and report["delete_rollback_restored"] and delete_ok):
             report["status"] = "passed"
     except Exception as exc:
         report["error"] = str(exc)[:300]
