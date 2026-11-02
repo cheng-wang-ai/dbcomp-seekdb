@@ -112,6 +112,33 @@ def process_result(proc: subprocess.Popen[str], timeout: int) -> dict[str, Any]:
     return result
 
 
+def reap_owned_process(proc: subprocess.Popen[str], timeout: float = 5.0) -> dict[str, Any]:
+    """Terminate and reap only the child created by this probe."""
+    terminated = False
+    killed = False
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            terminated = True
+        try:
+            proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            killed = True
+            proc.communicate()
+        return {"reaped": True, "terminated": terminated, "killed": killed}
+    except Exception as exc:
+        return {"reaped": False, "terminated": terminated, "killed": killed,
+                "error_type": type(exc).__name__, "message": str(exc)[:300]}
+
+
+class ConcurrentFtsProbeError(RuntimeError):
+    def __init__(self, original: Exception, child_cleanup: dict[str, Any]) -> None:
+        super().__init__(str(original))
+        self.original = original
+        self.child_cleanup = child_cleanup
+
+
 VALUES = [
     (1, ""), (2, "a"), (3, "A"), (4, "á"), (5, "a\u0301"),
     (6, "abc"), (7, "abc "), (8, "abc  "), (9, "数据库"),
@@ -407,49 +434,64 @@ def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any
     create_concurrent_fts_seed(client, db)
     ddl = client.start(
         f"ALTER TABLE `{db}`.concurrent_docs ADD FULLTEXT INDEX fti_concurrent(body) WITH PARSER ik")
-    visible = False
-    deadline = time.monotonic() + 3.0
-    while ddl.poll() is None and time.monotonic() < deadline:
-        if ddl_visible(client, "concurrent_docs"):
-            visible = True
-            break
-        time.sleep(0.05)
-    actions = [
-        ("insert", f"INSERT INTO `{db}`.concurrent_docs VALUES "
-                   "(900001,'insertedmarker concurrentmarker alpha')"),
-        ("update", f"UPDATE `{db}`.concurrent_docs SET body="
-                   "'updatedmarker concurrentmarker beta' WHERE id=1"),
-        ("delete", f"DELETE FROM `{db}`.concurrent_docs WHERE id=2"),
-    ]
-    action_reports = []
-    completed_while_ddl_running = False
-    for name, sql in actions:
-        running_before = ddl.poll() is None
-        outcome = comparable_outcome(client.run(sql, check=False))
-        running_after = ddl.poll() is None
-        completed_while_ddl_running |= outcome["ok"] and running_after
-        action_reports.append({"name": name, "running_before": running_before,
-                               "running_after": running_after, "outcome": outcome})
-    ddl_result = comparable_outcome(process_result(ddl, timeout))
-    queries = {term: concurrent_fts_query(client, db, term) for term in
-               ("concurrentmarker", "insertedmarker", "updatedmarker", "deletemarker")}
-    expected = {
-        "concurrentmarker": ["1", "900001"], "insertedmarker": ["900001"],
-        "updatedmarker": ["1"], "deletemarker": [],
-    }
-    actual = {term: sorted((row[0] for row in outcome.get("rows", [])), key=int)
-              if outcome["ok"] else None
-              for term, outcome in queries.items()}
-    final_ids_match = actual == expected
-    overlap = visible and completed_while_ddl_running
-    return {"ddl_processlist_observed": visible,
-            "dml_completed_while_ddl_running": completed_while_ddl_running,
-            "overlap_observed": overlap, "ddl": ddl_result, "actions": action_reports,
-            "queries": queries, "expected_ids": expected, "actual_ids": actual,
-            "final_ids_match": final_ids_match,
-            "mvcc_evidence": overlap and ddl_result["ok"] and final_ids_match,
-            "passed": ddl_result["ok"] and all(a["outcome"]["ok"] for a in action_reports)
-                      and final_ids_match}
+    reaped = False
+    original_error: Exception | None = None
+    child_cleanup: dict[str, Any] = {"reaped": False, "reason": "not attempted"}
+    try:
+        visible = False
+        deadline = time.monotonic() + 3.0
+        while ddl.poll() is None and time.monotonic() < deadline:
+            if ddl_visible(client, "concurrent_docs"):
+                visible = True
+                break
+            time.sleep(0.05)
+        actions = [
+            ("insert", f"INSERT INTO `{db}`.concurrent_docs VALUES "
+                       "(900001,'insertedmarker concurrentmarker alpha')"),
+            ("update", f"UPDATE `{db}`.concurrent_docs SET body="
+                       "'updatedmarker concurrentmarker beta' WHERE id=1"),
+            ("delete", f"DELETE FROM `{db}`.concurrent_docs WHERE id=2"),
+        ]
+        action_reports = []
+        completed_while_ddl_running = False
+        for name, sql in actions:
+            running_before = ddl.poll() is None
+            outcome = comparable_outcome(client.run(sql, check=False))
+            running_after = ddl.poll() is None
+            completed_while_ddl_running |= outcome["ok"] and running_after
+            action_reports.append({"name": name, "running_before": running_before,
+                                   "running_after": running_after, "outcome": outcome})
+        ddl_result = comparable_outcome(process_result(ddl, timeout))
+        reaped = True
+        child_cleanup = {"reaped": True, "terminated": False, "killed": False,
+                         "reason": "normal process_result"}
+        queries = {term: concurrent_fts_query(client, db, term) for term in
+                   ("concurrentmarker", "insertedmarker", "updatedmarker", "deletemarker")}
+        expected = {
+            "concurrentmarker": ["1", "900001"], "insertedmarker": ["900001"],
+            "updatedmarker": ["1"], "deletemarker": [],
+        }
+        actual = {term: sorted((row[0] for row in outcome.get("rows", [])), key=int)
+                  if outcome["ok"] else None
+                  for term, outcome in queries.items()}
+        final_ids_match = actual == expected
+        overlap = visible and completed_while_ddl_running
+        return {"ddl_processlist_observed": visible,
+                "dml_completed_while_ddl_running": completed_while_ddl_running,
+                "overlap_observed": overlap, "ddl": ddl_result, "actions": action_reports,
+                "queries": queries, "expected_ids": expected, "actual_ids": actual,
+                "final_ids_match": final_ids_match, "child_cleanup": child_cleanup,
+                "mvcc_evidence": overlap and ddl_result["ok"] and final_ids_match,
+                "passed": ddl_result["ok"] and all(a["outcome"]["ok"] for a in action_reports)
+                          and final_ids_match}
+    except Exception as exc:
+        original_error = exc
+    finally:
+        if not reaped:
+            child_cleanup = reap_owned_process(ddl)
+    if original_error is not None:
+        raise ConcurrentFtsProbeError(original_error, child_cleanup) from original_error
+    raise RuntimeError("concurrent FTS probe ended without a result")
 
 
 def create_owned_database(client: Client, db: str, marker: str) -> None:
@@ -518,7 +560,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     client = Client(args.obclient.resolve(), args.host, args.port, args.user, args.timeout)
     owned = False
     saved_parameters: dict[str, str] | None = None
-    parameters_changed = False
+    parameter_mutation_attempted = False
     exit_code = 1
     try:
         client.run("SELECT 1")
@@ -541,10 +583,12 @@ def main(argv: Iterable[str] | None = None) -> int:
             report["extended_parameters_before"] = saved
             if saved.get("ok"):
                 saved_parameters = saved["values"]
+                # Any accepted, timed-out, or partially failed ALTER is ambiguous. Restore
+                # the saved values unconditionally after dispatch is attempted.
+                parameter_mutation_attempted = True
                 changed = set_parameters(client, {"_sort_area_size": "2M",
                                                   "workarea_size_policy": "MANUAL"})
                 report["extended_parameters_set"] = changed
-                parameters_changed = changed.get("alter_issued", False)
                 if changed.get("ok", False):
                     report["spill"] = spill_probe(client, db)
                 else:
@@ -569,10 +613,14 @@ def main(argv: Iterable[str] | None = None) -> int:
                      for result in stage.values())
         report["status"] = "passed" if ordering_ok and invalid_ok and fts_ok and extended_ok else "failed"
         exit_code = 0 if report["status"] == "passed" else 2
+    except ConcurrentFtsProbeError as exc:
+        report["fatal_error"] = {"type": type(exc.original).__name__,
+                                 "message": str(exc.original)[:500]}
+        report["concurrent_fts_child_cleanup"] = exc.child_cleanup
     except Exception as exc:
         report["fatal_error"] = {"type": type(exc).__name__, "message": str(exc)[:500]}
     finally:
-        if args.extended and saved_parameters is not None and parameters_changed:
+        if args.extended and saved_parameters is not None and parameter_mutation_attempted:
             try:
                 report["extended_parameters_restore"] = set_parameters(client, saved_parameters)
             except Exception as exc:  # Preserve cleanup/output after a failed global restore attempt.
@@ -580,7 +628,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                     "ok": False, "error_type": type(exc).__name__, "message": str(exc)[:300]}
         elif args.extended:
             report["extended_parameters_restore"] = {
-                "ok": not parameters_changed,
+                "ok": not parameter_mutation_attempted,
                 "reason": "no confirmed parameter change required restoration",
             }
         try:

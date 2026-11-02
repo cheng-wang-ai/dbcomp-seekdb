@@ -1,5 +1,8 @@
 import importlib.util
+import json
 import pathlib
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -26,6 +29,37 @@ class RecordingClient:
     def run(self, sql, check=True):
         self.sql.append(sql)
         return {"ok": True, "returncode": 0, "rows": []}
+
+
+class RunningChild:
+    def __init__(self):
+        self.terminated = False
+        self.killed = False
+        self.reaped = False
+
+    def poll(self):
+        return 0 if self.reaped else None
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.killed = True
+
+    def communicate(self, timeout=None):
+        self.reaped = True
+        return "", ""
+
+
+class RaisingDmlClient:
+    def __init__(self, child):
+        self.child = child
+
+    def start(self, _sql):
+        return self.child
+
+    def run(self, _sql, check=True):
+        raise subprocess.TimeoutExpired("dml", 1)
 
 
 class ProbeTests(unittest.TestCase):
@@ -128,6 +162,46 @@ class ProbeTests(unittest.TestCase):
         ]}
         report = probe.read_parameters(FakeClient([result]))
         self.assertFalse(report["ok"])
+
+    def test_parameter_timeout_after_dispatch_still_attempts_restore(self):
+        client = RecordingClient()
+        saved = {"_sort_area_size": "32M", "workarea_size_policy": "AUTO"}
+        ordering = {"equal": True}
+        fts = {"initial": {"term": {"ok": True}}}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = pathlib.Path(temp_dir) / "report.json"
+            args = ["--obclient", "/missing/obclient", "--port", "10100",
+                    "--label", "candidate", "--output", str(output), "--extended"]
+            with mock.patch.object(probe, "Client", return_value=client), \
+                 mock.patch.object(probe, "create_owned_database"), \
+                 mock.patch.object(probe, "setup"), \
+                 mock.patch.object(probe, "compare_paths", return_value=ordering), \
+                 mock.patch.object(probe, "explain_activation", return_value={}), \
+                 mock.patch.object(probe, "invalid_utf8_probe", return_value={"equal": True}), \
+                 mock.patch.object(probe, "fts_probe", return_value=fts), \
+                 mock.patch.object(probe, "read_parameters",
+                                   return_value={"ok": True, "values": saved}), \
+                 mock.patch.object(probe, "set_parameters", side_effect=[
+                     subprocess.TimeoutExpired("alter", 1), {"ok": True}]) as setter, \
+                 mock.patch.object(probe, "cleanup_owned", return_value={"dropped": True}):
+                exit_code = probe.main(args)
+            report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(setter.call_count, 2)
+        self.assertEqual(setter.call_args_list[1].args[1], saved)
+        self.assertEqual(report["status"], "failed")
+        self.assertNotEqual(exit_code, 0)
+
+    def test_dml_timeout_terminates_and_reaps_owned_ddl_child(self):
+        child = RunningChild()
+        client = RaisingDmlClient(child)
+        with mock.patch.object(probe, "create_concurrent_fts_seed"), \
+             mock.patch.object(probe, "ddl_visible", return_value=True):
+            with self.assertRaises(probe.ConcurrentFtsProbeError) as raised:
+                probe.concurrent_fts_probe(client, "safe", 1)
+        self.assertIsInstance(raised.exception.original, subprocess.TimeoutExpired)
+        self.assertTrue(child.terminated)
+        self.assertTrue(child.reaped)
+        self.assertTrue(raised.exception.child_cleanup["reaped"])
 
 
 if __name__ == "__main__":
