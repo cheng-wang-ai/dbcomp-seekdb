@@ -231,6 +231,40 @@ def run_batch(client: Client, owned: Owned, tracker: Tracker, cap: int) -> dict:
             [f"probe-{i:03d}" for i in range(1, ROWS + 1)]}
 
 
+def run_nested_transaction_regression(client: Client, database: str) -> list[int]:
+    if not DB_RE.fullmatch(database):
+        raise ValueError("unsafe probe database name")
+    parent = "fk_parent"
+    child = "fk_child"
+    sql = (
+        f"USE `{database}`;"
+        f"CREATE TABLE {parent}(id INT PRIMARY KEY);"
+        f"CREATE TABLE {child}(id INT PRIMARY KEY,parent_id INT,"
+        f"CONSTRAINT fk_probe_parent FOREIGN KEY(parent_id) REFERENCES {parent}(id) "
+        "ON UPDATE CASCADE ON DELETE CASCADE);"
+        f"INSERT INTO {parent} VALUES(1),(2);"
+        f"INSERT INTO {child} VALUES(10,1),(20,2);"
+        "START TRANSACTION;"
+        f"UPDATE {parent} SET id=3 WHERE id=1;"
+        f"SELECT parent_id FROM {child} WHERE id=10;"
+        "ROLLBACK;"
+        f"SELECT parent_id FROM {child} WHERE id=10;"
+        "START TRANSACTION;"
+        f"DELETE FROM {parent} WHERE id=2;"
+        f"SELECT COUNT(*) FROM {child} WHERE id=20;"
+        "COMMIT;"
+        f"SELECT COUNT(*) FROM {child} WHERE id=20;"
+        f"SELECT COUNT(*) FROM {parent} WHERE id=2"
+    )
+    rows = client.run(sql)["rows"]
+    if len(rows) != 5 or any(len(row) != 1 for row in rows):
+        raise RuntimeError("nested transaction regression returned an unexpected shape")
+    try:
+        return [int(row[0]) for row in rows]
+    except ValueError as exc:
+        raise RuntimeError("nested transaction regression returned a non-integer") from exc
+
+
 def execute(args) -> dict:
     token = secrets.token_hex(8)
     owned = Owned(f"ai_mc_probe_{token}", f"aimc_{token}", f"aiep_{token}", token)
@@ -241,7 +275,8 @@ def execute(args) -> dict:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     database_created = model_created = endpoint_created = False
     thread.start()
-    report = {"status": "failed", "rows": ROWS, "limits": [1, 1024]}
+    report = {"status": "failed", "rows": ROWS, "limits": [1, 1024],
+              "nested_transaction_regression": None}
     try:
         client.run(f"CREATE DATABASE `{owned.database}`")
         marker_sql = (f"CREATE TABLE `{owned.database}`.probe_marker(token VARCHAR(16));"
@@ -270,9 +305,13 @@ def execute(args) -> dict:
         invalid = {str(value): not alter_cap(client, owned.endpoint, value)["ok"]
                    for value in (0, 1025, "8")}
         preserved = read_cap(client, owned.endpoint) == 7
+        nested = run_nested_transaction_regression(client, owned.database)
+        nested_ok = nested == [3, 1, 0, 0, 0]
         report.update({"batches": [cap3, cap7], "invalid_rejected": invalid,
-                       "invalid_preserved_7": preserved})
-        if any(batch["status"] == "failed" for batch in (cap3, cap7)) or not all(invalid.values()) or not preserved:
+                       "invalid_preserved_7": preserved,
+                       "nested_transaction_regression": nested})
+        if (any(batch["status"] == "failed" for batch in (cap3, cap7))
+                or not all(invalid.values()) or not preserved or not nested_ok):
             report["status"] = "failed"
         elif any(batch["status"] == "inconclusive" for batch in (cap3, cap7)):
             report["status"] = "inconclusive"
