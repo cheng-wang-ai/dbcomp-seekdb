@@ -173,16 +173,56 @@ class RuntimeProbeTest(unittest.TestCase):
     def test_companion_cleanup_rejects_stale_ai_metadata_after_drop(self):
         class StaleMetadataClient(FakeClient):
             def run(self, sql, *, check=True):
+                if sql.startswith("SET @dbcomp_prev_rb"):
+                    self.cleanup_sql = sql
+                    return {"ok": True, "rows": [["1"]]}
                 if sql.startswith("SELECT COUNT(*) FROM oceanbase.__all_ai_column"):
                     return {"ok": True, "rows": [["1"]]}
                 return super().run(sql, check=check)
 
+        client = StaleMetadataClient()
         result = probe.cleanup_companion_visibility(
-            StaleMetadataClient(),
+            client,
             probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
                         "aiep_0123456789abcdef", "0123456789abcdef"), 500024)
         self.assertTrue(result["drop_table"])
+        self.assertTrue(result["session_recyclebin_restored"])
         self.assertFalse(result["metadata_absent"])
+        self.assertIn("SET SESSION recyclebin=OFF", client.cleanup_sql)
+        self.assertNotIn("GLOBAL", client.cleanup_sql)
+
+    def test_companion_cleanup_rejects_session_restore_mismatch(self):
+        class RestoreMismatchClient(FakeClient):
+            def run(self, sql, *, check=True):
+                if sql.startswith("SET @dbcomp_prev_rb"):
+                    return {"ok": True, "rows": [["0"]]}
+                if sql.startswith("SELECT COUNT(*) FROM oceanbase.__all_ai_column"):
+                    return {"ok": True, "rows": [["0"]]}
+                return super().run(sql, check=check)
+
+        result = probe.cleanup_companion_visibility(
+            RestoreMismatchClient(),
+            probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                        "aiep_0123456789abcdef", "0123456789abcdef"), 500024)
+        self.assertTrue(result["drop_table"])
+        self.assertFalse(result["session_recyclebin_restored"])
+        self.assertTrue(result["metadata_absent"])
+
+    def test_companion_cleanup_rejects_drop_failure(self):
+        class DropFailureClient(FakeClient):
+            def run(self, sql, *, check=True):
+                if sql.startswith("SET @dbcomp_prev_rb"):
+                    return {"ok": False, "rows": [], "error": "drop failed"}
+                if sql.startswith("SELECT COUNT(*) FROM oceanbase.__all_ai_column"):
+                    return {"ok": True, "rows": [["0"]]}
+                return super().run(sql, check=check)
+
+        result = probe.cleanup_companion_visibility(
+            DropFailureClient(),
+            probe.Owned("ai_mc_probe_0123456789abcdef", "aimc_0123456789abcdef",
+                        "aiep_0123456789abcdef", "0123456789abcdef"), 500024)
+        self.assertFalse(result["drop_table"])
+        self.assertFalse(result["session_recyclebin_restored"])
 
 
 if __name__ == "__main__":

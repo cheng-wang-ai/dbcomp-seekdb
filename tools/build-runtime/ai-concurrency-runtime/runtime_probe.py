@@ -325,8 +325,12 @@ def cleanup_companion_visibility(client: Client, owned: Owned, table_id) -> dict
     validate_owned(owned)
     try:
         dropped = client.run(
+            "SET @dbcomp_prev_rb=@@SESSION.recyclebin;"
+            "SET SESSION recyclebin=OFF;"
             f"DROP TABLE IF EXISTS {sql_identifier(owned.database)}."
-            f"{sql_identifier('companion_visibility')}", check=False)
+            f"{sql_identifier('companion_visibility')};"
+            "SET SESSION recyclebin=@dbcomp_prev_rb;"
+            "SELECT @@SESSION.recyclebin=@dbcomp_prev_rb", check=False)
         verified = ({"ok": False, "rows": []} if not isinstance(table_id, int) or table_id <= 0
                     else client.run("SELECT COUNT(*) FROM oceanbase.__all_ai_column "
                                     f"WHERE table_id={table_id}", check=False))
@@ -334,6 +338,7 @@ def cleanup_companion_visibility(client: Client, owned: Owned, table_id) -> dict
         dropped = {"ok": False}
         verified = {"ok": False, "rows": []}
     return {"drop_table": bool(dropped.get("ok")),
+            "session_recyclebin_restored": dropped.get("rows") == [["1"]],
             "metadata_absent": verified.get("ok") and verified.get("rows") == [["0"]]}
 
 
