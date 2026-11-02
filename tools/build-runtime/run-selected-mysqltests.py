@@ -3,6 +3,8 @@
 
 import argparse
 import importlib.util
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +22,15 @@ def copy_tail(source, destination):
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(content)
+
+
+def copy_open_tail(stream, destination):
+    stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, stream.tell() - MAX_EVIDENCE_BYTES))
+    content = stream.read(MAX_EVIDENCE_BYTES)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(content)
+    return len(content)
 
 
 def write_tail(text, destination):
@@ -45,7 +56,9 @@ def main():
     discover_cases = runner.discover_cases
     run_case = runner.run_case
     compare_results = runner.files_equal_ignoring_trailing_whitespace
+    destroy_instance = runner.destroy_instance
     evidence_context = {"args": None, "case": None, "log_dir": None}
+    pending_post_stop = {"capture": None}
     metadata_collected = False
 
     def evidence_dir(instance_args, case):
@@ -71,6 +84,90 @@ def main():
         if candidates:
             newest = max(candidates, key=lambda path: path.stat().st_mtime_ns)
             copy_tail(newest, destination / "startup.log")
+
+    def schedule_post_stop_capture(instance_args, destination):
+        if pending_post_stop["capture"] is None:
+            pending_post_stop["capture"] = (instance_args.base_dir, destination)
+
+    def open_instance_logs(base_dir):
+        base_dir = base_dir.resolve()
+        log_dir = base_dir / "log"
+        candidates = (
+            ("main", log_dir / "seekdb.log", "seekdb.log"),
+            ("warning", log_dir / "seekdb.log.wf", "seekdb.log.wf"),
+            ("console", log_dir / "console.log", "console.log"),
+        )
+        opened = []
+        manifest = []
+        seen = set()
+        for family, path, output_name in candidates:
+            stream = None
+            try:
+                resolved = path.resolve(strict=True)
+                relative = resolved.relative_to(base_dir)
+                stream = resolved.open("rb")
+                file_stat = os.fstat(stream.fileno())
+                identity = (file_stat.st_dev, file_stat.st_ino)
+                if not stat.S_ISREG(file_stat.st_mode):
+                    stream.close()
+                    manifest.append("{} skipped:not-regular".format(family))
+                elif identity in seen:
+                    stream.close()
+                    manifest.append("{} skipped:duplicate-inode".format(family))
+                else:
+                    seen.add(identity)
+                    opened.append((family, relative, output_name, stream))
+            except (OSError, RuntimeError, ValueError) as exc:
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+                manifest.append("{} unavailable:{}".format(family, type(exc).__name__))
+        return opened[:4], manifest
+
+    def capture_after_stop(opened, manifest, destination):
+        output_dir = destination / "post_stop_logs"
+        for family, relative, output_name, stream in opened:
+            try:
+                byte_count = copy_open_tail(stream, output_dir / output_name)
+                manifest.append(
+                    "{} captured:{} bytes={} source={}".format(
+                        family, output_name, byte_count, relative
+                    )
+                )
+            except OSError as exc:
+                manifest.append("{} capture-failed:{}".format(family, type(exc).__name__))
+            finally:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "manifest.txt").write_text(
+                "\n".join(manifest) + "\n", encoding="utf-8"
+            )
+        except OSError:
+            pass
+
+    def destroy_with_post_stop_capture(*destroy_args, **destroy_kwargs):
+        pending = pending_post_stop["capture"]
+        pending_post_stop["capture"] = None
+        opened = []
+        manifest = []
+        destination = None
+        if pending is not None:
+            base_dir, destination = pending
+            try:
+                opened, manifest = open_instance_logs(base_dir)
+            except OSError as exc:
+                manifest.append("capture setup failed:{}".format(type(exc).__name__))
+        try:
+            return destroy_instance(*destroy_args, **destroy_kwargs)
+        finally:
+            if destination is not None:
+                capture_after_stop(opened, manifest, destination)
 
     def compare_with_snapshot(expected_path, actual_path):
         equal = compare_results(expected_path, actual_path)
@@ -100,6 +197,7 @@ def main():
                 destination = evidence_dir(instance_args, case) / "first_nonzero"
                 if not destination.exists():
                     destination.mkdir(parents=True)
+                    schedule_post_stop_capture(instance_args, destination)
                     write_tail(output, destination / "stdout.log")
                     snapshot_reject(instance_args, case, log_dir, destination)
                     snapshot_startup_log(instance_args, destination)
@@ -109,6 +207,7 @@ def main():
             try:
                 if not destination.exists():
                     destination.mkdir(parents=True)
+                    schedule_post_stop_capture(instance_args, destination)
                     (destination / "current-case.txt").write_text(
                         "case={}\nexception={}\n".format(
                             case.name, type(exc).__name__
@@ -206,6 +305,7 @@ def main():
     runner.prepare_instance = prepare_bounded
     runner.files_equal_ignoring_trailing_whitespace = compare_with_snapshot
     runner.run_case = run_case_with_evidence
+    runner.destroy_instance = destroy_with_post_stop_capture
     return runner.main(runner_args)
 
 
