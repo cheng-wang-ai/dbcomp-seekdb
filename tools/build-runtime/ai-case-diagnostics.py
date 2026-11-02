@@ -32,7 +32,7 @@ CASE_DIAGNOSTICS = {
     },
     "ai_column.ai_column_vector_index": {
         "database": "ai_column_p0_vector", "table": "docs", "port": 19123,
-        "row_sql": ("SELECT id,emb IS NULL,LEFT(CAST(emb AS CHAR),4096) "
+        "row_sql": ("SELECT id,emb IS NULL,emb "
                     "FROM ai_column_p0_vector.docs ORDER BY id LIMIT 32"),
     },
 }
