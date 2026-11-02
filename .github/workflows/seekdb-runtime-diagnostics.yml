@@ -41,6 +41,8 @@ jobs:
           echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
           echo "CCACHE_MAXSIZE=2G" >> "$GITHUB_ENV"
           echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPRESS=1" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPRESSLEVEL=1" >> "$GITHUB_ENV"
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be an exact 40-character commit" >&2
             exit 2
@@ -73,6 +75,40 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git wget curl rpm rpm2cpio cpio make \
             build-essential binutils m4 libtool-bin libncurses5 python3 libaio1 zstd
+
+      - name: Best-effort prepare exact-kernel perf
+        if: inputs.profile_fts
+        shell: bash
+        run: |
+          set -u
+          mkdir -p "$DIAGNOSTIC_DIR"
+          perf_environment="$DIAGNOSTIC_DIR/perf-environment.txt"
+          {
+            uname -a
+            command -v perf || true
+          } > "$perf_environment" 2>&1
+          if perf --version >> "$perf_environment" 2>&1; then
+            echo "perf_status=available_preinstalled" >> "$perf_environment"
+            exit 0
+          fi
+
+          kernel_tools="linux-tools-$(uname -r)"
+          echo "requested_package=$kernel_tools" >> "$perf_environment"
+          if apt-cache show "$kernel_tools" >/dev/null 2>&1; then
+            if sudo apt-get install -y --no-install-recommends "$kernel_tools" \
+                >> "$perf_environment" 2>&1; then
+              echo "package_install=success" >> "$perf_environment"
+            else
+              echo "package_install=failed" >> "$perf_environment"
+            fi
+          else
+            echo "package_install=unavailable_exact_kernel_package" >> "$perf_environment"
+          fi
+          if perf --version >> "$perf_environment" 2>&1; then
+            echo "perf_status=available_after_install" >> "$perf_environment"
+          else
+            echo "perf_status=unavailable" >> "$perf_environment"
+          fi
 
       - name: Install repository-pinned Rust
         uses: ./.github/actions/setup-rust
