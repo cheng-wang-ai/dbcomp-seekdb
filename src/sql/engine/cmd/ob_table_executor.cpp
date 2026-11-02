@@ -829,6 +829,7 @@ int execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
     ObIInnerSQLConnection *connection = NULL;
     bool owns_connection = false;
     bool nested = false;
+    const bool has_outer_stmt = session->has_start_stmt();
     bool old_check_priv = false;
     bool changed_check_priv = false;
     ObSQLSessionInfo::StmtSavedValue saved_session;
@@ -849,9 +850,14 @@ int execute(ObExecContext &ctx, ObAlterTableStmt &stmt)
     if (OB_FAIL(ret)) {
     } else if (OB_ISNULL(connection = as_inner_sql_connection(session->get_inner_conn()))) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (OB_FAIL(connection->begin_nested_session(saved_session, saved_connection, true))) {
+    } else if (has_outer_stmt
+               && OB_FAIL(connection->begin_nested_session(
+                   saved_session, saved_connection, true))) {
     } else {
-      nested = true;
+      // ALTER commands do not enter the plan statement lifecycle, so their
+      // session has no outer statement state to save.  In that case the
+      // generated UPDATE owns its normal start/end-statement lifecycle.
+      nested = has_outer_stmt;
       old_check_priv = connection->is_check_priv();
       connection->set_check_priv(true);
       changed_check_priv = true;
