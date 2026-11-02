@@ -427,16 +427,31 @@ int ObAlterTableResolver::resolve_action_list(const ParseNode &node)
         }
         //deal with add column, alter column, drop column, change column, modify column
         case T_ALTER_COLUMN_OPTION: {
-            const bool is_retry_ai_column = 1 == action_node->num_child_
+            const ParseNode *retry_node = nullptr;
+            if (1 == action_node->num_child_
                 && OB_NOT_NULL(action_node->children_)
-                && OB_NOT_NULL(action_node->children_[0])
-                && T_COLUMN_ALTER == action_node->children_[0]->type_
-                && 0x41 == action_node->children_[0]->int16_values_[0];
+                && OB_NOT_NULL(action_node->children_[0])) {
+              const ParseNode *option_node = action_node->children_[0];
+              if (T_COLUMN_ALTER == option_node->type_
+                  && 0x41 == option_node->int16_values_[0]) {
+                retry_node = option_node;
+              } else if (T_ALTER_COLUMN_OPTION == option_node->type_
+                         && 1 == option_node->num_child_
+                         && OB_NOT_NULL(option_node->children_)
+                         && OB_NOT_NULL(option_node->children_[0])
+                         && T_COLUMN_ALTER == option_node->children_[0]->type_
+                         && 0x41 == option_node->children_[0]->int16_values_[0]) {
+                // The RETRY production is an alter_column_option itself, then
+                // alter_table_action wraps it in another option node.
+                retry_node = option_node->children_[0];
+              }
+            }
+            const bool is_retry_ai_column = OB_NOT_NULL(retry_node);
             if (is_retry_ai_column) {
               if (1 != node.num_child_) {
                 ret = OB_NOT_SUPPORTED;
                 LOG_USER_ERROR(OB_NOT_SUPPORTED, "RETRY AI COLUMN with other ALTER actions");
-              } else if (OB_FAIL(resolve_retry_ai_column(*action_node->children_[0]))) {
+              } else if (OB_FAIL(resolve_retry_ai_column(*retry_node))) {
               }
               break;
             }
