@@ -3373,7 +3373,14 @@ bool ObSQLUtils::is_iter_uncommitted_row(ObExecContext *cur_ctx)
 
 bool ObSQLUtils::is_nested_sql(ObExecContext *cur_ctx)
 {
-  return is_pl_nested_sql(cur_ctx) || is_fk_nested_sql(cur_ctx) || is_online_stat_gathering_nested_sql(cur_ctx);
+  // Generic inner SQL under begin_nested_session shares its caller's statement
+  // state, so its end_stmt must not close that outer statement.
+  const bool is_generic_nested_session = OB_NOT_NULL(cur_ctx)
+      && OB_NOT_NULL(cur_ctx->get_parent_ctx())
+      && OB_NOT_NULL(cur_ctx->get_my_session())
+      && cur_ctx->get_my_session()->is_nested_session();
+  return is_pl_nested_sql(cur_ctx) || is_fk_nested_sql(cur_ctx)
+      || is_online_stat_gathering_nested_sql(cur_ctx) || is_generic_nested_session;
 }
 
 //bind current execute context to my session,
