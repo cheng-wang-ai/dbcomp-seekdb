@@ -2991,6 +2991,14 @@ int ObLSTabletService::insert_tablet_rows(
   int ret = OB_SUCCESS;
   ObRelativeTable &table = run_ctx.relative_table_;
   const int64_t row_count = rows_info.get_rowkey_cnt();
+  if (run_ctx.dml_param_.table_param_->get_data_table().is_vector_delta_buffer()) {
+    // The plugin has consumed the I/D operation. Store its keyed state with
+    // put semantics so another operation on the same VID can replace it.
+    for (int64_t i = 0; i < row_count; ++i) {
+      rows_info.rows_[i].row_flag_.set_flag(ObDmlFlag::DF_UPDATE);
+    }
+    return put_tablet_rows(tablet_handle, run_ctx, rows_info);
+  }
   const bool check_exists = !table.is_storage_index_table() || table.is_unique_index() ||
       run_ctx.store_ctx_.mvcc_acc_ctx_.write_flag_.is_update_pk_dop();
 
