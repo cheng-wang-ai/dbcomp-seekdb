@@ -243,6 +243,13 @@ trap cleanup EXIT
 cd "$repo_root"
 git rev-parse HEAD > "$output_dir/commit.txt"
 "$binary" -V > "$output_dir/version.txt" 2>&1
+if [[ "$diagnostic_phase" == "ai-function" || "$diagnostic_phase" == "ai-column" ]]; then
+  if LC_ALL=C grep -aFq 'DBCOMP_AI_DIAG' "$binary"; then
+    echo 'direct_ai_diagnostics=present' > "$output_dir/ai-diag-marker.txt"
+  else
+    echo 'direct_ai_diagnostics=absent' > "$output_dir/ai-diag-marker.txt"
+  fi
+fi
 
 ai_function_status="not_run"
 fts_status="not_run"

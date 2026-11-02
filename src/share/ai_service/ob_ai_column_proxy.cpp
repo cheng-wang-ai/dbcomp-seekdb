@@ -42,9 +42,14 @@ const char *const AI_COLUMN_TASK_TNAME = "oceanbase.__all_ai_column_task";
 void print_write_diag(const char *kind, const int ret, const int64_t affected_rows,
     const bool allow_zero)
 {
-  std::fprintf(stderr, "DBCOMP_AI_DIAG stage=proxy_write kind=%s ret=%d affected_rows=%lld allow_zero=%d logger_level=%d\n",
+  std::fprintf(stderr, "DBCOMP_AI_DIAG stage=proxy_write kind=%s ret=%d affected_rows=%lld allow_zero=%d logger_level=%d share_level=%d sql_eng_level=%d thread_level=%d has_thread_map=%d need_share_warn=%d\n",
       kind, ret, static_cast<long long>(affected_rows), static_cast<int>(allow_zero),
-      static_cast<int>(OB_LOGGER.get_log_level()));
+      static_cast<int>(OB_LOGGER.get_log_level()),
+      static_cast<int>(OB_LOGGER.get_log_level(OB_LOG_ROOT::M_SHARE)),
+      static_cast<int>(OB_LOGGER.get_log_level(OB_LOG_ROOT::M_SQL, OB_LOG_SQL::M_ENG)),
+      static_cast<int>(ObThreadLogLevelUtils::get_level()),
+      static_cast<int>(nullptr != ObThreadLogLevelUtils::get()),
+      static_cast<int>(OB_LOGGER.need_to_print(OB_LOG_ROOT::M_SHARE, OB_LOG_LEVEL_WARN)));
   std::fflush(stderr);
 }
 

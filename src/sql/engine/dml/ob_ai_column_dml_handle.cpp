@@ -30,9 +30,14 @@ namespace
 void print_flush_diag(const char *stage, const int ret, const int64_t delete_count,
     const int64_t task_count, const int64_t task_index = -1)
 {
-  std::fprintf(stderr, "DBCOMP_AI_DIAG stage=%s ret=%d delete_count=%lld task_count=%lld task_index=%lld logger_level=%d\n",
+  std::fprintf(stderr, "DBCOMP_AI_DIAG stage=%s ret=%d delete_count=%lld task_count=%lld task_index=%lld logger_level=%d share_level=%d sql_eng_level=%d thread_level=%d has_thread_map=%d need_share_warn=%d\n",
       stage, ret, static_cast<long long>(delete_count), static_cast<long long>(task_count),
-      static_cast<long long>(task_index), static_cast<int>(OB_LOGGER.get_log_level()));
+      static_cast<long long>(task_index), static_cast<int>(OB_LOGGER.get_log_level()),
+      static_cast<int>(OB_LOGGER.get_log_level(OB_LOG_ROOT::M_SHARE)),
+      static_cast<int>(OB_LOGGER.get_log_level(OB_LOG_ROOT::M_SQL, OB_LOG_SQL::M_ENG)),
+      static_cast<int>(ObThreadLogLevelUtils::get_level()),
+      static_cast<int>(nullptr != ObThreadLogLevelUtils::get()),
+      static_cast<int>(OB_LOGGER.need_to_print(OB_LOG_ROOT::M_SHARE, OB_LOG_LEVEL_WARN)));
   std::fflush(stderr);
 }
 
