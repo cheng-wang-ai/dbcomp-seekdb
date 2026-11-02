@@ -46,11 +46,13 @@ class VisibilityClient:
 
 
 class VectorRegressionClient:
-    def __init__(self, duplicate_code=1062, wrong_ann=False, empty_null_ann=False,
+    def __init__(self, primary_duplicate_code=1062, unique_duplicate_code=1062,
+                 wrong_ann=False, empty_null_ann=False,
                  wrong_delete_rollback=False, empty_delete_ann=False,
                  wrong_recovery=False, cleanup_ok=True):
         self.sql = []
-        self.duplicate_code = duplicate_code
+        self.primary_duplicate_code = primary_duplicate_code
+        self.unique_duplicate_code = unique_duplicate_code
         self.wrong_ann = wrong_ann
         self.empty_null_ann = empty_null_ann
         self.wrong_delete_rollback = wrong_delete_rollback
@@ -61,9 +63,12 @@ class VectorRegressionClient:
 
     def run(self, sql, *, check=True):
         self.sql.append((sql, check))
+        if sql.startswith("INSERT INTO") and "VALUES(5,50,'[2,0,0,0]')" in sql:
+            return {"ok": False, "rows": [], "returncode": 1,
+                    "error": f"ERROR {self.primary_duplicate_code} (23000): duplicate"}
         if sql.startswith("INSERT INTO") and "VALUES(6,20,'[2,0,0,0]')" in sql:
             return {"ok": False, "rows": [], "returncode": 1,
-                    "error": f"ERROR {self.duplicate_code} (23000): duplicate"}
+                    "error": f"ERROR {self.unique_duplicate_code} (23000): duplicate"}
         if sql.startswith("START TRANSACTION"):
             if "DELETE FROM" in sql:
                 return {"ok": True, "rows": ([['1'], ['1'], ['4'], ['3'], ['0'], ['3']]
@@ -314,20 +319,17 @@ class RuntimeProbeTest(unittest.TestCase):
         self.assertIn("ROLLBACK", combined)
         self.assertLess(combined.index("VALUES(6,20,'[2,0,0,0]')"),
                         combined.index("DELETE FROM"))
+        self.assertLess(combined.index("VALUES(5,50,'[2,0,0,0]')"),
+                        combined.index("VALUES(6,20,'[2,0,0,0]')"))
         self.assertNotIn("CAST(v AS CHAR)", combined)
 
     def test_vector_update_regression_requires_exact_1062_and_ann_results(self):
-        wrong_duplicate = probe.run_vector_update_regression(
-            VectorRegressionClient(duplicate_code=4016),
-            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         wrong_ann = probe.run_vector_update_regression(
             VectorRegressionClient(wrong_ann=True),
             "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
         empty_null_ann = probe.run_vector_update_regression(
             VectorRegressionClient(empty_null_ann=True),
             "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
-        self.assertEqual("failed", wrong_duplicate["status"])
-        self.assertFalse(wrong_duplicate["duplicate_primary_key_1062"])
         self.assertEqual("failed", wrong_ann["status"])
         self.assertTrue(any(not stage["passed"] for stage in wrong_ann["stages"]))
         self.assertEqual("failed", empty_null_ann["status"])
@@ -335,6 +337,20 @@ class RuntimeProbeTest(unittest.TestCase):
                           if stage["name"] == "null")
         self.assertFalse(null_stage["passed"])
         self.assertEqual([], null_stage["ann_rows"])
+
+    def test_vector_update_regression_requires_both_primary_and_unique_1062(self):
+        wrong_primary = probe.run_vector_update_regression(
+            VectorRegressionClient(primary_duplicate_code=4016),
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
+        wrong_unique = probe.run_vector_update_regression(
+            VectorRegressionClient(unique_duplicate_code=4016),
+            "ai_mc_probe_0123456789abcdef", lambda: {"ok": True})
+        self.assertEqual("failed", wrong_primary["status"])
+        self.assertFalse(wrong_primary["duplicate_primary_key_1062"])
+        self.assertTrue(wrong_primary["duplicate_unique_key_1062"])
+        self.assertEqual("failed", wrong_unique["status"])
+        self.assertTrue(wrong_unique["duplicate_primary_key_1062"])
+        self.assertFalse(wrong_unique["duplicate_unique_key_1062"])
 
     def test_vector_update_regression_rejects_delete_ann_loss_and_rollback_loss(self):
         empty_delete = probe.run_vector_update_regression(

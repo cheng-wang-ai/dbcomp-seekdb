@@ -362,13 +362,20 @@ def run_vector_update_regression(client: Client, database: str, restart=None) ->
         report["primary_key_update_rows"] = key_update.get("rows", [])
         report["primary_key_update"] = (
             key_update.get("ok") and key_update.get("rows") == [["1"], ["1"], ["5"]])
-        duplicate = client.run(
+        duplicate_primary = client.run(
+            f"INSERT INTO {table} VALUES(5,50,'[2,0,0,0]')", check=False)
+        duplicate_unique = client.run(
             f"INSERT INTO {table} VALUES(6,20,'[2,0,0,0]')", check=False)
         report["duplicate_primary_key_1062"] = (
-            not duplicate.get("ok")
-            and re.search(r"\bERROR\s+1062\b", duplicate.get("error", "")) is not None)
-        report["duplicate_unique_key_1062"] = report["duplicate_primary_key_1062"]
-        report["duplicate_error"] = duplicate.get("error", "")[:300]
+            not duplicate_primary.get("ok")
+            and re.search(r"\bERROR\s+1062\b",
+                          duplicate_primary.get("error", "")) is not None)
+        report["duplicate_unique_key_1062"] = (
+            not duplicate_unique.get("ok")
+            and re.search(r"\bERROR\s+1062\b",
+                          duplicate_unique.get("error", "")) is not None)
+        report["duplicate_primary_error"] = duplicate_primary.get("error", "")[:300]
+        report["duplicate_unique_error"] = duplicate_unique.get("error", "")[:300]
         delete_rollback = client.run(
             f"START TRANSACTION;DELETE FROM {table} WHERE id=5;"
             f"SELECT COUNT(*)=0 FROM {table} WHERE id=5;"
@@ -401,6 +408,7 @@ def run_vector_update_regression(client: Client, database: str, restart=None) ->
             and recovery.get("rows") == [["1"], ["1"], ["4"], ["3"]])
         if (stages_ok and report["rollback_restored"]
                 and report["primary_key_update"]
+                and report["duplicate_primary_key_1062"]
                 and report["duplicate_unique_key_1062"]
                 and report["delete_rollback_restored"] and delete_ok
                 and report["recovery_restored"]):
