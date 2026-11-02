@@ -5,6 +5,8 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 paired="$script_dir/run-paired-fts.sh"
 comparator="$script_dir/compare-paired-fts.py"
+grep -Fq -- '--output "$output_dir/fts-correctness.json" --timeout 180 --extended' \
+  "$script_dir/run-seekdb-diagnostics.sh"
 fixture_root="$(mktemp -d /tmp/paired-fts-fixture.XXXXXX)"
 trap 'rm -rf "$fixture_root"' EXIT
 repo="$fixture_root/repo"
@@ -125,11 +127,15 @@ REPORT
 echo fixture > "$destination/fts-console.log"
 cat > "$destination/fts-correctness.json" <<JSON
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "label": "${FTS_CORRECTNESS_LABEL}",
   "seed": "fts-sort-correctness-v1",
   "status": "passed",
+  "extended": true,
   "cleanup": {"dropped": true},
+  "extended_parameters_before": {"ok": true, "values": {"_sort_area_size": "32M", "workarea_size_policy": "AUTO"}},
+  "extended_parameters_set": {"ok": true, "alter_issued": true, "effective": true},
+  "extended_parameters_restore": {"ok": true, "alter_issued": true, "effective": true},
   "ordering": {
     "utf8mb4_general_ci": {"legacy": {"ok": true, "rows": [["1"]]}, "encoded": {"ok": true, "rows": [["1"]]}, "equal": true},
     "utf8mb4_bin": {"legacy": {"ok": true, "rows": [["1"]]}, "encoded": {"ok": true, "rows": [["1"]]}, "equal": true}
@@ -139,6 +145,28 @@ cat > "$destination/fts-correctness.json" <<JSON
     "initial": {"database": {"ok": true, "rows": [["1", "1.0"]]}},
     "post_update": {"database": {"ok": true, "rows": [["6", "1.2"]]}},
     "post_delete": {"repeated": {"ok": true, "rows": [["3", "0.7"]]}}
+  },
+  "spill": {
+    "data": {"rows": 3000, "bytes": 40000000, "at_least_32_mib": true},
+    "legacy": {"ordering": {"ok": true, "count": 3000, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "workarea": {"available": true, "spill_observed": true, "changed": [{"onepass_delta": 1, "multipass_delta": 0}]}},
+    "encoded": {"ordering": {"ok": true, "count": 3000, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "workarea": {"available": true, "spill_observed": true, "changed": [{"onepass_delta": 1, "multipass_delta": 0}]}},
+    "ordering_equal": true,
+    "spill_observed": true,
+    "both_paths_spilled": true,
+    "passed": true
+  },
+  "concurrent_fts": {
+    "passed": true,
+    "queries": {
+      "concurrentmarker": {"ok": true, "rows": [["1", "2.0"], ["900001", "1.0"]]},
+      "insertedmarker": {"ok": true, "rows": [["900001", "1.5"]]},
+      "updatedmarker": {"ok": true, "rows": [["1", "1.25"]]},
+      "deletemarker": {"ok": true, "rows": []}
+    },
+    "expected_ids": {"concurrentmarker": ["1", "900001"], "insertedmarker": ["900001"], "updatedmarker": ["1"], "deletemarker": []},
+    "actual_ids": {"concurrentmarker": ["1", "900001"], "insertedmarker": ["900001"], "updatedmarker": ["1"], "deletemarker": []},
+    "final_ids_match": true,
+    "mvcc_evidence": true
   }
 }
 JSON

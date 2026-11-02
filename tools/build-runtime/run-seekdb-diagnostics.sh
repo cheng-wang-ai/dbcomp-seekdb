@@ -327,10 +327,10 @@ if [[ "$run_fts" == "1" \
     run_profiled_fts
   fi
   if [[ "$run_fts_correctness" == "1" ]]; then
-    python3 "$script_dir/fts-sort-correctness.py" \
+    python3 "$script_dir/fts-sort-correctness/fts_sort_correctness.py" \
       --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
       --label "${FTS_CORRECTNESS_LABEL:-$(git rev-parse --short=12 HEAD)}" \
-      --output "$output_dir/fts-correctness.json"
+      --output "$output_dir/fts-correctness.json" --timeout 180 --extended
   fi
   fts_status=0
   write_status

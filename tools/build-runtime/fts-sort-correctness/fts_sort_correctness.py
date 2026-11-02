@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+"""Small, dependency-free correctness probe for seekdb encoded VARCHAR sorting.
+
+Run this against a CI-owned server after timing measurements and before teardown.
+The probe creates and removes only its own randomly named database.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Iterable
+
+
+DB_PREFIX = "fts_sort_probe_"
+DB_RE = re.compile(r"^fts_sort_probe_[0-9a-f]{16}$")
+# Do not include "newsort": EXPLAIN may echo the hint text, which is not proof.
+PLAN_MARKERS = ("encode_sortkey", "encoded sort")
+
+
+def sql_hex(value: str) -> str:
+    return value.encode("utf-8").hex().upper()
+
+
+def make_database_name(token: str) -> str:
+    name = DB_PREFIX + token
+    if not DB_RE.fullmatch(name):
+        raise ValueError("unsafe probe database name")
+    return name
+
+
+def normalize_error(stderr: str) -> dict[str, Any]:
+    text = " ".join(stderr.strip().split())
+    code_match = re.search(r"ERROR\s+([0-9]+)", text, re.IGNORECASE)
+    # Avoid machine paths and unstable line prefixes in cross-run output.
+    message = re.sub(r"^.*?ERROR\s+[0-9]+(?:\s*\([^)]*\))?:?\s*", "", text,
+                     flags=re.IGNORECASE)
+    return {
+        "code": int(code_match.group(1)) if code_match else None,
+        "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
+        "message_excerpt": message[:240],
+    }
+
+
+def rows(stdout: str) -> list[list[str]]:
+    if not stdout:
+        return []
+    return [line.split("\t") for line in stdout.rstrip("\n").splitlines()]
+
+
+class Client:
+    def __init__(self, executable: Path, host: str, port: int, user: str,
+                 timeout: int) -> None:
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("probe only permits a localhost server")
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            raise ValueError(f"obclient is not executable: {executable}")
+        self.command = [
+            str(executable), f"-h{host}", f"-P{port}", f"-u{user}",
+            "-N", "-s", "-A", "--default-character-set=utf8mb4",
+        ]
+        self.timeout = timeout
+
+    def start(self, sql: str) -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            self.command + ["-e", sql], text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def run(self, sql: str, *, check: bool = True) -> dict[str, Any]:
+        proc = subprocess.run(
+            self.command + ["-e", sql], text=True, capture_output=True,
+            timeout=self.timeout, check=False,
+        )
+        result = {
+            "ok": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "rows": rows(proc.stdout),
+        }
+        if proc.returncode:
+            result["error"] = normalize_error(proc.stderr)
+            if check:
+                raise RuntimeError(json.dumps(result["error"], ensure_ascii=False))
+        return result
+
+
+def process_result(proc: subprocess.Popen[str], timeout: int) -> dict[str, Any]:
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+        return {"ok": False, "returncode": proc.returncode, "rows": rows(stdout),
+                "error": {"code": None, "message_sha256": "timeout",
+                          "message_excerpt": "obclient timed out"}}
+    result = {"ok": proc.returncode == 0, "returncode": proc.returncode,
+              "rows": rows(stdout)}
+    if proc.returncode:
+        result["error"] = normalize_error(stderr)
+    return result
+
+
+VALUES = [
+    (1, ""), (2, "a"), (3, "A"), (4, "á"), (5, "a\u0301"),
+    (6, "abc"), (7, "abc "), (8, "abc  "), (9, "数据库"),
+    (10, "數據庫"), (11, "OceanBase"), (12, "oceanbase"),
+    (13, "emoji🙂"), (14, "emoji🙃"),
+    (15, "prefix_" + "x" * 240 + "a"),
+    (16, "prefix_" + "x" * 240 + "b"),
+    (17, "nul\x00inside"), (18, "ß"), (19, "ss"),
+]
+
+
+def insert_values_sql(db: str) -> str:
+    encoded = [f"({ident},CONVERT(UNHEX('{sql_hex(value)}') USING utf8mb4))"
+               for ident, value in VALUES]
+    encoded.append("(20,NULL)")
+    return f"INSERT INTO `{db}`.sort_values(id,val) VALUES " + ",".join(encoded)
+
+
+def hint(enabled: bool) -> str:
+    return "true" if enabled else "false"
+
+
+def order_sql(db: str, table: str, enabled: bool) -> str:
+    return (f"SELECT /*+ opt_param('enable_newsort','{hint(enabled)}') */ id "
+            f"FROM `{db}`.`{table}` ORDER BY val ASC,id ASC")
+
+
+def explain_sql(db: str, table: str, enabled: bool) -> str:
+    return "EXPLAIN " + order_sql(db, table, enabled)
+
+
+def comparable_outcome(result: dict[str, Any]) -> dict[str, Any]:
+    if result["ok"]:
+        return {"ok": True, "rows": result["rows"]}
+    return {"ok": False, "error": result["error"]}
+
+
+def compare_paths(client: Client, db: str, table: str) -> dict[str, Any]:
+    legacy = client.run(order_sql(db, table, False), check=False)
+    encoded = client.run(order_sql(db, table, True), check=False)
+    left, right = comparable_outcome(legacy), comparable_outcome(encoded)
+    return {"legacy": left, "encoded": right, "equal": left == right}
+
+
+def explain_activation(client: Client, db: str, table: str) -> dict[str, Any]:
+    report: dict[str, Any] = {}
+    for enabled in (False, True):
+        label = hint(enabled)
+        result = client.run(explain_sql(db, table, enabled), check=False)
+        text = "\n".join("\t".join(row) for row in result["rows"]).lower()
+        observed = [marker for marker in PLAN_MARKERS if marker in text]
+        report[label] = {
+            "ok": result["ok"], "activation": "observed" if observed else "not_observed",
+            "markers": observed, "plan_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        }
+        if not result["ok"]:
+            report[label]["error"] = result["error"]
+    report["note"] = "hint presence alone is not evidence of encoded-sort activation"
+    return report
+
+
+def invalid_utf8_probe(client: Client) -> dict[str, Any]:
+    outcomes = {}
+    for enabled in (False, True):
+        sql = ("SELECT /*+ opt_param('enable_newsort','%s') */ HEX(v) FROM "
+               "(SELECT CONVERT(UNHEX('FFFE') USING utf8mb4) v) t ORDER BY v" %
+               hint(enabled))
+        outcomes[hint(enabled)] = comparable_outcome(client.run(sql, check=False))
+    outcomes["equal"] = outcomes["false"] == outcomes["true"]
+    outcomes["interpretation"] = (
+        "matching SQL rejection/result only; this does not prove runtime NULL fallback"
+    )
+    return outcomes
+
+
+FTS_DOCS = [
+    (1, "OceanBase database performance audit 全文索引"),
+    (2, "oceanbase DATABASE performance audit 全文索引"),
+    (3, "数据库 稳定 性能 tokenizer repeated repeated"),
+    (4, "database stable search repeated"),
+    (5, "组合字符 cafe\u0301 café search"),
+    (6, "unrelated document"),
+]
+
+
+def fts_insert_sql(db: str) -> str:
+    values = ",".join(
+        f"({ident},CONVERT(UNHEX('{sql_hex(text)}') USING utf8mb4))"
+        for ident, text in FTS_DOCS
+    )
+    return f"INSERT INTO `{db}`.docs(id,body) VALUES {values}"
+
+
+def fts_query(client: Client, db: str, term: str) -> dict[str, Any]:
+    term_hex = sql_hex(term)
+    score_expr = "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4))" % term_hex
+    sql = (
+        "SELECT id,CAST(MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4)) "
+        "AS CHAR) score FROM `%s`.docs WHERE MATCH(body) AGAINST(CONVERT(UNHEX('%s') "
+        "USING utf8mb4)) ORDER BY %s DESC,id ASC" % (term_hex, db, term_hex, score_expr)
+    )
+    return comparable_outcome(client.run(sql, check=False))
+
+
+def fts_probe(client: Client, db: str) -> dict[str, Any]:
+    client.run(fts_insert_sql(db))
+    client.run(f"ALTER TABLE `{db}`.docs ADD FULLTEXT INDEX fti_body(body) WITH PARSER ik")
+    stages: dict[str, Any] = {
+        "initial": {term: fts_query(client, db, term)
+                    for term in ("database", "全文索引", "repeated", "café")}
+    }
+    client.run(f"UPDATE `{db}`.docs SET body='database updated search' WHERE id=6")
+    stages["post_update"] = {term: fts_query(client, db, term)
+                             for term in ("database", "unrelated")}
+    client.run(f"DELETE FROM `{db}`.docs WHERE id=4")
+    stages["post_delete"] = {term: fts_query(client, db, term)
+                             for term in ("database", "repeated")}
+    return stages
+
+
+PARAMETERS = ("_sort_area_size", "workarea_size_policy")
+
+
+def read_parameters(client: Client) -> dict[str, Any]:
+    names = ",".join(f"'{name}'" for name in PARAMETERS)
+    result = client.run(
+        "SELECT name,value FROM oceanbase.__all_virtual_tenant_parameter_stat "
+        f"WHERE name IN ({names}) ORDER BY name,zone", check=False)
+    if not result["ok"]:
+        return {"ok": False, "error": result["error"]}
+    values: dict[str, set[str]] = {name: set() for name in PARAMETERS}
+    for row in result["rows"]:
+        if len(row) == 2 and row[0] in values:
+            values[row[0]].add(row[1])
+    unique = {name: next(iter(items)) for name, items in values.items() if len(items) == 1}
+    return {"ok": len(unique) == len(PARAMETERS), "values": unique,
+            "reason": None if len(unique) == len(PARAMETERS) else "missing or non-uniform values"}
+
+
+def safe_parameter_value(value: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z0-9_.+\-]+", value))
+
+
+def wait_parameters(client: Client, expected: dict[str, str], seconds: float = 10.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        current = read_parameters(client)
+        if current.get("ok") and current["values"] == expected:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def set_parameters(client: Client, values: dict[str, str]) -> dict[str, Any]:
+    if set(values) != set(PARAMETERS) or not all(safe_parameter_value(v) for v in values.values()):
+        return {"ok": False, "reason": "unsafe or incomplete parameter values"}
+    sql = "ALTER SYSTEM SET " + ",".join(f"{name}='{values[name]}'" for name in PARAMETERS)
+    changed = client.run(sql, check=False)
+    if not changed["ok"]:
+        return {"ok": False, "alter_issued": False, "error": changed["error"]}
+    effective = wait_parameters(client, values)
+    return {"ok": effective, "alter_issued": True, "effective": effective,
+            **({} if effective else {"reason": "parameter change not observed before timeout"})}
+
+
+def create_spill_data(client: Client, db: str, row_count: int = 3000) -> dict[str, Any]:
+    client.run(
+        f"CREATE TABLE `{db}`.spill_values(id INT PRIMARY KEY,val VARCHAR(16000)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+    batch = 200
+    for start in range(1, row_count + 1, batch):
+        end = min(start + batch, row_count + 1)
+        values = ",".join(
+            "(%d,CONCAT(REPEAT('common-prefix-共同-',600),SHA2(CONCAT('fts-spill-v1-',%d),256)))"
+            % (ident, ident) for ident in range(start, end))
+        client.run(f"INSERT INTO `{db}`.spill_values(id,val) VALUES {values}")
+    size = client.run(f"SELECT COUNT(*),SUM(OCTET_LENGTH(val)) FROM `{db}`.spill_values")
+    byte_count = int(size["rows"][0][1])
+    return {"rows": int(size["rows"][0][0]), "bytes": byte_count,
+            "at_least_32_mib": byte_count >= 32 * 1024 * 1024}
+
+
+WORKAREA_SQL = (
+    "SELECT SQL_ID,OPERATION_TYPE,OPERATION_ID,TOTAL_EXECUTIONS,ONEPASS_EXECUTIONS,"
+    "MULTIPASSES_EXECUTIONS,LAST_EXECUTION,MAX_TEMPSEG_SIZE,LAST_TEMPSEG_SIZE "
+    "FROM oceanbase.V$SQL_WORKAREA WHERE UPPER(OPERATION_TYPE) LIKE '%SORT%' "
+    "ORDER BY SQL_ID,OPERATION_ID"
+)
+
+
+def workarea_snapshot(client: Client) -> dict[str, Any]:
+    result = client.run(WORKAREA_SQL, check=False)
+    if not result["ok"]:
+        return {"ok": False, "error": result["error"]}
+    entries = {}
+    for row in result["rows"]:
+        if len(row) != 9:
+            continue
+        key = f"{row[0]}:{row[2]}"
+        entries[key] = {
+            "sql_id": row[0], "operation_type": row[1],
+            "total": int(row[3]), "onepass": int(row[4]), "multipass": int(row[5]),
+            "last_execution": row[6], "max_tempseg_size": int(row[7]),
+            "last_tempseg_size": int(row[8]),
+        }
+    return {"ok": True, "entries": entries}
+
+
+def workarea_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    if not before.get("ok") or not after.get("ok"):
+        return {"available": False, "spill_observed": False,
+                "reason": "V$SQL_WORKAREA unavailable",
+                "before_error": before.get("error"), "after_error": after.get("error")}
+    changed = []
+    before_entries = before["entries"]
+    for key, item in after["entries"].items():
+        old = before_entries.get(key, {"total": 0, "onepass": 0, "multipass": 0})
+        total_delta = item["total"] - old["total"]
+        if total_delta > 0:
+            changed.append({
+                "sql_id": item["sql_id"], "operation_type": item["operation_type"],
+                "total_delta": total_delta, "onepass_delta": item["onepass"] - old["onepass"],
+                "multipass_delta": item["multipass"] - old["multipass"],
+                "last_execution": item["last_execution"],
+                "max_tempseg_size": item["max_tempseg_size"],
+                "last_tempseg_size": item["last_tempseg_size"],
+            })
+    observed = any(item["onepass_delta"] > 0 or item["multipass_delta"] > 0
+                   for item in changed)
+    return {"available": True, "spill_observed": observed, "changed": changed}
+
+
+def sort_digest(result: dict[str, Any]) -> dict[str, Any]:
+    if not result["ok"]:
+        return comparable_outcome(result)
+    ids = [row[0] for row in result["rows"]]
+    digest = hashlib.sha256(("\n".join(ids) + "\n").encode()).hexdigest()
+    return {"ok": True, "count": len(ids), "sha256": digest,
+            "first": ids[:5], "last": ids[-5:]}
+
+
+def spill_sort_path(client: Client, db: str, enabled: bool) -> dict[str, Any]:
+    before = workarea_snapshot(client)
+    ordered = client.run(order_sql(db, "spill_values", enabled), check=False)
+    after = workarea_snapshot(client)
+    return {"ordering": sort_digest(ordered), "workarea": workarea_delta(before, after)}
+
+
+def spill_probe(client: Client, db: str) -> dict[str, Any]:
+    data = create_spill_data(client, db)
+    legacy = spill_sort_path(client, db, False)
+    encoded = spill_sort_path(client, db, True)
+    equal = legacy["ordering"] == encoded["ordering"] and legacy["ordering"].get("ok", False)
+    both_spilled = legacy["workarea"]["spill_observed"] and encoded["workarea"]["spill_observed"]
+    return {"data": data, "legacy": legacy, "encoded": encoded,
+            "ordering_equal": equal, "spill_observed": both_spilled,
+            "both_paths_spilled": both_spilled,
+            "passed": equal and data["at_least_32_mib"] and both_spilled}
+
+
+def concurrent_fts_query(client: Client, db: str, term: str) -> dict[str, Any]:
+    term_hex = sql_hex(term)
+    score = "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4))" % term_hex
+    sql = (f"SELECT id,CAST({score} AS CHAR) FROM `{db}`.concurrent_docs "
+           f"WHERE {score} ORDER BY {score} DESC,id ASC")
+    return comparable_outcome(client.run(sql, check=False))
+
+
+def create_concurrent_fts_seed(client: Client, db: str, row_count: int = 12000) -> None:
+    client.run(
+        f"CREATE TABLE `{db}`.concurrent_docs(id INT PRIMARY KEY,body VARCHAR(4096)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+    batch = 300
+    for start in range(1, row_count + 1, batch):
+        end = min(start + batch, row_count + 1)
+        values = ",".join(
+            "(%d,CONCAT('base document %d ',REPEAT('common searchable text ',50)%s))" %
+            (ident, ident, ",' deletemarker'" if ident == 2 else "")
+            for ident in range(start, end))
+        client.run(f"INSERT INTO `{db}`.concurrent_docs(id,body) VALUES {values}")
+
+
+def ddl_visible(client: Client, table: str) -> bool:
+    result = client.run("SHOW PROCESSLIST", check=False)
+    if not result["ok"]:
+        return False
+    needle = table.lower()
+    return any(needle in " ".join(row).lower() and "alter table" in " ".join(row).lower()
+               for row in result["rows"])
+
+
+def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any]:
+    create_concurrent_fts_seed(client, db)
+    ddl = client.start(
+        f"ALTER TABLE `{db}`.concurrent_docs ADD FULLTEXT INDEX fti_concurrent(body) WITH PARSER ik")
+    visible = False
+    deadline = time.monotonic() + 3.0
+    while ddl.poll() is None and time.monotonic() < deadline:
+        if ddl_visible(client, "concurrent_docs"):
+            visible = True
+            break
+        time.sleep(0.05)
+    actions = [
+        ("insert", f"INSERT INTO `{db}`.concurrent_docs VALUES "
+                   "(900001,'insertedmarker concurrentmarker alpha')"),
+        ("update", f"UPDATE `{db}`.concurrent_docs SET body="
+                   "'updatedmarker concurrentmarker beta' WHERE id=1"),
+        ("delete", f"DELETE FROM `{db}`.concurrent_docs WHERE id=2"),
+    ]
+    action_reports = []
+    completed_while_ddl_running = False
+    for name, sql in actions:
+        running_before = ddl.poll() is None
+        outcome = comparable_outcome(client.run(sql, check=False))
+        running_after = ddl.poll() is None
+        completed_while_ddl_running |= outcome["ok"] and running_after
+        action_reports.append({"name": name, "running_before": running_before,
+                               "running_after": running_after, "outcome": outcome})
+    ddl_result = comparable_outcome(process_result(ddl, timeout))
+    queries = {term: concurrent_fts_query(client, db, term) for term in
+               ("concurrentmarker", "insertedmarker", "updatedmarker", "deletemarker")}
+    expected = {
+        "concurrentmarker": ["1", "900001"], "insertedmarker": ["900001"],
+        "updatedmarker": ["1"], "deletemarker": [],
+    }
+    actual = {term: sorted((row[0] for row in outcome.get("rows", [])), key=int)
+              if outcome["ok"] else None
+              for term, outcome in queries.items()}
+    final_ids_match = actual == expected
+    overlap = visible and completed_while_ddl_running
+    return {"ddl_processlist_observed": visible,
+            "dml_completed_while_ddl_running": completed_while_ddl_running,
+            "overlap_observed": overlap, "ddl": ddl_result, "actions": action_reports,
+            "queries": queries, "expected_ids": expected, "actual_ids": actual,
+            "final_ids_match": final_ids_match,
+            "mvcc_evidence": overlap and ddl_result["ok"] and final_ids_match,
+            "passed": ddl_result["ok"] and all(a["outcome"]["ok"] for a in action_reports)
+                      and final_ids_match}
+
+
+def create_owned_database(client: Client, db: str, marker: str) -> None:
+    client.run(f"CREATE DATABASE `{db}` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+    client.run(f"CREATE TABLE `{db}`.__probe_owner(marker VARCHAR(64) NOT NULL PRIMARY KEY)")
+    client.run(f"INSERT INTO `{db}`.__probe_owner VALUES ('{marker}')")
+
+
+def setup(client: Client, db: str) -> None:
+    client.run(
+        f"CREATE TABLE `{db}`.sort_values(id INT PRIMARY KEY,val VARCHAR(512)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
+    )
+    client.run(
+        f"CREATE TABLE `{db}`.sort_values_bin(id INT PRIMARY KEY,val VARCHAR(512)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+    )
+    client.run(insert_values_sql(db))
+    client.run(f"INSERT INTO `{db}`.sort_values_bin SELECT * FROM `{db}`.sort_values")
+    client.run(
+        f"CREATE TABLE `{db}`.docs(id INT PRIMARY KEY,body VARCHAR(1024)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
+    )
+
+
+def cleanup_owned(client: Client, db: str, marker: str) -> dict[str, Any]:
+    if not DB_RE.fullmatch(db):
+        return {"dropped": False, "reason": "unsafe database name"}
+    check = client.run(f"SELECT marker FROM `{db}`.__probe_owner", check=False)
+    if not check["ok"] or check["rows"] != [[marker]]:
+        return {"dropped": False, "reason": "ownership marker mismatch"}
+    drop = client.run(f"DROP DATABASE `{db}`", check=False)
+    return {"dropped": drop["ok"], **({} if drop["ok"] else {"error": drop["error"]})}
+
+
+def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--obclient", required=True, type=Path,
+                        help="path to the CI-built obclient executable")
+    parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--host", default="127.0.0.1",
+                        choices=("127.0.0.1", "localhost", "::1"))
+    parser.add_argument("--user", default="root")
+    parser.add_argument("--label", required=True, help="base, candidate, or base-after")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--extended", action="store_true",
+                        help="after benchmark timing, add spill and concurrent FTS DDL/DML QA")
+    return parser.parse_args(argv)
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    args = parse_args(argv)
+    token = secrets.token_hex(8)
+    db = make_database_name(token)
+    marker = secrets.token_hex(24)
+    report: dict[str, Any] = {
+        "schema_version": 2, "label": args.label, "seed": "fts-sort-correctness-v1",
+        "started_unix": int(time.time()), "status": "failed", "database": db,
+        "extended": args.extended,
+        "coverage": ["varchar_general_ci_order", "varchar_bin_order", "invalid_utf8_sql_boundary",
+                     "fts_hits_rank", "fts_post_update", "fts_post_delete"],
+        "gaps": ["low_memory_spill_not_forced", "concurrent_snapshot_not_exercised",
+                 "explain_may_not_expose_runtime_encoder", "null_fallback_not_proven"],
+    }
+    client = Client(args.obclient.resolve(), args.host, args.port, args.user, args.timeout)
+    owned = False
+    saved_parameters: dict[str, str] | None = None
+    parameters_changed = False
+    exit_code = 1
+    try:
+        client.run("SELECT 1")
+        create_owned_database(client, db, marker)
+        owned = True
+        setup(client, db)
+        report["ordering"] = {
+            "utf8mb4_general_ci": compare_paths(client, db, "sort_values"),
+            "utf8mb4_bin": compare_paths(client, db, "sort_values_bin"),
+        }
+        report["explain"] = {
+            "utf8mb4_general_ci": explain_activation(client, db, "sort_values"),
+            "utf8mb4_bin": explain_activation(client, db, "sort_values_bin"),
+        }
+        report["invalid_utf8"] = invalid_utf8_probe(client)
+        report["fts"] = fts_probe(client, db)
+        extended_ok = True
+        if args.extended:
+            saved = read_parameters(client)
+            report["extended_parameters_before"] = saved
+            if saved.get("ok"):
+                saved_parameters = saved["values"]
+                changed = set_parameters(client, {"_sort_area_size": "2M",
+                                                  "workarea_size_policy": "MANUAL"})
+                report["extended_parameters_set"] = changed
+                parameters_changed = changed.get("alter_issued", False)
+                if changed.get("ok", False):
+                    report["spill"] = spill_probe(client, db)
+                else:
+                    report["spill"] = {"passed": False, "spill_observed": False,
+                                       "reason": "parameters could not be changed safely"}
+            else:
+                report["spill"] = {"passed": False, "spill_observed": False,
+                                   "reason": "original parameters could not be saved uniquely"}
+            report["concurrent_fts"] = concurrent_fts_probe(client, db, args.timeout)
+            extended_ok = report["spill"]["passed"] and report["concurrent_fts"]["passed"]
+            if report["spill"].get("spill_observed"):
+                report["gaps"].remove("low_memory_spill_not_forced")
+            else:
+                report["gaps"].append("low_memory_spill_not_observed")
+            if report["concurrent_fts"].get("mvcc_evidence"):
+                report["gaps"].remove("concurrent_snapshot_not_exercised")
+            else:
+                report["gaps"].append("fts_ddl_dml_overlap_not_observed")
+        ordering_ok = all(item["equal"] for item in report["ordering"].values())
+        invalid_ok = report["invalid_utf8"]["equal"]
+        fts_ok = all(result["ok"] for stage in report["fts"].values()
+                     for result in stage.values())
+        report["status"] = "passed" if ordering_ok and invalid_ok and fts_ok and extended_ok else "failed"
+        exit_code = 0 if report["status"] == "passed" else 2
+    except Exception as exc:
+        report["fatal_error"] = {"type": type(exc).__name__, "message": str(exc)[:500]}
+    finally:
+        if args.extended and saved_parameters is not None and parameters_changed:
+            try:
+                report["extended_parameters_restore"] = set_parameters(client, saved_parameters)
+            except Exception as exc:  # Preserve cleanup/output after a failed global restore attempt.
+                report["extended_parameters_restore"] = {
+                    "ok": False, "error_type": type(exc).__name__, "message": str(exc)[:300]}
+        elif args.extended:
+            report["extended_parameters_restore"] = {
+                "ok": not parameters_changed,
+                "reason": "no confirmed parameter change required restoration",
+            }
+        try:
+            report["cleanup"] = (cleanup_owned(client, db, marker) if owned else
+                                 {"dropped": False, "reason": "ownership marker was not established"})
+        except Exception as exc:  # Still emit the report when server teardown races cleanup.
+            report["cleanup"] = {"dropped": False, "error_type": type(exc).__name__,
+                                 "message": str(exc)[:300]}
+        if args.extended and not report["extended_parameters_restore"].get("ok", False):
+            report["status"] = "failed"
+            exit_code = 3
+        if owned and not report["cleanup"].get("dropped", False):
+            report["status"] = "failed"
+            exit_code = 3
+        report["finished_unix"] = int(time.time())
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                               encoding="utf-8")
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

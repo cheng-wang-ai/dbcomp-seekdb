@@ -44,15 +44,40 @@ def outcome(rows):
     return {"ok": True, "rows": rows}
 
 
-def probe(label, score="1.0"):
+def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
     ordering = outcome([["1"], ["2"]])
     invalid = {"ok": False, "error": {"code": 1300, "message_sha256": "same"}}
+    spill_ordering = {
+        "ok": True,
+        "count": 3000,
+        "sha256": spill_hash,
+        "first": ["1"],
+        "last": ["3000"],
+    }
+    spill_workarea = {
+        "available": True,
+        "spill_observed": True,
+        "changed": [{"onepass_delta": 1, "multipass_delta": 0}],
+    }
+    expected_ids = {
+        "concurrentmarker": ["1", "900001"],
+        "insertedmarker": ["900001"],
+        "updatedmarker": ["1"],
+        "deletemarker": [],
+    }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "label": label,
         "seed": "fts-sort-correctness-v1",
         "status": "passed",
+        "extended": True,
         "cleanup": {"dropped": True},
+        "extended_parameters_before": {
+            "ok": True,
+            "values": {"_sort_area_size": "32M", "workarea_size_policy": "AUTO"},
+        },
+        "extended_parameters_set": {"ok": True, "alter_issued": True, "effective": True},
+        "extended_parameters_restore": {"ok": True, "alter_issued": True, "effective": True},
         "ordering": {
             "utf8mb4_general_ci": {"legacy": ordering, "encoded": ordering, "equal": True},
             "utf8mb4_bin": {"legacy": ordering, "encoded": ordering, "equal": True},
@@ -62,6 +87,28 @@ def probe(label, score="1.0"):
             "initial": {"database": outcome([["1", score], ["2", "0.5"]])},
             "post_update": {"database": outcome([["6", "1.2"]])},
             "post_delete": {"repeated": outcome([["3", "0.7"]])},
+        },
+        "spill": {
+            "data": {"rows": 3000, "bytes": 40_000_000, "at_least_32_mib": True},
+            "legacy": {"ordering": spill_ordering, "workarea": spill_workarea},
+            "encoded": {"ordering": spill_ordering, "workarea": spill_workarea},
+            "ordering_equal": True,
+            "spill_observed": True,
+            "both_paths_spilled": True,
+            "passed": True,
+        },
+        "concurrent_fts": {
+            "passed": True,
+            "queries": {
+                "concurrentmarker": outcome([["1", "2.0"], ["900001", "1.0"]]),
+                "insertedmarker": outcome([["900001", "1.5"]]),
+                "updatedmarker": outcome([["1", "1.25"]]),
+                "deletemarker": outcome([]),
+            },
+            "expected_ids": expected_ids,
+            "actual_ids": expected_ids,
+            "final_ids_match": True,
+            "mvcc_evidence": mvcc_evidence,
         },
     }
 
@@ -100,10 +147,49 @@ class ComparatorTest(unittest.TestCase):
         self.assertTrue(comparison["valid"])
         self.assertTrue(comparison["accepted"])
         self.assertTrue(comparison["correctness"]["passed"])
-        self.assertEqual(
-            comparison["correctness"]["not_verified"],
-            ["low_memory_spill", "mvcc_concurrency"],
-        )
+        self.assertEqual(comparison["correctness"]["not_verified"], [])
+        self.assertTrue(comparison["correctness"]["verified"]["low_memory_spill"])
+        self.assertTrue(comparison["correctness"]["verified"]["mvcc_concurrency"])
+
+    def test_rejects_schema_one_probe(self):
+        changed = probe("candidate")
+        changed["schema_version"] = 1
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("unexpected correctness probe schema", comparison["errors"][0])
+
+    def test_rejects_spill_ordering_mismatch(self):
+        changed = probe("candidate", spill_hash="b" * 64)
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("spill ordering or row counts mismatch", comparison["errors"][0])
+
+    def test_rejects_missing_spill_counter_evidence(self):
+        changed = probe("candidate")
+        changed["spill"]["legacy"]["workarea"]["spill_observed"] = False
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("actual spill evidence", comparison["errors"][0])
+
+    def test_rejects_failed_parameter_restore(self):
+        changed = probe("candidate")
+        changed["extended_parameters_restore"] = {"ok": False}
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("restore global parameters", comparison["errors"][0])
+
+    def test_unobserved_mvcc_is_reported_as_not_verified(self):
+        changed = probe("candidate", mvcc_evidence=False)
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(comparison["valid"])
+        self.assertTrue(comparison["accepted"])
+        self.assertFalse(comparison["correctness"]["verified"]["mvcc_concurrency"])
+        self.assertEqual(comparison["correctness"]["not_verified"], ["mvcc_concurrency"])
 
     def test_rejects_probe_hit_mismatch(self):
         changed = probe("candidate")
@@ -111,7 +197,7 @@ class ComparatorTest(unittest.TestCase):
         result, comparison = self.run_comparator(candidate_probe=changed)
         self.assertEqual(result.returncode, 2)
         self.assertFalse(comparison["valid"])
-        self.assertIn("FTS hit IDs mismatch", comparison["errors"][0])
+        self.assertIn("FTS/post_delete hit IDs mismatch", comparison["errors"][0])
 
     def test_rejects_nonfinite_benchmark_metric(self):
         result, comparison = self.run_comparator(candidate_report=report(nonfinite=True))
@@ -135,6 +221,7 @@ class ComparatorTest(unittest.TestCase):
         self.assertFalse(comparison["accepted"])
         self.assertFalse(comparison["material_regression_gate"]["passed"])
         self.assertTrue(comparison["material_regressions_over_5_percent"])
+        self.assertEqual(comparison["gate_policy"]["valid_but_unaccepted_exit"], 1)
 
 
 if __name__ == "__main__":
