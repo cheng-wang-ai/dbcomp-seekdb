@@ -124,7 +124,102 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
           sudo apt-get install -y git wget curl rpm rpm2cpio cpio make \
-            build-essential binutils m4 libtool-bin libncurses5 python3 libaio1 zstd
+            build-essential binutils m4 libtool-bin libncurses5 python3 libaio1 zstd \
+            openssh-client openssh-server
+
+      - name: Prepare verified loopback SSH for file SQL fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_root="$RUNNER_TEMP/file-sql-loopback-ssh"
+          runner_user="$(id -un)"
+          runner_home="$(getent passwd "$runner_user" | cut -d: -f6)"
+          client_dir="$runner_home/.ssh"
+          test -n "$runner_home"
+          test "$(stat -c '%u' "$runner_home")" = "$(id -u)"
+          install -d -m 700 "$ssh_root" "$client_dir"
+
+          ssh-keygen -q -t ed25519 -N '' -C file-sql-loopback-client \
+            -f "$ssh_root/client_key"
+          ssh-keygen -q -t ed25519 -N '' -C file-sql-loopback-host \
+            -f "$ssh_root/host_key"
+          chmod 600 "$ssh_root/client_key"
+          chmod 644 "$ssh_root/client_key.pub" "$ssh_root/host_key.pub"
+          printf 'restrict,from="127.0.0.1,::1" %s\n' \
+            "$(cat "$ssh_root/client_key.pub")" > "$ssh_root/authorized_keys"
+          chmod 600 "$ssh_root/authorized_keys"
+
+          cat > "$ssh_root/sshd_config" <<EOF
+          Port 22
+          ListenAddress 127.0.0.1
+          ListenAddress ::1
+          HostKey $ssh_root/host_key
+          PidFile $ssh_root/sshd.pid
+          AuthorizedKeysFile $ssh_root/authorized_keys
+          AuthenticationMethods publickey
+          PubkeyAuthentication yes
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitEmptyPasswords no
+          PermitRootLogin no
+          AllowUsers $runner_user
+          AllowAgentForwarding no
+          AllowTcpForwarding no
+          X11Forwarding no
+          PermitTunnel no
+          GatewayPorts no
+          PermitUserEnvironment no
+          UsePAM yes
+          UseDNS no
+          StrictModes yes
+          PrintMotd no
+          Subsystem sftp internal-sftp
+          EOF
+          chmod 600 "$ssh_root/sshd_config"
+          sudo chown root:root "$ssh_root/host_key" "$ssh_root/sshd_config"
+          sudo chmod 600 "$ssh_root/host_key" "$ssh_root/sshd_config"
+
+          sudo systemctl stop ssh.socket ssh.service >/dev/null 2>&1 || true
+          if sudo ss -H -ltn 'sport = :22' | grep -q .; then
+            echo 'port 22 is already occupied after stopping package-managed SSH' >&2
+            exit 2
+          fi
+          sudo install -d -m 755 /run/sshd
+          sudo /usr/sbin/sshd -t -f "$ssh_root/sshd_config"
+          sudo /usr/sbin/sshd -f "$ssh_root/sshd_config" -E "$ssh_root/sshd.log"
+
+          listeners="$(sudo ss -H -ltn 'sport = :22')"
+          if ! grep -Eq '127\.0\.0\.1:22|\[::1\]:22' <<< "$listeners"; then
+            echo 'loopback sshd did not bind port 22' >&2
+            exit 2
+          elif grep -Eq '0\.0\.0\.0:22|\[::\]:22' <<< "$listeners"; then
+            echo 'file SQL sshd must not listen on a non-loopback address' >&2
+            exit 2
+          fi
+
+          host_key="$(awk '{print $1 " " $2}' "$ssh_root/host_key.pub")"
+          printf 'localhost %s\n127.0.0.1 %s\n::1 %s\n' \
+            "$host_key" "$host_key" "$host_key" > "$client_dir/known_hosts"
+          chmod 600 "$client_dir/known_hosts"
+          cat > "$client_dir/config" <<EOF
+          Host localhost 127.0.0.1 ::1
+            BatchMode yes
+            IdentitiesOnly yes
+            IdentityFile $ssh_root/client_key
+            StrictHostKeyChecking yes
+            UserKnownHostsFile $client_dir/known_hosts
+            PasswordAuthentication no
+            KbdInteractiveAuthentication no
+          EOF
+          chmod 600 "$client_dir/config"
+
+          expected_key="$(awk '{print $2}' "$ssh_root/host_key.pub")"
+          observed_key="$(ssh-keyscan -T 5 -t ed25519 localhost 2>/dev/null \
+            | awk 'NF >= 3 {print $3; exit}')"
+          test -n "$observed_key"
+          test "$observed_key" = "$expected_key"
+          test "$(ssh -o ConnectTimeout=5 localhost 'printf file-sql-loopback-ready')" \
+            = 'file-sql-loopback-ready'
 
       - name: Best-effort prepare exact-kernel perf
         if: inputs.profile_fts

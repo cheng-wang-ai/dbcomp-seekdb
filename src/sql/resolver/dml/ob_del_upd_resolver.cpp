@@ -518,6 +518,23 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                                                                  assigns.at(i).assignments_,
                                                                  update_with_vector_index))) {
     } else {
+      // Dependency updates also invalidate indexed AI results. Detect them
+      // before adding hidden VID assignments, independently of column order.
+      for (ObTableSchema::const_column_iterator iter = table_schema->column_begin();
+           OB_SUCC(ret) && !update_with_vector_index && iter != table_schema->column_end(); ++iter) {
+        const ObColumnSchemaV2 *column = *iter;
+        bool need_assigned = false;
+        ObIndexType index_type = INDEX_TYPE_MAX;
+        if (OB_ISNULL(column)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (!column->is_ai_result_column()) {
+        } else if (OB_FAIL(check_need_assignment(assigns.at(i).assignments_,
+            table_item->table_id_, trigger_exist, *table_schema, *column, need_assigned))) {
+        } else if (need_assigned && OB_FAIL(ObVectorIndexUtil::check_column_has_vector_index(
+            *table_schema, *schema_guard, column->get_column_id(),
+            update_with_vector_index, index_type))) {
+        }
+      }
       for (ObTableSchema::const_column_iterator iter = table_schema->column_begin();
           (OB_SUCCESS == ret && iter != table_schema->column_end()); ++iter) {
         ColumnItem *col_item = NULL;
