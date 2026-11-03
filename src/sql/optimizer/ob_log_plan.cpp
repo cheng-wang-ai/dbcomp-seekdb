@@ -114,10 +114,14 @@ static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
         // COUNT(expr) retains its per-row argument evaluation and original plan.
         && 0 == select_stmt->get_aggr_item(0)->get_real_param_count()
         && !select_expr->has_flag(CNT_MATCH_EXPR);
-    const bool is_limited_view_scalar_count = OB_NOT_NULL(root_stmt)
-        && root_stmt->is_select_stmt()
+    const ObDMLStmt *semantic_root_stmt = root_stmt;
+    if (OB_NOT_NULL(semantic_root_stmt) && semantic_root_stmt->is_explain_stmt()) {
+      semantic_root_stmt = static_cast<const ObExplainStmt *>(semantic_root_stmt)->get_explain_query_stmt();
+    }
+    const bool is_limited_view_scalar_count = OB_NOT_NULL(semantic_root_stmt)
+        && semantic_root_stmt->is_select_stmt()
         && ObTransformUtils::is_cardinality_only_limited_fulltext_view(
-            static_cast<const ObSelectStmt *>(root_stmt), select_stmt, true /* allow_pruned_dummy */);
+            static_cast<const ObSelectStmt *>(semantic_root_stmt), select_stmt, true /* allow_pruned_dummy */);
     can_skip = is_top_level_where_condition
         && (is_direct_scalar_count || is_limited_view_scalar_count);
   }
