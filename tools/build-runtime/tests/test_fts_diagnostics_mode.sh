@@ -137,4 +137,11 @@ grep -Fq "inputs.fts_diagnostics == 'pending-schema'" "$workflow"
 grep -Fq "candidate_ref empty" "$workflow"
 test "$(grep -Fc "inputs.candidate_ref == '' && inputs.fts_diagnostics != 'pending-schema'" "$workflow")" -eq 2
 grep -Fq "seekdb-runtime-diagnostics-paired-fts" "$workflow"
+grep -Fq "id: original_fts_mysqltests" "$workflow"
+grep -Fq "steps.paired_fts.outputs.candidate_ready == 'true'" "$workflow"
+grep -Fq -- "--case fts_index/simple_query" "$workflow"
+grep -Fq -- "--case fts_index/partitioned_simple_query" "$workflow"
+grep -Fq -- "--port 10103" "$workflow"
+grep -Fq 'result.get("case_count") != 2' "$workflow"
+grep -Fq "steps.original_fts_mysqltests.outcome == 'failure'" "$workflow"
 echo 'fts diagnostics mode fixture: PASS'

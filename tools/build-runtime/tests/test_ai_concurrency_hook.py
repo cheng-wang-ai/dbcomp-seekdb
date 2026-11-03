@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -75,6 +76,52 @@ def main(argv):
 
 
 class AiConcurrencyHookTest(unittest.TestCase):
+    def test_exact_case_filter_combines_with_suite_filter(self):
+        cases = [
+            SimpleNamespace(name="fts_index.partitioned_simple_query"),
+            SimpleNamespace(name="fts_index.simple_query"),
+            SimpleNamespace(name="ai_column.fixture"),
+        ]
+        selected = wrapper.select_cases(
+            cases,
+            ["fts_index"],
+            ["fts_index/simple_query"],
+            RuntimeError,
+        )
+        self.assertEqual(
+            [case.name for case in selected],
+            ["fts_index.simple_query"],
+        )
+
+    def test_exact_case_filter_accepts_multiple_cases(self):
+        cases = [
+            SimpleNamespace(name="fts_index.partitioned_simple_query"),
+            SimpleNamespace(name="fts_index.simple_query"),
+        ]
+        selected = wrapper.select_cases(
+            cases,
+            ["fts_index"],
+            [
+                "fts_index/simple_query",
+                "fts_index/partitioned_simple_query",
+            ],
+            RuntimeError,
+        )
+        self.assertEqual([case.name for case in selected], [case.name for case in cases])
+
+    def test_exact_case_filter_fails_closed_for_missing_request(self):
+        cases = [SimpleNamespace(name="fts_index.simple_query")]
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "requested mysqltest cases are missing: fts_index/missing",
+        ):
+            wrapper.select_cases(
+                cases,
+                ["fts_index"],
+                ["fts_index/simple_query", "fts_index/missing"],
+                RuntimeError,
+            )
+
     def run_wrapper(self, mode, enabled, probe_behavior="passed"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

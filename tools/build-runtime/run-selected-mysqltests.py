@@ -24,6 +24,31 @@ WATCHDOG_STOP_TIMEOUT = 3
 AI_DIAGNOSTIC_LOG_LEVEL = "WDIAG"
 
 
+def select_cases(cases, suites, requested_cases, error_type):
+    prefixes = tuple(suite + "." for suite in suites)
+    suite_cases = [case for case in cases if case.name.startswith(prefixes)]
+    if requested_cases:
+        requested = set(requested_cases)
+        available = {
+            case.name.replace(".", "/", 1)
+            for case in suite_cases
+        }
+        missing = sorted(requested - set(available))
+        if missing:
+            raise error_type(
+                "requested mysqltest cases are missing: {}".format(
+                    ", ".join(missing)
+                )
+            )
+        suite_cases = [
+            case for case in suite_cases
+            if case.name.replace(".", "/", 1) in requested
+        ]
+    if not suite_cases:
+        raise error_type("selected mysqltest suites contain no cases")
+    return suite_cases
+
+
 def copy_tail(source, destination):
     try:
         with source.open("rb") as stream:
@@ -55,6 +80,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--suite", action="append", required=True)
+    parser.add_argument(
+        "--case",
+        action="append",
+        default=[],
+        help="exact suite/name mysqltest case; may be repeated",
+    )
     args, runner_args = parser.parse_known_args()
     if runner_args and runner_args[0] == "--":
         runner_args = runner_args[1:]
@@ -677,11 +708,12 @@ def main():
             evidence_context.update({"args": None, "case": None, "log_dir": None})
 
     def discover_selected(repo_root):
-        prefixes = tuple(suite + "." for suite in args.suite)
-        cases = [case for case in discover_cases(repo_root) if case.name.startswith(prefixes)]
-        if not cases:
-            raise runner.RunnerError("selected mysqltest suites contain no cases")
-        return cases
+        return select_cases(
+            discover_cases(repo_root),
+            args.suite,
+            args.case,
+            runner.RunnerError,
+        )
 
     def prepare_bounded(instance_args, repo_root, sdb_script, deploy_dir):
         nonlocal ai_metadata_collected, runtime_parameters_collected

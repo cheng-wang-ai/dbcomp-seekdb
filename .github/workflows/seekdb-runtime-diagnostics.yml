@@ -463,6 +463,75 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Run original FTS mysqltests on candidate
+        id: original_fts_mysqltests
+        if: >-
+          ${{ !cancelled() && inputs.candidate_ref != '' &&
+          steps.paired_fts.outcome == 'success' &&
+          steps.paired_fts.outputs.candidate_ready == 'true' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          phase_dir="$DIAGNOSTIC_DIR/original-fts-mysqltests"
+          work_dir="$RUNNER_TEMP/seekdb-original-fts-mysqltests-work"
+          mkdir -p "$phase_dir"
+          set +e
+          python3 "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-selected-mysqltests.py" \
+            --runner "$GITHUB_WORKSPACE/.github/script/seekdb/mysqltest_for_seekdb.py" \
+            --suite fts_index \
+            --case fts_index/simple_query \
+            --case fts_index/partitioned_simple_query -- \
+            run \
+            --seekdb "$GITHUB_WORKSPACE/build_release/src/observer/seekdb" \
+            --obclient "$GITHUB_WORKSPACE/deps/3rd/u01/obclient/bin/obclient" \
+            --mysqltest "$GITHUB_WORKSPACE/deps/3rd/u01/obclient/bin/mysqltest" \
+            --base-dir "$RUNNER_TEMP/seekdb-original-fts-mysqltests-instance" \
+            --work-dir "$work_dir" --port 10103 \
+            --slice-index 0 --slice-count 1 \
+            > "$phase_dir/runner.log" 2>&1
+          runner_status=$?
+          set -e
+          if [[ -f "$work_dir/seekdb_result.json" ]]; then
+            cp "$work_dir/seekdb_result.json" "$phase_dir/seekdb_result.json"
+          fi
+          if (( runner_status != 0 )); then
+            echo "original FTS mysqltests failed with status $runner_status" >&2
+            exit "$runner_status"
+          fi
+          python3 - "$phase_dir/seekdb_result.json" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          result = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          expected = [
+              "fts_index.partitioned_simple_query",
+              "fts_index.simple_query",
+          ]
+          if result.get("success") is not True:
+              raise SystemExit("original FTS mysqltest result is not successful")
+          if result.get("case_count") != 2:
+              raise SystemExit("original FTS mysqltest result must contain exactly 2 cases")
+          if result.get("cases") != expected:
+              raise SystemExit(
+                  "unexpected original FTS mysqltest cases: {!r}".format(
+                      result.get("cases")
+                  )
+              )
+          PY
+
+      - name: Upload original FTS mysqltest diagnostics
+        if: >-
+          ${{ always() && inputs.candidate_ref != '' &&
+          steps.paired_fts.outputs.candidate_ready == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekdb-original-fts-mysqltests-${{ inputs.candidate_ref }}
+          path: ${{ env.DIAGNOSTIC_DIR }}/original-fts-mysqltests
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Record AI suites not run
         if: >-
           ${{ always() && (inputs.fts_diagnostics == 'pending-schema' ||
@@ -569,6 +638,7 @@ jobs:
           steps.diagnostics_fts.outcome == 'failure' ||
           steps.diagnostics_ai_column.outcome == 'failure' ||
           steps.paired_fts.outcome == 'failure' ||
+          steps.original_fts_mysqltests.outcome == 'failure' ||
           (inputs.candidate_ref != '' &&
           steps.paired_fts.outputs.candidate_ready != 'true')
         shell: bash
