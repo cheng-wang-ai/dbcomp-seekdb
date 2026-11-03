@@ -70,6 +70,32 @@ mkdir -p "$output_dir"
 marker="$output_dir/run-started"
 : > "$marker"
 mock_pid=""
+profile_perf_pid=""
+profile_launch_state="idle"
+profile_deferred_signal=""
+profile_control_dir=""
+profile_ctl_fd=""
+profile_ack_fd=""
+profile_status_file=""
+profile_status_finalized=0
+profile_recorder_status="not_started"
+profile_workload_status="not_started"
+profile_stop_sent=0
+profile_ping_status="not_started"
+profile_enable_status="not_started"
+profile_data_status="not_started"
+profile_summary_status="not_started"
+profile_full_report_status="not_started"
+profile_script_status="not_started"
+profile_raw_compress_status="not_started"
+profile_workload_started_ns="not_started"
+profile_workload_finished_ns="not_started"
+profile_ping_requested_ns="not_started"
+profile_ping_ack_ns="not_started"
+profile_enable_requested_ns="not_started"
+profile_enable_ack_ns="not_started"
+profile_stop_requested_ns="not_started"
+profile_recorder_finished_ns="not_started"
 
 collect_logs() {
   local collected="$output_dir/runtime-files"
@@ -162,95 +188,385 @@ resolve_observer_pid() {
   return 1
 }
 
+# PROFILE_LIFECYCLE_HELPERS_BEGIN
+profile_recorder_running() {
+  [[ -n "$profile_perf_pid" ]] || return 1
+  [[ -r "/proc/$profile_perf_pid/stat" ]] || return 1
+  [[ "$(awk '{print $3}' "/proc/$profile_perf_pid/stat" 2>/dev/null)" != "Z" ]]
+}
+
+close_profile_control() {
+  if [[ -n "$profile_ctl_fd" ]]; then
+    exec {profile_ctl_fd}>&-
+    profile_ctl_fd=""
+  fi
+  if [[ -n "$profile_ack_fd" ]]; then
+    exec {profile_ack_fd}>&-
+    profile_ack_fd=""
+  fi
+  if [[ -n "$profile_control_dir" ]]; then
+    rm -f "$profile_control_dir/control.fifo" "$profile_control_dir/ack.fifo"
+    rmdir "$profile_control_dir" 2>/dev/null || true
+    profile_control_dir=""
+  fi
+}
+
+stop_owned_profile_recorder() {
+  local graceful="${1:-0}" wait_status=0
+  if profile_recorder_running && [[ "$graceful" == "1" && -n "$profile_ctl_fd" ]]; then
+    # Stop is fire-and-forget here; cleanup does not depend on a stop ack.
+    profile_stop_requested_ns="$(date +%s%N)"
+    if printf 'stop\n' >&"$profile_ctl_fd"; then
+      profile_stop_sent=1
+    fi
+  fi
+  if [[ -n "$profile_perf_pid" ]]; then
+    # This waits only for the exact direct child launched below. Its privileged
+    # timeout bounds failed cleanup to 120s plus the 5s kill-after interval.
+    if wait "$profile_perf_pid" 2>/dev/null; then
+      wait_status=0
+    else
+      wait_status=$?
+    fi
+    profile_recorder_status="$wait_status"
+    profile_recorder_finished_ns="$(date +%s%N)"
+    profile_perf_pid=""
+  fi
+  profile_launch_state="idle"
+  close_profile_control
+}
+
+write_profile_status() {
+  local state="$1" reason="$2"
+  [[ -n "$profile_status_file" ]] || return 0
+  {
+    printf 'profile=%s\nreason=%s\n' "$state" "$reason"
+    printf 'scope=whole_profiled_workload_not_exact_build_or_tokenize_phase\n'
+    printf 'ping_status=%s\nenable_status=%s\nstop_sent=%s\nrecorder_status=%s\n' \
+      "$profile_ping_status" "$profile_enable_status" "$profile_stop_sent" \
+      "$profile_recorder_status"
+    printf 'ping_requested_ns=%s\nping_ack_ns=%s\n' \
+      "$profile_ping_requested_ns" "$profile_ping_ack_ns"
+    printf 'enable_requested_ns=%s\nenable_ack_ns=%s\n' \
+      "$profile_enable_requested_ns" "$profile_enable_ack_ns"
+    printf 'stop_requested_ns=%s\nrecorder_finished_ns=%s\n' \
+      "$profile_stop_requested_ns" "$profile_recorder_finished_ns"
+    printf 'workload_status=%s\nworkload_started_ns=%s\nworkload_finished_ns=%s\n' \
+      "$profile_workload_status" "$profile_workload_started_ns" \
+      "$profile_workload_finished_ns"
+    printf 'data_status=%s\nsummary_status=%s\nfull_report_status=%s\nscript_status=%s\n' \
+      "$profile_data_status" "$profile_summary_status" \
+      "$profile_full_report_status" "$profile_script_status"
+    printf 'raw_compress_status=%s\n' "$profile_raw_compress_status"
+  } > "$profile_status_file"
+  profile_status_finalized=1
+}
+
+cleanup_profile_recorder() {
+  if [[ -n "$profile_perf_pid" ]]; then
+    stop_owned_profile_recorder 1
+  else
+    close_profile_control
+  fi
+  if [[ -n "$profile_status_file" && "$profile_status_finalized" != "1" ]]; then
+    write_profile_status unusable interrupted_or_early_exit
+  fi
+}
+
+handle_profile_signal() {
+  local exit_code="$1"
+  if [[ "$profile_launch_state" == "launching" ]]; then
+    profile_deferred_signal="$exit_code"
+  else
+    exit "$exit_code"
+  fi
+}
+
+observer_identity() {
+  local pid="$1" starttime exe
+  [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/stat" && -e "/proc/$pid/exe" ]] || return 1
+  starttime="$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)"
+  exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null)"
+  [[ "$starttime" =~ ^[0-9]+$ && -n "$exe" ]] || return 1
+  printf '%s\t%s\n' "$starttime" "$exe"
+}
+
+observer_identity_matches() {
+  [[ "$(observer_identity "$1" 2>/dev/null || true)" == "$2" ]]
+}
+
+send_profile_control_with_ack() {
+  local command="$1" ack_line="" attempt
+  printf '%s\n' "$command" >&"$profile_ctl_fd" || return 1
+  for attempt in {1..50}; do
+    if IFS= read -r -t 0.1 ack_line <&"$profile_ack_fd"; then
+      [[ "$ack_line" == "ack" ]] && return 0
+      return 2
+    fi
+    profile_recorder_running || return 3
+  done
+  return 4
+}
+
+run_compressed_perf_export() {
+  local kind="$1" perf_data="$2" error_file="$3" output_file="$4"
+  local status_file="$5" export_timeout="$6" wrapper_status
+  local sample_count_file="${status_file%.txt}-sample-count.txt"
+  rm -f "$output_file" "$status_file" "$sample_count_file"
+  timeout --signal=TERM --kill-after=5s "${export_timeout}s" \
+    bash -o pipefail -c '
+      set +e
+      if [[ "$1" == report ]]; then
+        perf report --stdio --no-inline --no-children --input "$2" \
+          --sort comm,dso,symbol --percent-limit 0 2>"$3" | zstd -q -T0 -c >"$4"
+        statuses=("${PIPESTATUS[@]}")
+        printf "perf_status=%s\nzstd_status=%s\n" "${statuses[0]}" "${statuses[1]}" >"$5"
+        (( statuses[0] == 0 && statuses[1] == 0 ))
+      else
+        perf script --input "$2" --header --no-inline --no-demangle --ns \
+          2>"$3" | awk -v count_file="$6" '\''
+            /^[^#[:space:]]/ { count++ }
+            { print }
+            END { print count + 0 > count_file; exit(count > 0 ? 0 : 1) }
+          '\'' | zstd -q -T0 -c >"$4"
+        statuses=("${PIPESTATUS[@]}")
+        printf "perf_status=%s\nsample_filter_status=%s\nzstd_status=%s\n" \
+          "${statuses[0]}" "${statuses[1]}" "${statuses[2]}" >"$5"
+        (( statuses[0] == 0 && statuses[1] == 0 && statuses[2] == 0 ))
+      fi
+    ' _ "$kind" "$perf_data" "$error_file" "$output_file" "$status_file" \
+      "$sample_count_file"
+  wrapper_status=$?
+  if (( wrapper_status != 0 )) || [[ ! -s "$output_file" ]] \
+      || [[ ! -s "$status_file" ]] \
+      || ! grep -qx 'perf_status=0' "$status_file" \
+      || ! grep -qx 'zstd_status=0' "$status_file" \
+      || { [[ "$kind" == script ]] \
+           && { ! grep -qx 'sample_filter_status=0' "$status_file" \
+                || [[ ! -s "$sample_count_file" ]] \
+                || (( $(cat "$sample_count_file") <= 0 )); }; }; then
+    rm -f "$output_file"
+    (( wrapper_status != 0 )) && return "$wrapper_status"
+    return 1
+  fi
+  return 0
+}
+# PROFILE_LIFECYCLE_HELPERS_END
+
 run_profiled_fts() {
-  local observer_pid perf_pid perf_status perf_data report_status
-  local script_status script_filter_status
-  local -a pipeline_status
+  local observer_pid observer_fingerprint perf_data control_fifo ack_fifo reason=""
+  local export_timeout=180 report_status=0 full_report_status=0 script_status=0
+  local compress_status=0 control_status=0
   perf_data="$output_dir/fts-perf.data"
+  profile_status_file="$output_dir/fts-perf-status.txt"
+  profile_status_finalized=0
+  profile_recorder_status="not_started"
+  profile_workload_status="not_started"
+  profile_stop_sent=0
+  profile_ping_status="not_started"
+  profile_enable_status="not_started"
+  profile_data_status="not_started"
+  profile_summary_status="not_started"
+  profile_full_report_status="not_started"
+  profile_script_status="not_started"
+  profile_raw_compress_status="not_started"
+  profile_workload_started_ns="not_started"
+  profile_workload_finished_ns="not_started"
+  profile_deferred_signal=""
+  profile_ping_requested_ns="not_started"
+  profile_ping_ack_ns="not_started"
+  profile_enable_requested_ns="not_started"
+  profile_enable_ack_ns="not_started"
+  profile_stop_requested_ns="not_started"
+  profile_recorder_finished_ns="not_started"
+  write_profile_status unusable initialization_in_progress
+  profile_status_finalized=0
   if ! command -v perf >/dev/null 2>&1; then
-    echo "unavailable: perf executable is absent" > "$output_dir/fts-perf-status.txt"
+    write_profile_status unusable perf_executable_absent
     return 0
   fi
   perf --version > "$output_dir/fts-perf-version.txt" 2>&1 || true
   cat /proc/sys/kernel/perf_event_paranoid > "$output_dir/fts-perf-event-paranoid.txt" 2>/dev/null || true
-  if ! observer_pid="$(resolve_observer_pid)"; then
-    echo "unavailable: deployed observer PID could not be resolved and validated" \
-      > "$output_dir/fts-perf-status.txt"
+  if ! observer_pid="$(resolve_observer_pid)" \
+      || ! observer_fingerprint="$(observer_identity "$observer_pid")"; then
+    write_profile_status unusable observer_pid_unavailable
     return 0
   fi
   echo "$observer_pid" > "$output_dir/observer-pid.txt"
   {
-    echo "observer_executable=$(readlink -f "/proc/$observer_pid/exe" 2>/dev/null || true)"
+    printf 'observer_identity=%s\n' "$observer_fingerprint"
     file "$binary" 2>&1 || true
     readelf -S "$binary" 2>/dev/null | grep -E '\.(symtab|debug_info|debug_line)' || true
   } > "$output_dir/observer-symbols.txt"
 
-  set +e
-  sudo --non-interactive timeout --signal=INT --kill-after=5s 120s \
-    perf record -e cpu-clock -F 49 -g --call-graph dwarf,8192 --max-size 128M \
-    -p "$observer_pid" -o "$perf_data" \
-    > "$output_dir/fts-perf-record.log" 2>&1 &
-  perf_pid=$!
-  sleep 2
-  if ! kill -0 "$perf_pid" 2>/dev/null; then
-    wait "$perf_pid"
-    perf_status=$?
-    set -e
-    echo "unavailable: perf record exited before workload, status=$perf_status" \
-      > "$output_dir/fts-perf-status.txt"
-    return 0
-  fi
-  set -e
+  umask 077
+  profile_control_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/fts-perf-control.XXXXXX")"
+  chmod 0700 "$profile_control_dir"
+  control_fifo="$profile_control_dir/control.fifo"
+  ack_fifo="$profile_control_dir/ack.fifo"
+  mkfifo -m 0600 "$control_fifo" "$ack_fifo"
+  # O_RDWR ownership keeps either FIFO open while perf crosses sudo/exec.
+  exec {profile_ctl_fd}<>"$control_fifo"
+  exec {profile_ack_fd}<>"$ack_fifo"
 
   set +e
+  profile_launch_state="launching"
+  sudo --non-interactive timeout --signal=INT --kill-after=5s 120s \
+    perf record -e cpu-clock -F 49 -g --call-graph dwarf,8192 --max-size 128M \
+    --delay=-1 --control="fifo:$control_fifo,$ack_fifo" \
+    -p "$observer_pid" -o "$perf_data" \
+    > "$output_dir/fts-perf-record.log" 2>&1 &
+  profile_perf_pid=$!
+  profile_launch_state="published"
+  set -e
+  if [[ -n "$profile_deferred_signal" ]]; then
+    exit "$profile_deferred_signal"
+  fi
+
+  set +e
+  profile_ping_requested_ns="$(date +%s%N)"
+  send_profile_control_with_ack ping
+  control_status=$?
+  [[ "$control_status" == "0" ]] && profile_ping_ack_ns="$(date +%s%N)"
+  set -e
+  case "$control_status" in
+    0) profile_ping_status="acknowledged" ;;
+    2) profile_ping_status="wrong_ack" ;;
+    3) profile_ping_status="recorder_exited" ;;
+    4) profile_ping_status="timeout" ;;
+    *) profile_ping_status="write_failed" ;;
+  esac
+  if [[ "$profile_ping_status" != "acknowledged" ]]; then
+    reason="control_ping_$profile_ping_status"
+    stop_owned_profile_recorder 1
+    write_profile_status unusable "$reason"
+    return 0
+  fi
+
+  set +e
+  profile_enable_requested_ns="$(date +%s%N)"
+  send_profile_control_with_ack enable
+  control_status=$?
+  [[ "$control_status" == "0" ]] && profile_enable_ack_ns="$(date +%s%N)"
+  set -e
+  case "$control_status" in
+    0) profile_enable_status="acknowledged" ;;
+    2) profile_enable_status="wrong_ack" ;;
+    3) profile_enable_status="recorder_exited" ;;
+    4) profile_enable_status="timeout" ;;
+    *) profile_enable_status="write_failed" ;;
+  esac
+  if [[ "$profile_enable_status" != "acknowledged" ]] \
+      || ! observer_identity_matches "$observer_pid" "$observer_fingerprint"; then
+    reason="control_enable_$profile_enable_status"
+    [[ "$profile_enable_status" == "acknowledged" ]] && reason="observer_identity_changed_before_workload"
+    stop_owned_profile_recorder 1
+    write_profile_status unusable "$reason"
+    return 0
+  fi
+
+  set +e
+  profile_workload_started_ns="$(date +%s%N)"
   LABEL="profiled-$(git rev-parse --short=12 HEAD)" ROWS=20000 BATCH=500 \
     ROUNDS=3000 QUERY_ROUNDS=200 SAMPLES=3 WARMUP=30 SKIP_LOAD=0 \
     OUTPUT="$output_dir/fts-profiled-workload-report.txt" \
     bash "$repo_root/tools/benchmark/fts_large_bench.sh" \
     > "$output_dir/fts-profiled-workload-console.log" 2>&1
-  echo "$?" > "$output_dir/fts-profiled-workload-status.txt"
-  wait "$perf_pid"
-  perf_status=$?
+  profile_workload_status=$?
+  profile_workload_finished_ns="$(date +%s%N)"
+  echo "$profile_workload_status" > "$output_dir/fts-profiled-workload-status.txt"
   set -e
+  if ! observer_identity_matches "$observer_pid" "$observer_fingerprint"; then
+    reason="observer_identity_changed_during_workload"
+  fi
+  stop_owned_profile_recorder 1
 
   if [[ ! -s "$perf_data" ]]; then
-    echo "unavailable: perf record failed or produced no data, status=$perf_status" \
-      > "$output_dir/fts-perf-status.txt"
+    write_profile_status unusable "${reason:-perf_record_produced_no_data}"
     return 0
   fi
-  sudo chown "$(id -u):$(id -g)" "$perf_data"
-  echo "available: sampled separately from the unprofiled scoring run; recorder_status=$perf_status" \
-    > "$output_dir/fts-perf-status.txt"
-  perf evlist --input "$perf_data" > "$output_dir/fts-perf-events.txt" 2>&1 || true
-  perf buildid-list --input "$perf_data" > "$output_dir/fts-perf-buildids.txt" 2>&1 || true
+  if ! sudo --non-interactive chown "$(id -u):$(id -g)" "$perf_data"; then
+    write_profile_status unusable perf_data_chown_failed
+    return 0
+  fi
+  set +e
+  perf evlist --input "$perf_data" > "$output_dir/fts-perf-events.txt" 2>&1
+  profile_data_status=$?
+  perf buildid-list --input "$perf_data" > "$output_dir/fts-perf-buildids.txt" 2>&1
+  set -e
   set +e
   timeout --signal=TERM --kill-after=5s 60s \
     perf report --stdio --no-inline --no-children --input "$perf_data" \
     --sort comm,dso,symbol --percent-limit 0.5 \
     > "$output_dir/fts-perf-report.txt" 2> "$output_dir/fts-perf-report-error.txt"
   report_status=$?
-  printf 'report_status=%s\n' "$report_status" >> "$output_dir/fts-perf-status.txt"
-  timeout --signal=TERM --kill-after=5s 60s \
-    perf script --input "$perf_data" --header 2> "$output_dir/fts-perf-script-error.txt" \
-    | awk 'NR <= 12000 {print} NR == 12001 {print "[truncated after 12000 lines]"; exit}' \
-    > "$output_dir/fts-perf-script.txt"
-  pipeline_status=("${PIPESTATUS[@]}")
-  script_status="${pipeline_status[0]}"
-  script_filter_status="${pipeline_status[1]}"
-  if [[ "$script_status" == "141" && "$script_filter_status" == "0" ]]; then
-    printf 'script_status=141 (truncated_by_12000_line_filter)\n' \
-      >> "$output_dir/fts-perf-status.txt"
-  else
-    printf 'script_status=%s\n' "$script_status" >> "$output_dir/fts-perf-status.txt"
-  fi
-  printf 'script_filter_status=%s\n' "$script_filter_status" \
-    >> "$output_dir/fts-perf-status.txt"
   set -e
+  profile_summary_status="$report_status"
+
+  if run_compressed_perf_export report "$perf_data" \
+      "$output_dir/fts-perf-report-full-error.txt" \
+      "$output_dir/fts-perf-report-full.txt.zst" \
+      "$output_dir/fts-perf-report-full-pipeline-status.txt" "$export_timeout"; then
+    full_report_status=0
+  else
+    full_report_status=$?
+  fi
+  if run_compressed_perf_export script "$perf_data" \
+      "$output_dir/fts-perf-script-error.txt" "$output_dir/fts-perf-script.txt.zst" \
+      "$output_dir/fts-perf-script-pipeline-status.txt" "$export_timeout"; then
+    script_status=0
+  else
+    script_status=$?
+  fi
+  profile_full_report_status="$full_report_status"
+  profile_script_status="$script_status"
+
+  set +e
   zstd --rm -f -q -T0 "$perf_data" -o "$perf_data.zst"
+  compress_status=$?
+  set -e
+  profile_raw_compress_status="$compress_status"
+  if [[ ! -s "$perf_data.zst" ]]; then
+    profile_raw_compress_status="empty"
+    compress_status=1
+  fi
+
+  if [[ -n "$reason" ]]; then
+    :
+  elif [[ "$profile_workload_status" != "0" ]]; then
+    reason="profiled_workload_failed"
+  elif [[ "$profile_stop_sent" != "1" || "$profile_recorder_status" != "0" ]]; then
+    reason="recorder_stop_or_exit_failed"
+  elif [[ ! "$profile_ping_requested_ns" =~ ^[0-9]+$ \
+      || ! "$profile_ping_ack_ns" =~ ^[0-9]+$ \
+      || ! "$profile_enable_requested_ns" =~ ^[0-9]+$ \
+      || ! "$profile_enable_ack_ns" =~ ^[0-9]+$ \
+      || ! "$profile_workload_started_ns" =~ ^[0-9]+$ \
+      || ! "$profile_workload_finished_ns" =~ ^[0-9]+$ \
+      || ! "$profile_stop_requested_ns" =~ ^[0-9]+$ \
+      || ! "$profile_recorder_finished_ns" =~ ^[0-9]+$ ]]; then
+    reason="lifecycle_timing_incomplete"
+  elif [[ "$profile_data_status" != "0" ]]; then
+    reason="perf_data_validation_failed"
+  elif (( report_status != 0 )); then
+    reason="summary_export_failed"
+  elif (( full_report_status != 0 )); then
+    reason="full_report_export_failed"
+  elif (( script_status != 0 )); then
+    reason="script_export_failed"
+  elif (( compress_status != 0 )); then
+    reason="raw_data_compression_failed"
+  else
+    write_profile_status usable complete_whole_workload_profile
+    return 0
+  fi
+  write_profile_status unusable "$reason"
 }
 
 cleanup() {
+  trap '' INT TERM
   set +e
+  cleanup_profile_recorder
   if [[ "$run_fts" == "1" && -d "$fts_base_dir/log" ]]; then
     collect_fts_markers final "$output_dir/fts-marker-coverage-final.json"
   fi
@@ -263,6 +579,8 @@ cleanup() {
     > "$output_dir/destroy.log" 2>&1
 }
 trap cleanup EXIT
+trap 'handle_profile_signal 130' INT
+trap 'handle_profile_signal 143' TERM
 
 cd "$repo_root"
 git rev-parse HEAD > "$output_dir/commit.txt"

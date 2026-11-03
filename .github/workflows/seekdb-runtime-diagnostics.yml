@@ -418,7 +418,9 @@ jobs:
           if [[ -f "$DIAGNOSTIC_DIR/runner-resources.txt" ]]; then
             cp "$DIAGNOSTIC_DIR/runner-resources.txt" "$phase_dir/runner-resources.txt"
           fi
-          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' -size +2M -exec sh -c \
+          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' \
+            ! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst' \
+            -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"
 
@@ -584,7 +586,9 @@ jobs:
           if [[ -f "$DIAGNOSTIC_DIR/runner-resources.txt" ]]; then
             cp "$DIAGNOSTIC_DIR/runner-resources.txt" "$phase_dir/runner-resources.txt"
           fi
-          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' -size +2M -exec sh -c \
+          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' \
+            ! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst' \
+            -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"
 
@@ -624,7 +628,9 @@ jobs:
           if [[ -f "$DIAGNOSTIC_DIR/runner-resources.txt" ]]; then
             cp "$DIAGNOSTIC_DIR/runner-resources.txt" "$phase_dir/runner-resources.txt"
           fi
-          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' -size +2M -exec sh -c \
+          find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' \
+            ! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst' \
+            -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"
 
