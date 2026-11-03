@@ -6,6 +6,7 @@ repo_root="${1:-$PWD}"
 output_dir="${2:-${RUNNER_TEMP:-/tmp}/seekdb-runtime-diagnostics}"
 run_fts="${RUN_FTS:-0}"
 profile_fts="${PROFILE_FTS:-0}"
+fts_profile_phase="${FTS_PROFILE_PHASE:-warm}"
 run_fts_correctness="${RUN_FTS_CORRECTNESS:-0}"
 fts_diagnostics_mode="${FTS_DIAGNOSTICS_MODE:-normal}"
 diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
@@ -29,9 +30,19 @@ if [[ "$profile_fts" != "0" && "$profile_fts" != "1" ]]; then
   exit 2
 fi
 if [[ "$profile_fts" == "1" && "$run_fts" != "1" ]]; then
-  echo "PROFILE_FTS=1 requires RUN_FTS=1 so the unprofiled benchmark runs first" >&2
+  echo "PROFILE_FTS=1 requires RUN_FTS=1" >&2
   exit 2
 fi
+case "$fts_profile_phase" in
+  warm) ;;
+  cold)
+    if [[ "$run_fts" != "1" || "$profile_fts" != "1" ]]; then
+      echo "FTS_PROFILE_PHASE=cold requires RUN_FTS=1 and PROFILE_FTS=1" >&2
+      exit 2
+    fi
+    ;;
+  *) echo "FTS_PROFILE_PHASE must be warm or cold" >&2; exit 2 ;;
+esac
 if [[ "$run_fts_correctness" != "0" && "$run_fts_correctness" != "1" ]]; then
   echo "RUN_FTS_CORRECTNESS must be 0 or 1" >&2
   exit 2
@@ -148,6 +159,95 @@ collect_fts_markers() {
     --base-dir "$fts_base_dir" --output "$target" \
     --state "$direct_root/fts-marker-state.json" --probe "$probe" "$@"
 }
+
+# FTS_PROFILE_PHASE_HELPERS_BEGIN
+snapshot_profiled_fts_logs() (
+  set -euo pipefail
+  local final_dir="$output_dir/fts-log-after-profiled-benchmark-snapshot"
+  local staging_dir="$output_dir/.fts-log-after-profiled-benchmark-snapshot.tmp.$$"
+  local archive="$staging_dir/fts-log-after-profiled-benchmark.tar.zst"
+  local manifest="$staging_dir/manifest.txt"
+  local started_ns finished_ns archive_bytes archive_sha256 log_files log_bytes
+  cleanup_snapshot_staging() {
+    if [[ -n "$staging_dir" ]]; then
+      rm -rf "$staging_dir"
+    fi
+  }
+  trap cleanup_snapshot_staging EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  started_ns="$(date +%s%N)"
+  rm -rf "$final_dir" "$staging_dir" || return 1
+  mkdir -p "$staging_dir" || return 1
+  if [[ ! -d "$fts_base_dir/log" ]]; then
+    echo "profiled FTS log directory is missing" >&2
+    return 1
+  fi
+  log_files="$(find "$fts_base_dir/log" -type f -printf '.' | wc -c)" || return 1
+  log_bytes="$(find "$fts_base_dir/log" -type f -printf '%s\n' \
+    | awk '{total += $1} END {print total + 0}')" || return 1
+  if ! tar -C "$fts_base_dir" -cf - log \
+      | zstd -q -T0 -c > "$archive"; then
+    return 1
+  fi
+  [[ -s "$archive" ]] || return 1
+  zstd -q -t "$archive" || return 1
+  archive_bytes="$(stat -c '%s' "$archive")" || return 1
+  archive_sha256="$(sha256sum "$archive" | awk '{print $1}')" || return 1
+  finished_ns="$(date +%s%N)"
+  {
+    printf 'status=complete\nphase=%s\n' "$fts_profile_phase"
+    printf 'started_ns=%s\nfinished_ns=%s\n' "$started_ns" "$finished_ns"
+    printf 'profile_workload_started_ns=%s\nprofile_workload_finished_ns=%s\n' \
+      "${profile_workload_started_ns:-not_available}" \
+      "${profile_workload_finished_ns:-not_available}"
+    printf 'log_files=%s\nlog_bytes=%s\n' "$log_files" "$log_bytes"
+    printf 'archive_bytes=%s\narchive_sha256=%s\n' \
+      "$archive_bytes" "$archive_sha256"
+  } > "$manifest" || return 1
+  mv "$staging_dir" "$final_dir" || return 1
+  staging_dir=""
+)
+
+run_fixed_fts_workloads() {
+  if [[ "$profile_fts" == "1" && "$fts_profile_phase" == "cold" ]]; then
+    rm -f "$output_dir/fts-profiled-workload-report.txt" \
+      "$output_dir/fts-profiled-workload-console.log" \
+      "$output_dir/fts-profiled-workload-status.txt"
+    run_profiled_fts
+    [[ -f "$output_dir/fts-profiled-workload-console.log" ]] || return 1
+    [[ -s "$output_dir/fts-profiled-workload-status.txt" ]] || return 1
+    local workload_status
+    workload_status="$(cat "$output_dir/fts-profiled-workload-status.txt")"
+    if [[ "$workload_status" == "0" ]]; then
+      :
+    elif [[ ! "$workload_status" =~ ^[0-9]+$ ]] \
+        || (( workload_status == 0 || workload_status > 255 )); then
+      echo "profiled FTS workload status is invalid: $workload_status" >&2
+      return 1
+    else
+      return "$workload_status"
+    fi
+    [[ -s "$output_dir/fts-profiled-workload-report.txt" ]] || return 1
+    cp "$output_dir/fts-profiled-workload-report.txt" "$output_dir/fts-report.txt"
+    cp "$output_dir/fts-profiled-workload-console.log" "$output_dir/fts-console.log"
+  else
+    LABEL="$(git rev-parse --short=12 HEAD)" ROWS=20000 BATCH=500 \
+      ROUNDS=3000 QUERY_ROUNDS=200 SAMPLES=3 WARMUP=30 SKIP_LOAD=0 \
+      OUTPUT="$output_dir/fts-report.txt" \
+      bash "$repo_root/tools/benchmark/fts_large_bench.sh" \
+      > "$output_dir/fts-console.log" 2>&1
+  fi
+  python3 "$repo_root/tools/benchmark/fts_large_bench_score.py" \
+    "$output_dir/fts-report.txt" > "$output_dir/fts-score.json"
+  if [[ "$profile_fts" == "1" && "$fts_profile_phase" == "warm" ]]; then
+    run_profiled_fts
+  fi
+  if [[ "$profile_fts" == "1" ]]; then
+    snapshot_profiled_fts_logs
+  fi
+}
+# FTS_PROFILE_PHASE_HELPERS_END
 
 resolve_observer_pid() {
   local home_path pid_output candidate proc_path exe_path exe_name cwd_path cmdline
@@ -665,16 +765,7 @@ if [[ "$run_fts" == "1" \
     > "$output_dir/fts-ready.log" 2>&1
   export MYSQL="$client -h127.0.0.1 -P${mysql_port} -uroot -N -s -A --default-character-set=utf8mb4"
   export MYSQL_VERBOSE="$client -h127.0.0.1 -P${mysql_port} -uroot -A --default-character-set=utf8mb4"
-  LABEL="$(git rev-parse --short=12 HEAD)" ROWS=20000 BATCH=500 \
-    ROUNDS=3000 QUERY_ROUNDS=200 SAMPLES=3 WARMUP=30 SKIP_LOAD=0 \
-    OUTPUT="$output_dir/fts-report.txt" \
-    bash "$repo_root/tools/benchmark/fts_large_bench.sh" \
-    > "$output_dir/fts-console.log" 2>&1
-  python3 "$repo_root/tools/benchmark/fts_large_bench_score.py" \
-    "$output_dir/fts-report.txt" > "$output_dir/fts-score.json"
-  if [[ "$profile_fts" == "1" ]]; then
-    run_profiled_fts
-  fi
+  run_fixed_fts_workloads
   if [[ "$run_fts_correctness" == "1" ]]; then
     if [[ "$fts_diagnostics_mode" == "pending-schema" ]]; then
       set +e

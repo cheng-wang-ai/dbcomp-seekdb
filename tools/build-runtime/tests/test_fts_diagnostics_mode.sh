@@ -132,11 +132,43 @@ expect_invalid() {
 expect_invalid RUN_FTS=0 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 DIAGNOSTIC_PHASE=fts
 expect_invalid RUN_FTS=1 PROFILE_FTS=1 RUN_FTS_CORRECTNESS=1 DIAGNOSTIC_PHASE=fts
 expect_invalid RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 DIAGNOSTIC_PHASE=ai-function
+expect_profile_phase_invalid() {
+  expected="$1"
+  shift
+  error_log="$tmp/invalid-profile-phase.log"
+  set +e
+  env "$@" FTS_DIAGNOSTICS_MODE=normal DIAGNOSTIC_PHASE=fts \
+    bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/invalid-profile-phase" \
+    >/dev/null 2>"$error_log"
+  status=$?
+  set -e
+  test "$status" -eq 2
+  grep -Fxq "$expected" "$error_log"
+}
+expect_profile_phase_invalid 'FTS_PROFILE_PHASE must be warm or cold' \
+  RUN_FTS=1 PROFILE_FTS=1 FTS_PROFILE_PHASE=invalid
+expect_profile_phase_invalid 'PROFILE_FTS=1 requires RUN_FTS=1' \
+  RUN_FTS=0 PROFILE_FTS=1 FTS_PROFILE_PHASE=cold
+expect_profile_phase_invalid \
+  'FTS_PROFILE_PHASE=cold requires RUN_FTS=1 and PROFILE_FTS=1' \
+  RUN_FTS=1 PROFILE_FTS=0 FTS_PROFILE_PHASE=cold
+set +e
+RUN_FTS=0 PROFILE_FTS=0 FTS_PROFILE_PHASE=warm \
+  FTS_DIAGNOSTICS_MODE=normal DIAGNOSTIC_PHASE=fts \
+  bash "$helper/run-seekdb-diagnostics.sh" /missing "$tmp/legal-warm-missing" \
+  >/dev/null 2>"$tmp/legal-warm-missing.log"
+status=$?
+set -e
+test "$status" -eq 2
+! grep -Fq 'FTS_PROFILE_PHASE' "$tmp/legal-warm-missing.log"
 grep -Fq "inputs.fts_diagnostics != 'pending-schema'" "$workflow"
 grep -Fq "inputs.fts_diagnostics == 'pending-schema'" "$workflow"
 grep -Fq "candidate_ref empty" "$workflow"
 test "$(grep -Fc "inputs.candidate_ref == '' && inputs.fts_diagnostics != 'pending-schema'" "$workflow")" -eq 2
 grep -Fq "seekdb-runtime-diagnostics-paired-fts" "$workflow"
+grep -Fq 'fts_profile_phase:' "$workflow"
+grep -Fq 'cold FTS profiling requires run_fts=true, profile_fts=true, candidate_ref empty' \
+  "$workflow"
 grep -Fq "id: original_fts_mysqltests" "$workflow"
 grep -Fq "steps.paired_fts.outputs.candidate_ready == 'true'" "$workflow"
 grep -Fq -- "--case fts_index/simple_query" "$workflow"

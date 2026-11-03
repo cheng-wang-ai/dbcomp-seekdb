@@ -18,10 +18,18 @@ on:
         default: false
         type: boolean
       profile_fts:
-        description: Separately profile a second fixed FTS workload with perf
+        description: Enable perf profiling for the selected fixed FTS workload phase
         required: true
         default: false
         type: boolean
+      fts_profile_phase:
+        description: Profile the warm second workload or the cold first workload
+        required: true
+        default: warm
+        type: choice
+        options:
+          - warm
+          - cold
       check_ai_concurrency:
         description: Run post-mysqltest AI completion max-concurrency runtime QA
         required: true
@@ -56,6 +64,7 @@ jobs:
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
+          FTS_PROFILE_PHASE: ${{ inputs.fts_profile_phase }}
           FTS_DIAGNOSTICS: ${{ inputs.fts_diagnostics }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
@@ -77,6 +86,12 @@ jobs:
               && ( "$CANDIDATE_REF" == "$SOURCE_REF" || "$RUN_FTS" != "1" \
                    || "$PROFILE_FTS" != "0" ) ]]; then
             echo "paired FTS requires a distinct candidate, run_fts=true, profile_fts=false" >&2
+            exit 2
+          fi
+          if [[ "$FTS_PROFILE_PHASE" == "cold" \
+              && ( "$RUN_FTS" != "1" || "$PROFILE_FTS" != "1" \
+                   || -n "$CANDIDATE_REF" ) ]]; then
+            echo "cold FTS profiling requires run_fts=true, profile_fts=true, candidate_ref empty" >&2
             exit 2
           fi
           if [[ "$FTS_DIAGNOSTICS" == "pending-schema" \
@@ -401,6 +416,7 @@ jobs:
         env:
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
+          FTS_PROFILE_PHASE: ${{ inputs.fts_profile_phase }}
           RUN_FTS_CORRECTNESS: ${{ inputs.run_fts && !inputs.profile_fts && '1' || '0' }}
           FTS_DIAGNOSTICS_MODE: ${{ inputs.fts_diagnostics }}
           FTS_CORRECTNESS_LABEL: base-before
@@ -420,6 +436,7 @@ jobs:
           fi
           find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' \
             ! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst' \
+            ! -name 'fts-log-after-profiled-benchmark.tar.zst' \
             -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"
@@ -452,7 +469,9 @@ jobs:
         run: |
           phase_dir="$DIAGNOSTIC_DIR/paired-fts"
           mkdir -p "$phase_dir"
-          find "$phase_dir" -type f -size +2M -exec sh -c \
+          find "$phase_dir" -type f \
+            ! -name 'fts-log-after-profiled-benchmark.tar.zst' \
+            -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"
 
@@ -590,6 +609,7 @@ jobs:
           fi
           find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' \
             ! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst' \
+            ! -name 'fts-log-after-profiled-benchmark.tar.zst' \
             -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"
@@ -632,6 +652,7 @@ jobs:
           fi
           find "$phase_dir" -type f ! -name 'fts-perf.data' ! -name 'fts-perf.data.zst' \
             ! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst' \
+            ! -name 'fts-log-after-profiled-benchmark.tar.zst' \
             -size +2M -exec sh -c \
             'tail -c 2097152 "$1" > "$1.tail" && mv "$1.tail" "$1"' sh {} \;
           du -sh "$phase_dir"

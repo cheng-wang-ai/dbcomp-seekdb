@@ -16,8 +16,24 @@ grep -Fq 'fts-perf-report-full.txt.zst' "$runner"
 ! grep -Fq 'truncated after 12000 lines' "$runner"
 test "$(grep -Fc "! -name 'fts-perf-script.txt.zst' ! -name 'fts-perf-report-full.txt.zst'" \
   "$workflow")" -eq 3
+test "$(grep -Fc "! -name 'fts-log-after-profiled-benchmark.tar.zst'" \
+  "$workflow")" -eq 4
+grep -Fq 'fts_profile_phase:' "$workflow"
+grep -Fq 'FTS_PROFILE_PHASE: ${{ inputs.fts_profile_phase }}' "$workflow"
+python3 - "$runner" <<'PY'
+import pathlib
+import sys
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+main_call = text.index("  run_fixed_fts_workloads\n", text.index("export MYSQL="))
+correctness = text.index('  if [[ "$run_fts_correctness" == "1" ]]', main_call)
+assert main_call < correctness
+PY
+test "$(sed -n '/# PROFILE_LIFECYCLE_HELPERS_BEGIN/,/^cleanup() {/p' "$runner" \
+  | sha256sum | awk '{print $1}')" \
+  = 0c5aa8796879f4a9f9a7190cee04152f7f6eb5c406b76ec5d74c668b2732dc17
 
 # Source only the bounded profiler implementation, not the diagnostics main.
+source <(sed -n '/# FTS_PROFILE_PHASE_HELPERS_BEGIN/,/# FTS_PROFILE_PHASE_HELPERS_END/p' "$runner")
 source <(sed -n '/# PROFILE_LIFECYCLE_HELPERS_BEGIN/,/# PROFILE_LIFECYCLE_HELPERS_END/p' "$runner")
 source <(sed -n '/^run_profiled_fts() {$/,/^}$/p' "$runner")
 
@@ -36,11 +52,24 @@ cat > "$repo_root/tools/benchmark/fts_large_bench.sh" <<'EOF'
 set -euo pipefail
 : "${OUTPUT:?}"
 printf 'started\n' > "${STUB_WORKLOAD_MARKER:?}"
+if [[ -n "${STUB_PHASE_TRACE:-}" ]]; then
+  printf 'unprofiled\n' >> "$STUB_PHASE_TRACE"
+fi
 sleep "${STUB_WORKLOAD_SLEEP:-0}"
 printf 'fixture report\n' > "$OUTPUT"
 exit "${STUB_WORKLOAD_STATUS:-0}"
 EOF
 chmod +x "$repo_root/tools/benchmark/fts_large_bench.sh"
+cat > "$repo_root/tools/benchmark/fts_large_bench_score.py" <<'PY'
+#!/usr/bin/env python3
+import os
+trace = os.environ.get("STUB_PHASE_TRACE")
+if trace:
+    with open(trace, "a", encoding="utf-8") as output:
+        output.write("score\n")
+print('{}')
+PY
+chmod +x "$repo_root/tools/benchmark/fts_large_bench_score.py"
 
 cat > "$fake_bin/sudo" <<'EOF'
 #!/usr/bin/env bash
@@ -149,6 +178,180 @@ binary="$(readlink -f "/proc/$fixture_observer_pid/exe")"
 resolve_observer_pid() { printf '%s\n' "$fixture_observer_pid"; }
 RUNNER_TEMP="$fixture_root/runner"
 export RUNNER_TEMP PATH="$fake_bin:$PATH"
+
+for phase in warm cold; do
+  (
+    output_dir="$fixture_root/phase-$phase"
+    mkdir -p "$output_dir"
+    profile_fts=1
+    fts_profile_phase="$phase"
+    STUB_PHASE_TRACE="$output_dir/trace.txt"
+    STUB_WORKLOAD_MARKER="$output_dir/workload.marker"
+    STUB_WORKLOAD_SLEEP=0
+    STUB_WORKLOAD_STATUS=0
+    export STUB_PHASE_TRACE STUB_WORKLOAD_MARKER STUB_WORKLOAD_SLEEP STUB_WORKLOAD_STATUS
+    run_profiled_fts() {
+      printf 'profiled\n' >> "$STUB_PHASE_TRACE"
+      printf 'fixture report\n' > "$output_dir/fts-profiled-workload-report.txt"
+      printf 'fixture console\n' > "$output_dir/fts-profiled-workload-console.log"
+      printf '0\n' > "$output_dir/fts-profiled-workload-status.txt"
+    }
+    snapshot_profiled_fts_logs() {
+      printf 'snapshot\n' >> "$STUB_PHASE_TRACE"
+    }
+    run_fixed_fts_workloads
+    test -s "$output_dir/fts-score.json"
+    if [[ "$phase" == warm ]]; then
+      test "$(cat "$STUB_PHASE_TRACE")" = $'unprofiled\nscore\nprofiled\nsnapshot'
+    else
+      test "$(cat "$STUB_PHASE_TRACE")" = $'profiled\nscore\nsnapshot'
+      cmp "$output_dir/fts-profiled-workload-report.txt" "$output_dir/fts-report.txt"
+      cmp "$output_dir/fts-profiled-workload-console.log" "$output_dir/fts-console.log"
+    fi
+  )
+done
+
+(
+  output_dir="$fixture_root/phase-cold-workload-fail"
+  mkdir -p "$output_dir"
+  profile_fts=1
+  fts_profile_phase=cold
+  run_profiled_fts() {
+    printf 'partial report\n' > "$output_dir/fts-profiled-workload-report.txt"
+    printf 'failed console\n' > "$output_dir/fts-profiled-workload-console.log"
+    printf '7\n' > "$output_dir/fts-profiled-workload-status.txt"
+  }
+  snapshot_profiled_fts_logs() {
+    : > "$output_dir/unexpected-snapshot"
+  }
+  set +e
+  run_fixed_fts_workloads
+  status=$?
+  set -e
+  test "$status" -eq 7
+  test ! -e "$output_dir/fts-report.txt"
+  test ! -e "$output_dir/fts-score.json"
+  test ! -e "$output_dir/unexpected-snapshot"
+)
+
+(
+  output_dir="$fixture_root/phase-cold-stale-workload"
+  mkdir -p "$output_dir"
+  profile_fts=1
+  fts_profile_phase=cold
+  printf 'old report\n' > "$output_dir/fts-profiled-workload-report.txt"
+  printf 'old console\n' > "$output_dir/fts-profiled-workload-console.log"
+  printf '0\n' > "$output_dir/fts-profiled-workload-status.txt"
+  run_profiled_fts() { :; }
+  snapshot_profiled_fts_logs() {
+    : > "$output_dir/unexpected-snapshot"
+  }
+  set +e
+  run_fixed_fts_workloads
+  status=$?
+  set -e
+  test "$status" -ne 0
+  test ! -e "$output_dir/fts-profiled-workload-report.txt"
+  test ! -e "$output_dir/fts-profiled-workload-console.log"
+  test ! -e "$output_dir/fts-profiled-workload-status.txt"
+  test ! -e "$output_dir/fts-report.txt"
+  test ! -e "$output_dir/fts-score.json"
+  test ! -e "$output_dir/unexpected-snapshot"
+)
+
+output_dir="$fixture_root/snapshot-success"
+fts_base_dir="$fixture_root/snapshot-instance"
+fts_profile_phase=cold
+profile_workload_started_ns=111
+profile_workload_finished_ns=222
+mkdir -p "$output_dir" "$fts_base_dir/log"
+head -c 2200000 /dev/urandom > "$fts_base_dir/log/seekdb.log"
+snapshot_profiled_fts_logs
+snapshot_dir="$output_dir/fts-log-after-profiled-benchmark-snapshot"
+archive="$snapshot_dir/fts-log-after-profiled-benchmark.tar.zst"
+manifest="$snapshot_dir/manifest.txt"
+grep -qx 'status=complete' "$manifest"
+grep -qx 'phase=cold' "$manifest"
+grep -Eq '^started_ns=[0-9]+$' "$manifest"
+grep -Eq '^finished_ns=[0-9]+$' "$manifest"
+grep -qx 'profile_workload_started_ns=111' "$manifest"
+grep -qx 'profile_workload_finished_ns=222' "$manifest"
+grep -Eq '^log_bytes=22[0-9]{5}$' "$manifest"
+grep -qx "archive_bytes=$(stat -c '%s' "$archive")" "$manifest"
+grep -qx "archive_sha256=$(sha256sum "$archive" | awk '{print $1}')" "$manifest"
+zstd -q -t "$archive"
+zstd -q -dc "$archive" | tar -tf - | grep -qx 'log/seekdb.log'
+mkdir -p "$fixture_root/snapshot-extracted"
+zstd -q -dc "$archive" | tar -C "$fixture_root/snapshot-extracted" -xf -
+cmp "$fts_base_dir/log/seekdb.log" \
+  "$fixture_root/snapshot-extracted/log/seekdb.log"
+
+output_dir="$fixture_root/snapshot-compress-failure"
+fts_base_dir="$fixture_root/snapshot-compress-failure-instance"
+failure_bin="$fixture_root/snapshot-failure-bin"
+mkdir -p "$output_dir" "$fts_base_dir/log" "$failure_bin"
+printf 'log\n' > "$fts_base_dir/log/seekdb.log"
+cat > "$failure_bin/zstd" <<'EOF'
+#!/usr/bin/env bash
+exit 23
+EOF
+chmod +x "$failure_bin/zstd"
+if PATH="$failure_bin:$PATH" snapshot_profiled_fts_logs; then
+  echo 'snapshot unexpectedly succeeded with failing zstd' >&2
+  exit 1
+fi
+test ! -e "$output_dir/fts-log-after-profiled-benchmark-snapshot"
+test -z "$(find "$output_dir" -maxdepth 1 \
+  -name '.fts-log-after-profiled-benchmark-snapshot.tmp.*' -print -quit)"
+
+output_dir="$fixture_root/snapshot-publish-failure"
+fts_base_dir="$fixture_root/snapshot-publish-failure-instance"
+publish_failure_bin="$fixture_root/snapshot-publish-failure-bin"
+mkdir -p "$output_dir" "$fts_base_dir/log" "$publish_failure_bin"
+printf 'log\n' > "$fts_base_dir/log/seekdb.log"
+cat > "$publish_failure_bin/mv" <<'EOF'
+#!/usr/bin/env bash
+exit 24
+EOF
+chmod +x "$publish_failure_bin/mv"
+if PATH="$publish_failure_bin:$PATH" snapshot_profiled_fts_logs; then
+  echo 'snapshot unexpectedly succeeded with failing publish rename' >&2
+  exit 1
+fi
+test ! -e "$output_dir/fts-log-after-profiled-benchmark-snapshot"
+test -z "$(find "$output_dir" -maxdepth 1 \
+  -name '.fts-log-after-profiled-benchmark-snapshot.tmp.*' -print -quit)"
+
+output_dir="$fixture_root/snapshot-signal"
+fts_base_dir="$fixture_root/snapshot-signal-instance"
+signal_bin="$fixture_root/snapshot-signal-bin"
+mkdir -p "$output_dir" "$fts_base_dir/log" "$signal_bin"
+printf 'log\n' > "$fts_base_dir/log/seekdb.log"
+cat > "$signal_bin/tar" <<'EOF'
+#!/usr/bin/env bash
+kill -TERM "$PPID"
+sleep 0.1
+exit 25
+EOF
+chmod +x "$signal_bin/tar"
+set +e
+PATH="$signal_bin:$PATH" snapshot_profiled_fts_logs
+signal_status=$?
+set -e
+test "$signal_status" -eq 143
+test ! -e "$output_dir/fts-log-after-profiled-benchmark-snapshot"
+test -z "$(find "$output_dir" -maxdepth 1 \
+  -name '.fts-log-after-profiled-benchmark-snapshot.tmp.*' -print -quit)"
+
+output_dir="$fixture_root/snapshot-failure"
+fts_base_dir="$fixture_root/missing-snapshot-instance"
+mkdir -p "$output_dir"
+set +e
+snapshot_profiled_fts_logs
+snapshot_status=$?
+set -e
+test "$snapshot_status" -ne 0
+test ! -e "$output_dir/fts-log-after-profiled-benchmark-snapshot"
 
 reset_profile_globals() {
   profile_perf_pid=""
