@@ -382,11 +382,29 @@ int ObFTRangeDict::find_first_char_range(const ObString &single_word, ObIFTDict 
 {
   int ret = OB_SUCCESS;
   bool found = false;
-  for (int i = 0; OB_SUCC(ret) && !found && i < range_dicts_.size(); ++i) {
-    if (range_dicts_[i].start_.get_word().compare(single_word) <= 0
-        && range_dicts_[i].end_.get_word().compare(single_word) >= 0) {
-      dict = range_dicts_[i].dict_;
+  if (ranges_are_byte_ordered_) {
+    int64_t left = 0;
+    int64_t right = range_dicts_.size();
+    while (left < right) {
+      const int64_t mid = left + (right - left) / 2;
+      if (range_dicts_[mid].end_.get_word().compare(single_word) < 0) {
+        left = mid + 1;
+      } else {
+        right = mid;
+      }
+    }
+    if (left < range_dicts_.size()
+        && range_dicts_[left].start_.get_word().compare(single_word) <= 0) {
+      dict = range_dicts_[left].dict_;
       found = true;
+    }
+  } else {
+    for (int64_t i = 0; OB_SUCC(ret) && !found && i < range_dicts_.size(); ++i) {
+      if (range_dicts_[i].start_.get_word().compare(single_word) <= 0
+          && range_dicts_[i].end_.get_word().compare(single_word) >= 0) {
+        dict = range_dicts_[i].dict_;
+        found = true;
+      }
     }
   }
   if (!found) {
@@ -399,6 +417,7 @@ int ObFTRangeDict::find_first_char_range(const ObString &single_word, ObIFTDict 
 int ObFTRangeDict::build_dict_from_cache(const ObFTCacheRangeContainer &range_container)
 {
   int ret = OB_SUCCESS;
+  ranges_are_byte_ordered_ = false;
   for (ObList<ObFTCacheRangeHandle *, ObIAllocator>::const_iterator iter = range_container.get_handles().begin();
        OB_SUCC(ret) && iter != range_container.get_handles().end();
        iter++) {
@@ -415,6 +434,14 @@ int ObFTRangeDict::build_dict_from_cache(const ObFTCacheRangeContainer &range_co
       if (OB_FAIL(range_dicts_.push_back(range))) {
       }
     }
+  }
+  if (OB_SUCC(ret)) {
+    bool is_byte_ordered = true;
+    for (int64_t i = 0; is_byte_ordered && i < range_dicts_.size(); ++i) {
+      is_byte_ordered = range_dicts_[i].start_.get_word().compare(range_dicts_[i].end_.get_word()) <= 0
+          && (0 == i || range_dicts_[i - 1].end_.get_word().compare(range_dicts_[i].start_.get_word()) < 0);
+    }
+    ranges_are_byte_ordered_ = is_byte_ordered;
   }
   return ret;
 }
