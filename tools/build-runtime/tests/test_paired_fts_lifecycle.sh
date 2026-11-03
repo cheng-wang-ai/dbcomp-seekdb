@@ -216,7 +216,7 @@ ordering_rows='[["1"],["2"],["3"],["4"],["5"],["6"],["7"],["8"],["9"],["10"],["1
 equal_value_rows='[["1","1"],["2","1"],["3","1"],["4","1"],["5","1"],["6","1"],["7","1"],["8","1"],["9","1"],["10","1"],["11","1"],["12","1"],["13","1"],["14","1"],["15","1"],["16","1"],["17","1"],["18","1"],["19","1"],["20","1"],["21","1"],["22","1"],["23","1"],["24","1"],["25","1"],["26","1"],["27","1"],["28","1"]]'
 count_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["2"]]}'
 prepared_count_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["2"],["1"]]}'
-count_stage="{\"single_token\":$count_query,\"two_token_overlap\":$count_query,\"repeated_token\":$count_query,\"empty\":$count_query,\"no_hit\":$count_query,\"null_search\":$count_query,\"stopword\":$count_query,\"ordinary_and\":$count_query,\"scalar_subquery\":$count_query,\"any_subquery\":$count_query,\"prepared_terms\":$prepared_count_query,\"long_taat_fallback\":$count_query}"
+count_stage="{\"single_token\":$count_query,\"two_token_overlap\":$count_query,\"repeated_token\":$count_query,\"empty\":$count_query,\"no_hit\":$count_query,\"null_search\":$count_query,\"stopword\":$count_query,\"ordinary_and\":$count_query,\"count_argument\":$count_query,\"scalar_subquery\":$count_query,\"any_subquery\":$count_query,\"prepared_terms\":$prepared_count_query,\"long_taat_fallback\":$count_query}"
 long_tokenize="$(python3 - <<'PY'
 import json
 detail = {"tokens": [{"token%03d" % index: 1} for index in range(257)], "doc_len": 257}
@@ -268,6 +268,7 @@ cat > "$destination/fts-correctness.json" <<JSON
     "eligible_single": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
     "eligible_multi": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
     "eligible_ordinary_and": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "ineligible_count_argument": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_or": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_not": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_boolean": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},

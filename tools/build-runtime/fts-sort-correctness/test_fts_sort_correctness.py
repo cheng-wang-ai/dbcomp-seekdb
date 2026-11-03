@@ -183,6 +183,11 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("ORDER BY", sql)
         self.assertIn(" AND id > 1", sql)
 
+    def test_count_argument_sql_preserves_count_one(self):
+        sql = probe.count_argument_sql("safe")
+        self.assertTrue(sql.startswith("SELECT COUNT(1) FROM `safe`.`docs` WHERE MATCH(body)"))
+        self.assertNotIn("COUNT(*)", sql)
+
     def test_prepared_count_reuses_one_connection_for_two_terms(self):
         client = RecordingClient()
         result = probe.prepared_count_query(client, "safe")
@@ -234,10 +239,11 @@ class ProbeTests(unittest.TestCase):
     def test_count_explain_matrix_contains_eligible_and_exclusion_controls(self):
         plan = {"ok": True, "returncode": 0,
                 "rows": [["calc_relevance=true"]]}
-        client = FakeClient([plan] * 10)
+        client = FakeClient([plan] * 11)
         matrix = probe.count_explain_matrix(client, "safe")
         self.assertEqual(set(matrix), {
             "eligible_single", "eligible_multi", "eligible_ordinary_and",
+            "ineligible_count_argument",
             "ineligible_or", "ineligible_not", "ineligible_boolean",
             "ineligible_score_observing", "ineligible_nested_limit",
             "ineligible_scalar_subquery", "ineligible_any_subquery",

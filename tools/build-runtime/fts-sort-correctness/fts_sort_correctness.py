@@ -299,12 +299,13 @@ def fts_query(client: Client, db: str, term: str,
 
 COUNT_QUERY_NAMES = (
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
-    "null_search", "stopword", "ordinary_and", "scalar_subquery", "any_subquery",
-    "prepared_terms", "long_taat_fallback",
+    "null_search", "stopword", "ordinary_and", "count_argument", "scalar_subquery",
+    "any_subquery", "prepared_terms", "long_taat_fallback",
 )
 POSITIVE_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
-    "scalar_subquery", "any_subquery", "prepared_terms", "long_taat_fallback",
+    "count_argument", "scalar_subquery", "any_subquery", "prepared_terms",
+    "long_taat_fallback",
 }
 
 LONG_QUERY_NONSENSE_TERM_COUNT = 320
@@ -344,6 +345,10 @@ def count_match_sql(db: str, term: str, ordinary_and: bool = False,
 
 def count_query(client: Client, sql: str) -> dict[str, Any]:
     return count_outcome(client.run(sql, check=False))
+
+
+def count_argument_sql(db: str) -> str:
+    return count_match_sql(db, "database").replace("COUNT(*)", "COUNT(1)", 1)
 
 
 def count_subquery_sql(db: str, quantified: bool = False) -> str:
@@ -406,6 +411,7 @@ def count_stage(client: Client, db: str) -> dict[str, Any]:
         "stopword": count_query(client, count_match_sql(db, "the")),
         "ordinary_and": count_query(
             client, count_match_sql(db, "database", ordinary_and=True)),
+        "count_argument": count_query(client, count_argument_sql(db)),
         "scalar_subquery": count_query(client, count_subquery_sql(db)),
         "any_subquery": count_query(client, count_subquery_sql(db, quantified=True)),
         "prepared_terms": prepared_count_query(client, db),
@@ -447,6 +453,8 @@ def count_explain_matrix(client: Client, db: str) -> dict[str, Any]:
         "eligible_multi": explain_evidence(client, count_match_sql(db, "database audit")),
         "eligible_ordinary_and": explain_evidence(
             client, count_match_sql(db, "database", ordinary_and=True)),
+        "ineligible_count_argument": explain_evidence(
+            client, count_argument_sql(db)),
         "ineligible_or": explain_evidence(
             client, f"SELECT COUNT(*) FROM `{db}`.docs WHERE {database} "
                     f"AND ({audit} OR id=6)"),

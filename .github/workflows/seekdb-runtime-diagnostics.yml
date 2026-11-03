@@ -401,7 +401,7 @@ jobs:
         env:
           RUN_FTS: ${{ inputs.run_fts && '1' || '0' }}
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
-          RUN_FTS_CORRECTNESS: ${{ (inputs.candidate_ref != '' || inputs.fts_diagnostics == 'pending-schema') && '1' || '0' }}
+          RUN_FTS_CORRECTNESS: ${{ inputs.run_fts && !inputs.profile_fts && '1' || '0' }}
           FTS_DIAGNOSTICS_MODE: ${{ inputs.fts_diagnostics }}
           FTS_CORRECTNESS_LABEL: base-before
           DIAGNOSTIC_PHASE: fts

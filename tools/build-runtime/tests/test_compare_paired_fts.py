@@ -85,8 +85,8 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
         stage: {name: {**count_query, "raw_rows": (
             [["2"], ["1"]] if name == "prepared_terms" else [["2"]])} for name in (
             "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
-            "null_search", "stopword", "ordinary_and", "scalar_subquery",
-            "any_subquery", "prepared_terms", "long_taat_fallback")}
+            "null_search", "stopword", "ordinary_and", "count_argument",
+            "scalar_subquery", "any_subquery", "prepared_terms", "long_taat_fallback")}
         for stage in ("initial", "post_update", "post_delete")
     }
     eligible_explains = {
@@ -94,7 +94,8 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
     ineligible_explains = {
         "ineligible_or", "ineligible_not", "ineligible_boolean",
         "ineligible_score_observing", "ineligible_nested_limit",
-        "ineligible_scalar_subquery", "ineligible_any_subquery"}
+        "ineligible_scalar_subquery", "ineligible_any_subquery",
+        "ineligible_count_argument"}
     tokenize_detail = {
         "tokens": [{"token{:03d}".format(index): 1} for index in range(257)],
         "doc_len": 257,
@@ -265,6 +266,24 @@ class ComparatorTest(unittest.TestCase):
             candidate_probe=changed, strategy="boolean_count_daat")
         self.assertEqual(result.returncode, 2)
         self.assertIn("long-query COUNT did not hit a row", comparison["errors"][0])
+
+    def test_boolean_count_daat_rejects_false_count_argument_control(self):
+        changed = probe("candidate")
+        evidence = changed["count_explain"]["ineligible_count_argument"]
+        evidence["activation"] = "false"
+        evidence["calc_relevance_values"] = ["false"]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_daat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_boolean_count_daat_rejects_count_argument_drift(self):
+        changed = probe("candidate")
+        changed["count_queries"]["post_update"]["count_argument"]["raw_rows"] = [["999"]]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_daat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("COUNT outcomes mismatch", comparison["errors"][0])
 
     def test_boolean_count_taat_rejects_count_mismatch(self):
         changed = probe("candidate")
