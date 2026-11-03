@@ -165,9 +165,11 @@ snapshot_profiled_fts_logs() (
   set -euo pipefail
   local final_dir="$output_dir/fts-log-after-profiled-benchmark-snapshot"
   local staging_dir="$output_dir/.fts-log-after-profiled-benchmark-snapshot.tmp.$$"
+  local capture_dir="$staging_dir/captured"
   local archive="$staging_dir/fts-log-after-profiled-benchmark.tar.zst"
   local manifest="$staging_dir/manifest.txt"
-  local started_ns finished_ns archive_bytes archive_sha256 log_files log_bytes
+  local started_ns finished_ns capture_started_ns capture_finished_ns
+  local archive_bytes archive_sha256 log_files log_bytes
   cleanup_snapshot_staging() {
     if [[ -n "$staging_dir" ]]; then
       rm -rf "$staging_dir"
@@ -178,15 +180,20 @@ snapshot_profiled_fts_logs() (
   trap 'exit 143' TERM
   started_ns="$(date +%s%N)"
   rm -rf "$final_dir" "$staging_dir" || return 1
-  mkdir -p "$staging_dir" || return 1
-  if [[ ! -d "$fts_base_dir/log" ]]; then
-    echo "profiled FTS log directory is missing" >&2
+  umask 077
+  mkdir -p "$capture_dir" || return 1
+  if [[ ! -d "$fts_base_dir/log" || -L "$fts_base_dir/log" ]]; then
+    echo "profiled FTS log directory is missing or is a symlink" >&2
     return 1
   fi
-  log_files="$(find "$fts_base_dir/log" -type f -printf '.' | wc -c)" || return 1
-  log_bytes="$(find "$fts_base_dir/log" -type f -printf '%s\n' \
+  capture_started_ns="$(date +%s%N)"
+  cp -R --no-dereference --no-preserve=ownership \
+    "$fts_base_dir/log" "$capture_dir/log" || return 1
+  capture_finished_ns="$(date +%s%N)"
+  log_files="$(find "$capture_dir/log" -type f -printf '.' | wc -c)" || return 1
+  log_bytes="$(find "$capture_dir/log" -type f -printf '%s\n' \
     | awk '{total += $1} END {print total + 0}')" || return 1
-  if ! tar -C "$fts_base_dir" -cf - log \
+  if ! tar -C "$capture_dir" -cf - log \
       | zstd -q -T0 -c > "$archive"; then
     return 1
   fi
@@ -194,10 +201,14 @@ snapshot_profiled_fts_logs() (
   zstd -q -t "$archive" || return 1
   archive_bytes="$(stat -c '%s' "$archive")" || return 1
   archive_sha256="$(sha256sum "$archive" | awk '{print $1}')" || return 1
+  rm -rf "$capture_dir" || return 1
   finished_ns="$(date +%s%N)"
   {
     printf 'status=complete\nphase=%s\n' "$fts_profile_phase"
     printf 'started_ns=%s\nfinished_ns=%s\n' "$started_ns" "$finished_ns"
+    printf 'capture_mode=stable_copy\n'
+    printf 'capture_started_ns=%s\ncapture_finished_ns=%s\n' \
+      "$capture_started_ns" "$capture_finished_ns"
     printf 'profile_workload_started_ns=%s\nprofile_workload_finished_ns=%s\n' \
       "${profile_workload_started_ns:-not_available}" \
       "${profile_workload_finished_ns:-not_available}"

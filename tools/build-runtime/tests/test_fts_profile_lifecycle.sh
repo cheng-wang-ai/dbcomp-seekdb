@@ -266,6 +266,8 @@ profile_workload_started_ns=111
 profile_workload_finished_ns=222
 mkdir -p "$output_dir" "$fts_base_dir/log"
 head -c 2200000 /dev/urandom > "$fts_base_dir/log/seekdb.log"
+printf 'external\n' > "$fixture_root/external-log-target"
+ln -s "$fixture_root/external-log-target" "$fts_base_dir/log/external-link"
 snapshot_profiled_fts_logs
 snapshot_dir="$output_dir/fts-log-after-profiled-benchmark-snapshot"
 archive="$snapshot_dir/fts-log-after-profiled-benchmark.tar.zst"
@@ -274,17 +276,73 @@ grep -qx 'status=complete' "$manifest"
 grep -qx 'phase=cold' "$manifest"
 grep -Eq '^started_ns=[0-9]+$' "$manifest"
 grep -Eq '^finished_ns=[0-9]+$' "$manifest"
+grep -qx 'capture_mode=stable_copy' "$manifest"
+grep -Eq '^capture_started_ns=[0-9]+$' "$manifest"
+grep -Eq '^capture_finished_ns=[0-9]+$' "$manifest"
 grep -qx 'profile_workload_started_ns=111' "$manifest"
 grep -qx 'profile_workload_finished_ns=222' "$manifest"
 grep -Eq '^log_bytes=22[0-9]{5}$' "$manifest"
 grep -qx "archive_bytes=$(stat -c '%s' "$archive")" "$manifest"
 grep -qx "archive_sha256=$(sha256sum "$archive" | awk '{print $1}')" "$manifest"
 zstd -q -t "$archive"
-zstd -q -dc "$archive" | tar -tf - | grep -qx 'log/seekdb.log'
+zstd -q -dc "$archive" | tar -tf - > "$output_dir/archive-members.txt"
+grep -qx 'log/seekdb.log' "$output_dir/archive-members.txt"
+grep -qx 'log/external-link' "$output_dir/archive-members.txt"
 mkdir -p "$fixture_root/snapshot-extracted"
 zstd -q -dc "$archive" | tar -C "$fixture_root/snapshot-extracted" -xf -
 cmp "$fts_base_dir/log/seekdb.log" \
   "$fixture_root/snapshot-extracted/log/seekdb.log"
+test -L "$fixture_root/snapshot-extracted/log/external-link"
+test "$(readlink "$fixture_root/snapshot-extracted/log/external-link")" \
+  = "$fixture_root/external-log-target"
+test ! -e "$snapshot_dir/captured"
+
+output_dir="$fixture_root/snapshot-live-append"
+fts_base_dir="$fixture_root/snapshot-live-append-instance"
+mkdir -p "$output_dir" "$fts_base_dir/log"
+printf 'stable-prefix\n' > "$fts_base_dir/log/seekdb.log"
+python3 - "$fts_base_dir/log/seekdb.log" "$output_dir/appender-ready" <<'PY' &
+import os
+import pathlib
+import sys
+import time
+
+log = pathlib.Path(sys.argv[1])
+ready = pathlib.Path(sys.argv[2])
+fd = os.open(log, os.O_WRONLY | os.O_APPEND)
+ready.write_text("ready\n", encoding="utf-8")
+try:
+    for number in range(10000):
+        os.write(fd, ("live-%08d\n" % number).encode() * 32)
+        time.sleep(0.001)
+finally:
+    os.close(fd)
+PY
+appender_pid=$!
+for _ in {1..100}; do
+  [[ -f "$output_dir/appender-ready" ]] && break
+  sleep 0.01
+done
+test -f "$output_dir/appender-ready"
+kill -0 "$appender_pid"
+snapshot_profiled_fts_logs
+kill "$appender_pid" 2>/dev/null || true
+wait "$appender_pid" 2>/dev/null || true
+live_snapshot="$output_dir/fts-log-after-profiled-benchmark-snapshot"
+grep -qx 'capture_mode=stable_copy' "$live_snapshot/manifest.txt"
+mkdir -p "$fixture_root/snapshot-live-extracted"
+zstd -q -dc "$live_snapshot/fts-log-after-profiled-benchmark.tar.zst" \
+  | tar -C "$fixture_root/snapshot-live-extracted" -xf -
+python3 - "$fts_base_dir/log/seekdb.log" \
+  "$fixture_root/snapshot-live-extracted/log/seekdb.log" <<'PY'
+import pathlib
+import sys
+
+original = pathlib.Path(sys.argv[1]).read_bytes()
+captured = pathlib.Path(sys.argv[2]).read_bytes()
+assert captured.startswith(b"stable-prefix\n")
+assert original.startswith(captured)
+PY
 
 output_dir="$fixture_root/snapshot-compress-failure"
 fts_base_dir="$fixture_root/snapshot-compress-failure-instance"
