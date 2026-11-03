@@ -41,22 +41,44 @@ EXPECTED_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
     "null_search", "stopword", "ordinary_and", "count_argument", "scalar_subquery",
     "any_subquery", "prepared_terms", "long_taat_fallback",
+    "derived_limit_zero", "derived_limit_two", "derived_limit_three",
+    "derived_limit_twenty", "derived_limit_no_hit", "derived_limit_empty",
+    "derived_prepared_limits",
 }
 POSITIVE_COUNT_QUERIES = {
-    "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
+    "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
+    "ordinary_and",
     "count_argument", "scalar_subquery", "any_subquery", "prepared_terms",
-    "long_taat_fallback",
+    "long_taat_fallback", "derived_limit_zero", "derived_limit_two",
+    "derived_limit_three", "derived_limit_twenty", "derived_limit_no_hit",
+    "derived_limit_empty", "derived_prepared_limits",
 }
-ELIGIBLE_COUNT_EXPLAINS = {
+DIRECT_COUNT_EXPLAINS = {
     "eligible_single", "eligible_multi", "eligible_ordinary_and",
 }
-INELIGIBLE_COUNT_EXPLAINS = {
+NESTED_LIMIT_EXPLAINS = {
+    "nested_count_limit_two", "nested_count_limit_twenty",
+}
+OLD_INELIGIBLE_COUNT_EXPLAINS = {
     "ineligible_or", "ineligible_not", "ineligible_boolean",
-    "ineligible_score_observing", "ineligible_nested_limit",
+    "ineligible_score_observing",
     "ineligible_scalar_subquery", "ineligible_any_subquery",
     "ineligible_count_argument",
 }
-EXPECTED_COUNT_EXPLAINS = ELIGIBLE_COUNT_EXPLAINS | INELIGIBLE_COUNT_EXPLAINS
+NEW_INELIGIBLE_COUNT_EXPLAINS = {
+    "ineligible_outer_where_score", "ineligible_outer_sum_score",
+    "ineligible_outer_count_argument", "ineligible_inner_order_match",
+    "ineligible_inner_offset", "ineligible_inner_ordinary_filter",
+    "ineligible_named_view", "ineligible_sampled_view", "ineligible_shared_cte",
+}
+INELIGIBLE_COUNT_EXPLAINS = (
+    OLD_INELIGIBLE_COUNT_EXPLAINS | NEW_INELIGIBLE_COUNT_EXPLAINS
+)
+EXPECTED_COUNT_EXPLAINS = (
+    DIRECT_COUNT_EXPLAINS | NESTED_LIMIT_EXPLAINS | INELIGIBLE_COUNT_EXPLAINS
+)
+TYPED_UNSUPPORTED_EXPLAIN_CODES = {1064, 1235}
+DERIVED_PREPARED_LIMITS = (0, 1, 20)
 
 
 def load_report(path):
@@ -240,12 +262,31 @@ def comparable_count_queries(probe, name):
             query: comparable_count_outcome(
                 result, name, "{}/{}".format(stage, query),
                 query in POSITIVE_COUNT_QUERIES,
-                2 if query == "prepared_terms" else 1)
+                (2 if query == "prepared_terms" else
+                 3 if query == "derived_prepared_limits" else 1))
             for query, result in queries.items()
         }
         if normalized_stage["long_taat_fallback"]["counts"][0] <= 0:
             raise ValueError("{} long-query COUNT did not hit a row for {}".format(
                 name, stage))
+        single = normalized_stage["single_token"]["counts"][0]
+        no_hit = normalized_stage["no_hit"]["counts"][0]
+        empty = normalized_stage["empty"]["counts"][0]
+        expected_derived = {
+            "derived_limit_zero": [min(single, 0)],
+            "derived_limit_two": [min(single, 2)],
+            "derived_limit_three": [min(single, 3)],
+            "derived_limit_twenty": [min(single, 20)],
+            "derived_limit_no_hit": [min(no_hit, 20)],
+            "derived_limit_empty": [min(empty, 20)],
+            "derived_prepared_limits": [
+                min(single, limit) for limit in DERIVED_PREPARED_LIMITS],
+        }
+        for query, expected in expected_derived.items():
+            if normalized_stage[query]["counts"] != expected:
+                raise ValueError(
+                    "{} derived COUNT min-cardinality mismatch for {}/{}".format(
+                        name, stage, query))
         normalized[stage] = normalized_stage
     return normalized
 
@@ -256,8 +297,22 @@ def comparable_count_explain(probe, name):
         raise ValueError("{} COUNT EXPLAIN evidence is incomplete".format(name))
     normalized = {}
     for query, result in explains.items():
-        if not isinstance(result, dict) or result.get("ok") is not True:
+        if not isinstance(result, dict):
             raise ValueError("{} COUNT EXPLAIN failed for {}".format(name, query))
+        if result.get("ok") is not True:
+            code = result.get("error_code")
+            boundary = result.get("coverage_boundary")
+            if query not in NEW_INELIGIBLE_COUNT_EXPLAINS \
+                    or code not in TYPED_UNSUPPORTED_EXPLAIN_CODES \
+                    or boundary != "typed_sql_unsupported_{}".format(code) \
+                    or not isinstance(result.get("returncode"), int) \
+                    or result["returncode"] == 0 \
+                    or not isinstance(result.get("raw_rows"), list) \
+                    or result.get("activation") != "unsupported" \
+                    or result.get("calc_relevance_values") != []:
+                raise ValueError("{} COUNT EXPLAIN failed for {}".format(name, query))
+            normalized[query] = boundary
+            continue
         activation = result.get("activation")
         values = result.get("calc_relevance_values")
         if activation not in {"true", "false"} or values != [activation]:
@@ -427,7 +482,8 @@ def compare_probe_results(probes, strategy):
         "base_after": "base-after",
     }
     count_evidence_present = ["count_queries" in probe for probe in probes.values()]
-    strict_count_strategy = strategy in {"boolean_count_taat", "boolean_count_daat"}
+    strict_count_strategy = strategy in {
+        "boolean_count_taat", "boolean_count_daat", "cardinality_count_limit"}
     if strict_count_strategy and not all(count_evidence_present):
         raise ValueError("{} requires COUNT evidence in all probes".format(strategy))
     if any(count_evidence_present) and not all(count_evidence_present):
@@ -491,20 +547,51 @@ def compare_probe_results(probes, strategy):
         if all(tokenize_evidence_present) \
                 and current["long_query_tokenization"] != baseline["long_query_tokenization"]:
             raise ValueError("long-query TOKENIZE mismatch between base_before and {}".format(name))
+    unsupported_explain_values = {}
+    if all(count_evidence_present):
+        for query in NEW_INELIGIBLE_COUNT_EXPLAINS:
+            observed = [normalized[name]["count_explain"][query]
+                        for name in ("base_before", "candidate", "base_after")]
+            unsupported = [value.startswith("typed_sql_unsupported_")
+                           for value in observed]
+            if any(unsupported):
+                if not all(unsupported) or len(set(observed)) != 1:
+                    raise ValueError(
+                        "COUNT EXPLAIN unsupported boundary drift for {}".format(query))
+                unsupported_explain_values[query] = observed[0]
     if strict_count_strategy:
-        expected_activation = {
-            "base_before": {query: "true" for query in EXPECTED_COUNT_EXPLAINS},
-            "candidate": {
-                **{query: "false" for query in ELIGIBLE_COUNT_EXPLAINS},
-                **{query: "true" for query in INELIGIBLE_COUNT_EXPLAINS},
-            },
-            "base_after": {query: "true" for query in EXPECTED_COUNT_EXPLAINS},
-        }
+        expected_activation = {}
+        for name in ("base_before", "candidate", "base_after"):
+            if strategy == "cardinality_count_limit":
+                false_queries = set(DIRECT_COUNT_EXPLAINS)
+                if name == "candidate":
+                    false_queries |= NESTED_LIMIT_EXPLAINS
+            else:
+                false_queries = DIRECT_COUNT_EXPLAINS if name == "candidate" else set()
+            expected_activation[name] = {
+                query: ("false" if query in false_queries else "true")
+                for query in EXPECTED_COUNT_EXPLAINS
+            }
+        for query, boundary in unsupported_explain_values.items():
+            for expected in expected_activation.values():
+                expected[query] = boundary
         for name, expected in expected_activation.items():
             if normalized[name]["count_explain"] != expected:
                 raise ValueError("COUNT calc_relevance activation mismatch for {}".format(name))
+        if strategy == "cardinality_count_limit":
+            for query in NESTED_LIMIT_EXPLAINS:
+                evidence = probes["candidate"]["count_explain"][query]
+                if evidence.get("match_order_operator_observed") is not False \
+                        or evidence.get("match_order_operator_markers") != []:
+                    raise ValueError(
+                        "candidate retained MATCH sort/top-k for {}".format(query))
     count_verified = all(count_evidence_present)
     partitioned_supported = count_verified and baseline["partitioned_count"]["supported"]
+    unsupported_explains = {
+        query: baseline["count_explain"][query]
+        for query in NEW_INELIGIBLE_COUNT_EXPLAINS
+        if baseline["count_explain"][query].startswith("typed_sql_unsupported_")
+    } if count_verified else {}
     return {
         "passed": True,
         "score_tolerance": PROBE_SCORE_TOLERANCE,
@@ -515,14 +602,21 @@ def compare_probe_results(probes, strategy):
                      "utf8mb4_unicode_ci_equal_values_both_paths": True,
                      "count_differential": count_verified,
                      "count_calc_relevance_activation": strict_count_strategy,
+                     "derived_limit_cardinality": strategy == "cardinality_count_limit",
                      "long_query_taat_fallback": strategy == "boolean_count_daat"
                      and all(tokenize_evidence_present),
                      "partitioned_fts_count": partitioned_supported},
         "coverage_boundaries": {
             "utf8mb4_unicode_ci_encoded_sort": "not_supported_error_1235",
+            "prepared_limit_explain_activation": "not_probed",
+            "independent_outer_inner_sample_mutation": "not_covered",
+            **unsupported_explains,
         },
-        "not_verified": ["utf8mb4_unicode_ci_encoded_sort"] +
-                        ([] if partitioned_supported else ["partitioned_fts_count"]),
+        "not_verified": ["utf8mb4_unicode_ci_encoded_sort",
+                         "prepared_limit_explain_activation",
+                         "independent_outer_inner_sample_mutation"] +
+                        ([] if partitioned_supported else ["partitioned_fts_count"]) +
+                        sorted(unsupported_explains),
     }
 
 
@@ -551,7 +645,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--strategy", choices=("encoded_sort", "byte_equal",
                         "charset_handler_cache", "boolean_count_taat",
-                        "boolean_count_daat"),
+                        "boolean_count_daat", "cardinality_count_limit"),
                         default="encoded_sort")
     args = parser.parse_args()
     result = {

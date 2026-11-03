@@ -152,6 +152,10 @@ declare -A reviewed_paths=(
   [src/storage/retrieval/ob_sparse_taat_iter.cpp]=0
   [src/storage/retrieval/ob_text_daat_iter.cpp]=0
   [src/storage/retrieval/ob_sparse_daat_iter.cpp]=0
+  [src/sql/rewrite/ob_transform_utils.h]=0
+  [src/sql/rewrite/ob_transform_utils.cpp]=0
+  [src/sql/rewrite/ob_transform_pre_process.h]=0
+  [src/sql/rewrite/ob_transform_pre_process.cpp]=0
 )
 changed_count=0
 while IFS=$'\t' read -r status path extra; do
@@ -200,11 +204,23 @@ elif (( changed_count == 8 )) \
     && (( reviewed_paths[src/storage/retrieval/ob_text_daat_iter.cpp] == 1 )) \
     && (( reviewed_paths[src/storage/retrieval/ob_sparse_daat_iter.cpp] == 1 )); then
   candidate_strategy="boolean_count_daat"
+elif (( changed_count == 5 )) \
+    && (( reviewed_paths[src/sql/optimizer/ob_log_plan.cpp] == 1 )) \
+    && (( reviewed_paths[src/sql/rewrite/ob_transform_utils.h] == 1 )) \
+    && (( reviewed_paths[src/sql/rewrite/ob_transform_utils.cpp] == 1 )) \
+    && (( reviewed_paths[src/sql/rewrite/ob_transform_pre_process.h] == 1 )) \
+    && (( reviewed_paths[src/sql/rewrite/ob_transform_pre_process.cpp] == 1 )); then
+  candidate_strategy="cardinality_count_limit"
 else
   echo "candidate must match exactly one reviewed FTS strategy" >&2
   exit 2
 fi
 printf 'candidate_strategy=%s\n' "$candidate_strategy"
+if [[ "$candidate_strategy" == "cardinality_count_limit" \
+    && "$source_ref" != "152d76954b8c3e2f35a9987c37c2d2327d52ab42" ]]; then
+  echo "cardinality_count_limit requires source 152d76954b8c3e2f35a9987c37c2d2327d52ab42" >&2
+  exit 2
+fi
 
 if [[ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no)" ]]; then
   echo "source checkout has tracked modifications before paired build" >&2

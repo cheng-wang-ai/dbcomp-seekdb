@@ -301,11 +301,26 @@ COUNT_QUERY_NAMES = (
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
     "null_search", "stopword", "ordinary_and", "count_argument", "scalar_subquery",
     "any_subquery", "prepared_terms", "long_taat_fallback",
+    "derived_limit_zero", "derived_limit_two", "derived_limit_three",
+    "derived_limit_twenty", "derived_limit_no_hit", "derived_limit_empty",
+    "derived_prepared_limits",
 )
 POSITIVE_COUNT_QUERIES = {
-    "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
+    "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
+    "ordinary_and",
     "count_argument", "scalar_subquery", "any_subquery", "prepared_terms",
-    "long_taat_fallback",
+    "long_taat_fallback", "derived_limit_zero", "derived_limit_two",
+    "derived_limit_three", "derived_limit_twenty", "derived_limit_no_hit",
+    "derived_limit_empty", "derived_prepared_limits",
+}
+DERIVED_LIMITS = (0, 2, 3, 20)
+DERIVED_PREPARED_LIMITS = (0, 1, 20)
+TYPED_UNSUPPORTED_EXPLAIN_CODES = {1064, 1235}
+TYPED_UNSUPPORTED_EXPLAIN_QUERIES = {
+    "ineligible_outer_where_score", "ineligible_outer_sum_score",
+    "ineligible_outer_count_argument", "ineligible_inner_order_match",
+    "ineligible_inner_offset", "ineligible_inner_ordinary_filter",
+    "ineligible_named_view", "ineligible_sampled_view", "ineligible_shared_cte",
 }
 
 LONG_QUERY_NONSENSE_TERM_COUNT = 320
@@ -377,6 +392,27 @@ def prepared_count_query(client: Client, db: str) -> dict[str, Any]:
     return count_query(client, sql)
 
 
+def derived_count_sql(db: str, term: str, limit: str | int,
+                      *, extra_filter: str = "", order: str = "",
+                      offset: str = "") -> str:
+    match = "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4))" % sql_hex(term)
+    return (
+        f"SELECT COUNT(*) FROM (SELECT body FROM `{db}`.docs WHERE {match}"
+        f"{extra_filter}{order} LIMIT {limit}{offset}) counted_docs"
+    )
+
+
+def prepared_derived_count_query(client: Client, db: str) -> dict[str, Any]:
+    statement = derived_count_sql(db, "database", "?")
+    commands = ["PREPARE fts_derived_count_stmt FROM '%s'" %
+                statement.replace("'", "''")]
+    for limit in DERIVED_PREPARED_LIMITS:
+        commands.extend((f"SET @fts_derived_limit={limit}",
+                         "EXECUTE fts_derived_count_stmt USING @fts_derived_limit"))
+    commands.append("DEALLOCATE PREPARE fts_derived_count_stmt")
+    return count_query(client, ";".join(commands))
+
+
 def long_query_tokenization(client: Client) -> dict[str, Any]:
     result = client.run(
         "SELECT TOKENIZE(CONVERT(UNHEX('%s') USING utf8mb4),'ik',"
@@ -416,20 +452,38 @@ def count_stage(client: Client, db: str) -> dict[str, Any]:
         "any_subquery": count_query(client, count_subquery_sql(db, quantified=True)),
         "prepared_terms": prepared_count_query(client, db),
         "long_taat_fallback": count_query(client, count_match_sql(db, LONG_QUERY_TEXT)),
+        "derived_limit_zero": count_query(
+            client, derived_count_sql(db, "database", 0)),
+        "derived_limit_two": count_query(
+            client, derived_count_sql(db, "database", 2)),
+        "derived_limit_three": count_query(
+            client, derived_count_sql(db, "database", 3)),
+        "derived_limit_twenty": count_query(
+            client, derived_count_sql(db, "database", 20)),
+        "derived_limit_no_hit": count_query(
+            client, derived_count_sql(db, "definitelynomatchtoken", 20)),
+        "derived_limit_empty": count_query(
+            client, derived_count_sql(db, "", 20)),
+        "derived_prepared_limits": prepared_derived_count_query(client, db),
     }
     return queries
 
 
 CALC_RELEVANCE_RE = re.compile(r"\bcalc_relevance\s*=\s*(true|false)\b", re.IGNORECASE)
+MATCH_ORDER_OPERATOR_RE = re.compile(
+    r"\b(?:SORT|TOP[-_ ]?N|TOPK)\b", re.IGNORECASE)
 
 
-def explain_evidence(client: Client, sql: str) -> dict[str, Any]:
+def explain_evidence(client: Client, sql: str,
+                     *, allow_typed_unsupported: bool = False) -> dict[str, Any]:
     result = client.run("EXPLAIN " + sql, check=False)
     raw_rows = result.get("rows", [])
     source = "\n".join("\t".join(row) for row in raw_rows)
     values = sorted(set(value.lower() for value in CALC_RELEVANCE_RE.findall(source)))
+    order_markers = sorted(set(
+        match.group(0).lower() for match in MATCH_ORDER_OPERATOR_RE.finditer(source)))
     error = result.get("error") if isinstance(result, dict) else None
-    return {
+    evidence = {
         "ok": result.get("ok") is True,
         "returncode": result.get("returncode"),
         "error_code": error.get("code") if isinstance(error, dict) else None,
@@ -437,7 +491,33 @@ def explain_evidence(client: Client, sql: str) -> dict[str, Any]:
         "plan_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
         "calc_relevance_values": values,
         "activation": values[0] if len(values) == 1 else "not_observed",
+        "match_order_operator_observed": bool(order_markers),
+        "match_order_operator_markers": order_markers,
     }
+    if not evidence["ok"] and allow_typed_unsupported \
+            and evidence["error_code"] in TYPED_UNSUPPORTED_EXPLAIN_CODES:
+        evidence.update({
+            "activation": "unsupported",
+            "coverage_boundary": f"typed_sql_unsupported_{evidence['error_code']}",
+        })
+    return evidence
+
+
+def unsupported_explain_evidence(result: dict[str, Any], phase: str) -> dict[str, Any]:
+    evidence = count_outcome(result)
+    code = evidence["error_code"]
+    evidence.update({
+        "activation": "unsupported",
+        "calc_relevance_values": [],
+        "coverage_boundary": (
+            f"typed_sql_unsupported_{code}" if code in TYPED_UNSUPPORTED_EXPLAIN_CODES
+            else "unexpected_sql_failure"
+        ),
+        "unsupported_phase": phase,
+        "match_order_operator_observed": False,
+        "match_order_operator_markers": [],
+    })
+    return evidence
 
 
 def count_explain_matrix(client: Client, db: str) -> dict[str, Any]:
@@ -448,7 +528,24 @@ def count_explain_matrix(client: Client, db: str) -> dict[str, Any]:
 
     database = match("database")
     audit = match("audit")
-    return {
+    limited_score = (
+        f"SELECT body,{database} AS score FROM `{db}`.docs "
+        f"WHERE {database} LIMIT 2"
+    )
+    view_name = f"`{db}`.`derived_count_view`"
+    view_create = client.run(
+        f"CREATE VIEW {view_name} AS SELECT body FROM `{db}`.docs "
+        f"WHERE {database} LIMIT 2", check=False)
+    if view_create.get("ok") is True:
+        named_view = explain_evidence(
+            client, f"SELECT COUNT(*) FROM {view_name}", allow_typed_unsupported=True)
+        sampled_view = explain_evidence(
+            client, f"SELECT COUNT(*) FROM {view_name} SAMPLE BLOCK(50) SEED(42)",
+            allow_typed_unsupported=True)
+    else:
+        named_view = unsupported_explain_evidence(view_create, "create_named_view")
+        sampled_view = unsupported_explain_evidence(view_create, "create_sampled_view")
+    matrix = {
         "eligible_single": explain_evidence(client, count_match_sql(db, "database")),
         "eligible_multi": explain_evidence(client, count_match_sql(db, "database audit")),
         "eligible_ordinary_and": explain_evidence(
@@ -465,14 +562,44 @@ def count_explain_matrix(client: Client, db: str) -> dict[str, Any]:
         "ineligible_score_observing": explain_evidence(
             client, f"SELECT id,CAST({database} AS CHAR) FROM `{db}`.docs "
                     f"WHERE {database} ORDER BY {database} DESC,id ASC LIMIT 3"),
-        "ineligible_nested_limit": explain_evidence(
-            client, f"SELECT COUNT(*) FROM (SELECT id FROM `{db}`.docs "
-                    f"WHERE {database} LIMIT 2) counted_docs"),
+        "nested_count_limit_two": explain_evidence(
+            client, derived_count_sql(db, "database", 2)),
+        "nested_count_limit_twenty": explain_evidence(
+            client, derived_count_sql(db, "database", 20)),
         "ineligible_scalar_subquery": explain_evidence(
             client, count_subquery_sql(db)),
         "ineligible_any_subquery": explain_evidence(
             client, count_subquery_sql(db, quantified=True)),
+        "ineligible_outer_where_score": explain_evidence(
+            client, f"SELECT COUNT(*) FROM ({limited_score}) counted_docs WHERE score>0",
+            allow_typed_unsupported=True),
+        "ineligible_outer_sum_score": explain_evidence(
+            client, f"SELECT SUM(score) FROM ({limited_score}) counted_docs",
+            allow_typed_unsupported=True),
+        "ineligible_outer_count_argument": explain_evidence(
+            client, f"SELECT COUNT(body) FROM (SELECT body FROM `{db}`.docs "
+                    f"WHERE {database} LIMIT 2) counted_docs",
+            allow_typed_unsupported=True),
+        "ineligible_inner_order_match": explain_evidence(
+            client, derived_count_sql(
+                db, "database", 2, order=f" ORDER BY {database} DESC"),
+            allow_typed_unsupported=True),
+        "ineligible_inner_offset": explain_evidence(
+            client, derived_count_sql(db, "database", 2, offset=" OFFSET 1"),
+            allow_typed_unsupported=True),
+        "ineligible_inner_ordinary_filter": explain_evidence(
+            client, derived_count_sql(db, "database", 2, extra_filter=" AND id>1"),
+            allow_typed_unsupported=True),
+        "ineligible_named_view": named_view,
+        "ineligible_sampled_view": sampled_view,
+        "ineligible_shared_cte": explain_evidence(
+            client, f"WITH limited_docs AS (SELECT body FROM `{db}`.docs "
+                    f"WHERE {database} LIMIT 2) SELECT "
+                    "(SELECT COUNT(*) FROM limited_docs)+"
+                    "(SELECT COUNT(*) FROM limited_docs)",
+            allow_typed_unsupported=True),
     }
+    return matrix
 
 
 def partitioned_count_probe(client: Client, db: str) -> dict[str, Any]:
@@ -521,13 +648,50 @@ def positive_counts_are_valid(stages: dict[str, Any]) -> bool:
     for queries in stages.values():
         for name in POSITIVE_COUNT_QUERIES:
             result = queries.get(name)
-            expected_rows = 2 if name == "prepared_terms" else 1
+            expected_rows = (2 if name == "prepared_terms" else
+                             3 if name == "derived_prepared_limits" else 1)
             if not count_result_is_valid(result, expected_rows):
                 return False
             if name == "long_taat_fallback" \
                     and int(result["raw_rows"][0][0]) <= 0:
                 return False
+        try:
+            single = int(queries["single_token"]["raw_rows"][0][0])
+            no_hit = int(queries["no_hit"]["raw_rows"][0][0])
+            empty = int(queries["empty"]["raw_rows"][0][0])
+            expected = {
+                "derived_limit_zero": [min(single, 0)],
+                "derived_limit_two": [min(single, 2)],
+                "derived_limit_three": [min(single, 3)],
+                "derived_limit_twenty": [min(single, 20)],
+                "derived_limit_no_hit": [min(no_hit, 20)],
+                "derived_limit_empty": [min(empty, 20)],
+                "derived_prepared_limits": [
+                    min(single, limit) for limit in DERIVED_PREPARED_LIMITS],
+            }
+            for name, values in expected.items():
+                actual = [int(row[0]) for row in queries[name]["raw_rows"]]
+                if actual != values:
+                    return False
+        except (KeyError, IndexError, TypeError, ValueError):
+            return False
     return True
+
+
+def count_explain_result_is_valid(name: str, result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if result.get("ok") is True:
+        return result.get("activation") in {"true", "false"}
+    return name in TYPED_UNSUPPORTED_EXPLAIN_QUERIES \
+        and result.get("error_code") in TYPED_UNSUPPORTED_EXPLAIN_CODES \
+        and isinstance(result.get("returncode"), int) \
+        and result["returncode"] != 0 \
+        and isinstance(result.get("raw_rows"), list) \
+        and result.get("activation") == "unsupported" \
+        and result.get("calc_relevance_values") == [] \
+        and result.get("coverage_boundary") == \
+        f"typed_sql_unsupported_{result['error_code']}"
 
 
 def fts_probe(client: Client, db: str) -> dict[str, Any]:
@@ -907,7 +1071,11 @@ def main(argv: Iterable[str] | None = None) -> int:
                      "fts_post_delete"],
         "gaps": ["low_memory_spill_not_forced", "concurrent_snapshot_not_exercised",
                  "explain_may_not_expose_runtime_encoder", "null_fallback_not_proven",
-                 "varchar_unicode_ci_encoded_sort_not_supported"],
+                 "varchar_unicode_ci_encoded_sort_not_supported",
+                 "prepared_limit_explain_not_probed",
+                 "independent_outer_inner_sample_mutation_not_covered"],
+        "not_verified": ["prepared_limit_explain_activation",
+                         "independent_outer_inner_sample_mutation"],
     }
     client = Client(args.obclient.resolve(), args.host, args.port, args.user, args.timeout)
     owned = False
@@ -972,9 +1140,18 @@ def main(argv: Iterable[str] | None = None) -> int:
         long_tokenization_ok = long_tokenization.get("ok") is True \
             and isinstance(long_tokenization.get("token_count"), int) \
             and long_tokenization["token_count"] > 256
+        unsupported_explains = [
+            name for name, result in report["count_explain"].items()
+            if result.get("ok") is not True
+        ]
         explain_ok = all(
-            result.get("ok") is True and result.get("activation") in {"true", "false"}
-            for result in report["count_explain"].values())
+            count_explain_result_is_valid(name, result)
+            for name, result in report["count_explain"].items())
+        report["gaps"].extend(
+            f"{name}_{report['count_explain'][name].get('coverage_boundary')}"
+            for name in unsupported_explains
+        )
+        report["not_verified"].extend(unsupported_explains)
         partitioned = report["partitioned_count"]
         partition_ok = (
             partitioned.get("supported") is True

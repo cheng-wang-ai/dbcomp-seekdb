@@ -23,6 +23,7 @@ mkdir -p \
   "$repo/src/share/datum" \
   "$repo/src/rootserver/ddl_task" \
   "$repo/src/sql/optimizer" \
+  "$repo/src/sql/rewrite" \
   "$repo/src/sql/das/iter" \
   "$repo/src/storage/retrieval" \
   "$repo/src/observer/composition/retrieval" \
@@ -34,6 +35,10 @@ for path in \
   src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp \
   src/sql/optimizer/ob_optimizer_util.cpp \
   src/sql/optimizer/ob_log_plan.cpp \
+  src/sql/rewrite/ob_transform_utils.h \
+  src/sql/rewrite/ob_transform_utils.cpp \
+  src/sql/rewrite/ob_transform_pre_process.h \
+  src/sql/rewrite/ob_transform_pre_process.cpp \
   src/sql/das/iter/ob_das_iter_utils.cpp \
   src/storage/retrieval/ob_text_retrieval_token_iter.cpp \
   src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp \
@@ -113,6 +118,19 @@ for path in \
 done
 git -C "$repo" commit -qam boolean-count-daat
 boolean_count_daat_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc cardinality-count-limit-candidate
+for path in \
+  src/sql/optimizer/ob_log_plan.cpp \
+  src/sql/rewrite/ob_transform_utils.h \
+  src/sql/rewrite/ob_transform_utils.cpp \
+  src/sql/rewrite/ob_transform_pre_process.h \
+  src/sql/rewrite/ob_transform_pre_process.cpp; do
+  echo candidate >> "$repo/$path"
+done
+git -C "$repo" commit -qam cardinality-count-limit
+cardinality_count_limit_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
 
 git -C "$repo" switch -q --detach "$source_ref"
 git -C "$repo" switch -qc charset-handler-cache-extra-candidate
@@ -216,7 +234,9 @@ ordering_rows='[["1"],["2"],["3"],["4"],["5"],["6"],["7"],["8"],["9"],["10"],["1
 equal_value_rows='[["1","1"],["2","1"],["3","1"],["4","1"],["5","1"],["6","1"],["7","1"],["8","1"],["9","1"],["10","1"],["11","1"],["12","1"],["13","1"],["14","1"],["15","1"],["16","1"],["17","1"],["18","1"],["19","1"],["20","1"],["21","1"],["22","1"],["23","1"],["24","1"],["25","1"],["26","1"],["27","1"],["28","1"]]'
 count_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["2"]]}'
 prepared_count_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["2"],["1"]]}'
-count_stage="{\"single_token\":$count_query,\"two_token_overlap\":$count_query,\"repeated_token\":$count_query,\"empty\":$count_query,\"no_hit\":$count_query,\"null_search\":$count_query,\"stopword\":$count_query,\"ordinary_and\":$count_query,\"count_argument\":$count_query,\"scalar_subquery\":$count_query,\"any_subquery\":$count_query,\"prepared_terms\":$prepared_count_query,\"long_taat_fallback\":$count_query}"
+derived_zero_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["0"]]}'
+derived_prepared_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["0"],["1"],["2"]]}'
+count_stage="{\"single_token\":$count_query,\"two_token_overlap\":$count_query,\"repeated_token\":$count_query,\"empty\":$count_query,\"no_hit\":$count_query,\"null_search\":$count_query,\"stopword\":$count_query,\"ordinary_and\":$count_query,\"count_argument\":$count_query,\"scalar_subquery\":$count_query,\"any_subquery\":$count_query,\"prepared_terms\":$prepared_count_query,\"long_taat_fallback\":$count_query,\"derived_limit_zero\":$derived_zero_query,\"derived_limit_two\":$count_query,\"derived_limit_three\":$count_query,\"derived_limit_twenty\":$count_query,\"derived_limit_no_hit\":$count_query,\"derived_limit_empty\":$count_query,\"derived_prepared_limits\":$derived_prepared_query}"
 long_tokenize="$(python3 - <<'PY'
 import json
 detail = {"tokens": [{"token%03d" % index: 1} for index in range(257)], "doc_len": 257}
@@ -265,17 +285,27 @@ cat > "$destination/fts-correctness.json" <<JSON
   },
   "long_query_tokenization": $long_tokenize,
   "count_explain": {
-    "eligible_single": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
-    "eligible_multi": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
-    "eligible_ordinary_and": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "eligible_single": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "match_order_operator_observed": false, "match_order_operator_markers": [], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "eligible_multi": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "match_order_operator_observed": false, "match_order_operator_markers": [], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "eligible_ordinary_and": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "match_order_operator_observed": false, "match_order_operator_markers": [], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
     "ineligible_count_argument": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_or": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_not": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_boolean": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_score_observing": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
-    "ineligible_nested_limit": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "nested_count_limit_two": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "match_order_operator_observed": false, "match_order_operator_markers": [], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "nested_count_limit_twenty": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "match_order_operator_observed": false, "match_order_operator_markers": [], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
     "ineligible_scalar_subquery": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
-    "ineligible_any_subquery": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]}
+    "ineligible_any_subquery": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_outer_where_score": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_outer_sum_score": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_outer_count_argument": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_inner_order_match": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_inner_offset": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_inner_ordinary_filter": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_named_view": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_sampled_view": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_shared_cte": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]}
   },
   "partitioned_count": {"supported": true, "query": $count_query},
   "spill": {
@@ -376,6 +406,10 @@ expect_rejected "$charset_handler_cache_mixed_candidate_ref" charset-handler-cac
   'must match exactly one reviewed FTS strategy'
 expect_rejected "$invalid_parent_candidate_ref" invalid-parent-candidate \
   'candidate_ref must have source_ref as its sole parent'
+expect_rejected "$cardinality_count_limit_candidate_ref" cardinality-count-limit-wrong-source \
+  'cardinality_count_limit requires source 152d76954b8c3e2f35a9987c37c2d2327d52ab42'
+grep -q '^candidate_strategy=cardinality_count_limit$' \
+  "$fixture_root/cardinality-count-limit-wrong-source.log"
 run_valid_candidate "$candidate_ref" encoded-sort encoded_sort
 run_valid_candidate "$byte_equal_candidate_ref" byte-equal byte_equal
 run_valid_candidate "$charset_handler_cache_candidate_ref" charset-handler-cache charset_handler_cache

@@ -86,16 +86,31 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
             [["2"], ["1"]] if name == "prepared_terms" else [["2"]])} for name in (
             "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
             "null_search", "stopword", "ordinary_and", "count_argument",
-            "scalar_subquery", "any_subquery", "prepared_terms", "long_taat_fallback")}
+            "scalar_subquery", "any_subquery", "prepared_terms", "long_taat_fallback",
+            "derived_limit_zero", "derived_limit_two", "derived_limit_three",
+            "derived_limit_twenty", "derived_limit_no_hit", "derived_limit_empty",
+            "derived_prepared_limits")}
         for stage in ("initial", "post_update", "post_delete")
     }
+    for queries in count_queries.values():
+        queries["derived_limit_zero"]["raw_rows"] = [["0"]]
+        for name in ("derived_limit_two", "derived_limit_three",
+                     "derived_limit_twenty", "derived_limit_no_hit",
+                     "derived_limit_empty"):
+            queries[name]["raw_rows"] = [["2"]]
+        queries["derived_prepared_limits"]["raw_rows"] = [["0"], ["1"], ["2"]]
     eligible_explains = {
         "eligible_single", "eligible_multi", "eligible_ordinary_and"}
+    nested_explains = {"nested_count_limit_two", "nested_count_limit_twenty"}
     ineligible_explains = {
         "ineligible_or", "ineligible_not", "ineligible_boolean",
-        "ineligible_score_observing", "ineligible_nested_limit",
+        "ineligible_score_observing",
         "ineligible_scalar_subquery", "ineligible_any_subquery",
-        "ineligible_count_argument"}
+        "ineligible_count_argument", "ineligible_outer_where_score",
+        "ineligible_outer_sum_score", "ineligible_outer_count_argument",
+        "ineligible_inner_order_match", "ineligible_inner_offset",
+        "ineligible_inner_ordinary_filter", "ineligible_named_view",
+        "ineligible_sampled_view", "ineligible_shared_cte"}
     tokenize_detail = {
         "tokens": [{"token{:03d}".format(index): 1} for index in range(257)],
         "doc_len": 257,
@@ -141,8 +156,10 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
                                   and name in eligible_explains else "true"),
                    "calc_relevance_values": [
                        "false" if label == "candidate" and name in eligible_explains else "true"],
+                   "match_order_operator_observed": False,
+                   "match_order_operator_markers": [],
                    "raw_rows": [[name]]}
-            for name in eligible_explains | ineligible_explains
+            for name in eligible_explains | nested_explains | ineligible_explains
         },
         "partitioned_count": {"supported": True, "query": dict(count_query)},
         "spill": {
@@ -207,7 +224,9 @@ class ComparatorTest(unittest.TestCase):
         self.assertTrue(comparison["accepted"])
         self.assertTrue(comparison["correctness"]["passed"])
         self.assertEqual(comparison["correctness"]["not_verified"],
-                         ["utf8mb4_unicode_ci_encoded_sort"])
+                         ["utf8mb4_unicode_ci_encoded_sort",
+                          "prepared_limit_explain_activation",
+                          "independent_outer_inner_sample_mutation"])
         self.assertEqual(
             comparison["correctness"]["coverage_boundaries"]
             ["utf8mb4_unicode_ci_encoded_sort"],
@@ -235,6 +254,113 @@ class ComparatorTest(unittest.TestCase):
         self.assertTrue(verified["count_differential"])
         self.assertTrue(verified["count_calc_relevance_activation"])
         self.assertTrue(verified["long_query_taat_fallback"])
+
+    def test_cardinality_count_limit_requires_versioned_nested_activation(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        direct = {"eligible_single", "eligible_multi", "eligible_ordinary_and"}
+        nested = {"nested_count_limit_two", "nested_count_limit_twenty"}
+        for item in probes:
+            for name in direct:
+                item["count_explain"][name]["activation"] = "false"
+                item["count_explain"][name]["calc_relevance_values"] = ["false"]
+        for name in nested:
+            probes[1]["count_explain"][name]["activation"] = "false"
+            probes[1]["count_explain"][name]["calc_relevance_values"] = ["false"]
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="cardinality_count_limit")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(comparison["correctness"]["verified"]
+                        ["derived_limit_cardinality"])
+
+    def test_old_count_strategy_rejects_nested_activation_flip(self):
+        changed = probe("candidate")
+        evidence = changed["count_explain"]["nested_count_limit_two"]
+        evidence["activation"] = "false"
+        evidence["calc_relevance_values"] = ["false"]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_cardinality_source_rejects_old_direct_role(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="cardinality_count_limit")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_cardinality_candidate_rejects_retained_nested_match_sort(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        direct = {"eligible_single", "eligible_multi", "eligible_ordinary_and"}
+        nested = {"nested_count_limit_two", "nested_count_limit_twenty"}
+        for item in probes:
+            for name in direct:
+                item["count_explain"][name]["activation"] = "false"
+                item["count_explain"][name]["calc_relevance_values"] = ["false"]
+        for name in nested:
+            probes[1]["count_explain"][name]["activation"] = "false"
+            probes[1]["count_explain"][name]["calc_relevance_values"] = ["false"]
+        evidence = probes[1]["count_explain"]["nested_count_limit_two"]
+        evidence["match_order_operator_observed"] = True
+        evidence["match_order_operator_markers"] = ["sort"]
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="cardinality_count_limit")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("retained MATCH sort/top-k", comparison["errors"][0])
+
+    def test_rejects_wrong_derived_min_cardinality(self):
+        changed = probe("candidate")
+        changed["count_queries"]["post_update"]["derived_limit_zero"] \
+            ["raw_rows"] = [["1"]]
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("derived COUNT min-cardinality mismatch", comparison["errors"][0])
+
+    def test_rejects_missing_derived_prepared_row(self):
+        changed = probe("candidate")
+        changed["count_queries"]["initial"]["derived_prepared_limits"] \
+            ["raw_rows"] = [["0"], ["1"]]
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("row count is not 3", comparison["errors"][0])
+
+    def test_records_typed_unsupported_new_control_as_coverage_gap(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        for item in probes:
+            item["count_explain"]["ineligible_sampled_view"] = {
+                "ok": False, "returncode": 1, "error_code": 1235,
+                "raw_rows": [], "activation": "unsupported",
+                "calc_relevance_values": [],
+                "coverage_boundary": "typed_sql_unsupported_1235",
+            }
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ineligible_sampled_view",
+                      comparison["correctness"]["not_verified"])
+        self.assertEqual(
+            comparison["correctness"]["coverage_boundaries"]
+            ["ineligible_sampled_view"], "typed_sql_unsupported_1235")
+
+    def test_rejects_typed_unsupported_boundary_drift(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        for index, item in enumerate(probes):
+            code = 1064 if index == 1 else 1235
+            item["count_explain"]["ineligible_shared_cte"] = {
+                "ok": False, "returncode": 1, "error_code": code,
+                "raw_rows": [], "activation": "unsupported",
+                "calc_relevance_values": [],
+                "coverage_boundary": f"typed_sql_unsupported_{code}",
+            }
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unsupported boundary drift", comparison["errors"][0])
 
     def test_boolean_count_daat_rejects_at_most_256_observed_tokens(self):
         changed = probe("candidate")

@@ -197,6 +197,23 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("PREPARE fts_count_stmt", client.sql[0])
         self.assertIn("DEALLOCATE PREPARE fts_count_stmt", client.sql[0])
 
+    def test_derived_count_sql_is_pure_count_over_limited_single_column(self):
+        sql = probe.derived_count_sql("safe", "database", 20)
+        self.assertTrue(sql.startswith("SELECT COUNT(*) FROM (SELECT body FROM `safe`.docs"))
+        self.assertIn("WHERE MATCH(body)", sql)
+        self.assertTrue(sql.endswith("LIMIT 20) counted_docs"))
+        self.assertNotIn("ORDER BY", sql)
+
+    def test_prepared_derived_count_binds_three_integer_limits(self):
+        client = RecordingClient()
+        result = probe.prepared_derived_count_query(client, "safe")
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(client.sql), 1)
+        self.assertEqual(client.sql[0].count("EXECUTE fts_derived_count_stmt"), 3)
+        self.assertIn("LIMIT ?", client.sql[0])
+        for limit in (0, 1, 20):
+            self.assertIn(f"SET @fts_derived_limit={limit}", client.sql[0])
+
     def test_long_query_has_320_unique_lowercase_nonsense_terms(self):
         terms = probe.long_query_terms()
         self.assertEqual(len(terms), 320)
@@ -235,28 +252,76 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(report["activation"], "false")
         self.assertEqual(report["calc_relevance_values"], ["false"])
         self.assertEqual(report["raw_rows"], plan["rows"])
+        self.assertFalse(report["match_order_operator_observed"])
+
+    def test_count_explain_observes_sort_and_topn_plan_operators(self):
+        plan = {"ok": True, "returncode": 0,
+                "rows": [["TOP-N SORT", "calc_relevance=true"]]}
+        report = probe.explain_evidence(FakeClient([plan]), "SELECT counted")
+        self.assertTrue(report["match_order_operator_observed"])
+        self.assertEqual(report["match_order_operator_markers"], ["sort", "top-n"])
+
+    def test_new_explain_control_records_only_typed_unsupported_error(self):
+        unsupported = {"ok": False, "returncode": 1, "rows": [],
+                       "error": {"code": 1235}}
+        report = probe.explain_evidence(
+            FakeClient([unsupported]), "SELECT unsupported",
+            allow_typed_unsupported=True)
+        self.assertEqual(report["activation"], "unsupported")
+        self.assertEqual(report["coverage_boundary"], "typed_sql_unsupported_1235")
+        unexpected = {"ok": False, "returncode": 1, "rows": [],
+                      "error": {"code": 4000}}
+        rejected = probe.explain_evidence(
+            FakeClient([unexpected]), "SELECT broken",
+            allow_typed_unsupported=True)
+        self.assertEqual(rejected["activation"], "not_observed")
+        self.assertNotIn("coverage_boundary", rejected)
 
     def test_count_explain_matrix_contains_eligible_and_exclusion_controls(self):
         plan = {"ok": True, "returncode": 0,
                 "rows": [["calc_relevance=true"]]}
-        client = FakeClient([plan] * 11)
+        client = FakeClient([plan] * 22)
         matrix = probe.count_explain_matrix(client, "safe")
         self.assertEqual(set(matrix), {
             "eligible_single", "eligible_multi", "eligible_ordinary_and",
             "ineligible_count_argument",
             "ineligible_or", "ineligible_not", "ineligible_boolean",
-            "ineligible_score_observing", "ineligible_nested_limit",
+            "ineligible_score_observing", "nested_count_limit_two",
+            "nested_count_limit_twenty",
             "ineligible_scalar_subquery", "ineligible_any_subquery",
+            "ineligible_outer_where_score", "ineligible_outer_sum_score",
+            "ineligible_outer_count_argument", "ineligible_inner_order_match",
+            "ineligible_inner_offset", "ineligible_inner_ordinary_filter",
+            "ineligible_named_view", "ineligible_sampled_view",
+            "ineligible_shared_cte",
         })
 
+    def test_sample_control_is_explicitly_the_named_view_combination(self):
+        client = RecordingClient()
+        probe.count_explain_matrix(client, "safe")
+        sampled = [sql for sql in client.sql if "SAMPLE BLOCK(50) SEED(42)" in sql]
+        self.assertEqual(len(sampled), 1)
+        self.assertIn("FROM `safe`.`derived_count_view`", sampled[0])
+
     def test_positive_count_validation_rejects_error_and_negative(self):
-        valid = {name: {"ok": True, "raw_rows": (
-            [["1"], ["2"]] if name == "prepared_terms" else [["1"]])}
+        valid = {name: {"ok": True, "raw_rows": [["1"]]}
                  for name in probe.POSITIVE_COUNT_QUERIES}
+        valid["prepared_terms"]["raw_rows"] = [["1"], ["2"]]
+        valid["derived_limit_zero"]["raw_rows"] = [["0"]]
+        valid["derived_prepared_limits"]["raw_rows"] = [["0"], ["1"], ["1"]]
         self.assertTrue(probe.positive_counts_are_valid({"initial": valid}))
         invalid = dict(valid)
         invalid["single_token"] = {"ok": True, "raw_rows": [["-1"]]}
         self.assertFalse(probe.positive_counts_are_valid({"initial": invalid}))
+
+    def test_positive_count_validation_rejects_wrong_derived_minimum(self):
+        valid = {name: {"ok": True, "raw_rows": [["1"]]}
+                 for name in probe.POSITIVE_COUNT_QUERIES}
+        valid["prepared_terms"]["raw_rows"] = [["1"], ["2"]]
+        valid["derived_limit_zero"]["raw_rows"] = [["0"]]
+        valid["derived_prepared_limits"]["raw_rows"] = [["0"], ["1"], ["1"]]
+        valid["derived_limit_two"]["raw_rows"] = [["2"]]
+        self.assertFalse(probe.positive_counts_are_valid({"initial": valid}))
 
     def test_cleanup_refuses_database_without_matching_marker(self):
         mismatch = {"ok": True, "returncode": 0, "rows": [["other"]]}
