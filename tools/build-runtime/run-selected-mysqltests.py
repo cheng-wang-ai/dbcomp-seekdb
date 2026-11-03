@@ -81,6 +81,7 @@ def main():
     ai_concurrency = {"status_seeded": False, "attempted": False, "passed": False}
     case_attempts = {}
     file_sql_pwd = {"path": None}
+    vector_transaction_diagnostic_attempted = False
 
     def mysqltest_environment_with_file_sql_pwd(instance_args):
         environment = mysqltest_environment(instance_args)
@@ -104,6 +105,55 @@ def main():
                 temporary.unlink()
             except OSError:
                 pass
+
+    def run_vector_transaction_diagnostic(instance_args, deploy_dir, case):
+        nonlocal vector_transaction_diagnostic_attempted
+        if vector_transaction_diagnostic_attempted:
+            return
+        vector_transaction_diagnostic_attempted = True
+        helper = (
+            Path(__file__).resolve().parent
+            / "ai-vector-transaction-diagnostic.py"
+        )
+        command = [
+            sys.executable,
+            str(helper),
+            "--mysqltest", str(instance_args.mysqltest),
+            "--test-file", str(case.test_file),
+            "--result-file", str(case.result_file),
+            "--deploy-dir", str(deploy_dir),
+            "--work-dir", str(instance_args.work_dir),
+            "--base-dir", str(instance_args.base_dir),
+            "--host", str(instance_args.host),
+            "--port", str(instance_args.port),
+        ]
+        try:
+            environment = (
+                mysqltest_environment(instance_args)
+                if mysqltest_environment is not None
+                else os.environ.copy()
+            )
+            result = subprocess.run(
+                command,
+                cwd=str(deploy_dir),
+                env=environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                universal_newlines=True,
+                check=False,
+            )
+            if result.returncode != 0 or result.stdout:
+                write_tail(
+                    "exit={}\n{}".format(result.returncode, result.stdout or ""),
+                    instance_args.work_dir
+                    / "ai-vector-transaction-diagnostic-launch.log",
+                )
+        except Exception as exc:
+            write_tail(
+                "unavailable: {}: {}\n".format(type(exc).__name__, exc),
+                instance_args.work_dir
+                / "ai-vector-transaction-diagnostic-launch.log",
+            )
 
     def evidence_dir(instance_args, case):
         safe_name = case.name.replace("/", "_").replace("\\", "_")
@@ -580,6 +630,11 @@ def main():
             )
             case_state["status"] = "passed" if return_code == 0 else "failed"
             write_current_case(instance_args, case_state)
+            if (
+                return_code != 0
+                and case.name == "ai_column.ai_column_vector_index"
+            ):
+                run_vector_transaction_diagnostic(instance_args, deploy_dir, case)
             if (
                 return_code == 0
                 and run_ai_concurrency
