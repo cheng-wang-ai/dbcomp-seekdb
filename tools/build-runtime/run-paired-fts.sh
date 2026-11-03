@@ -143,6 +143,7 @@ declare -A reviewed_paths=(
   [src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp]=0
   [src/sql/optimizer/ob_optimizer_util.cpp]=0
   [src/oblib/lib/charset/ob_charset.cpp]=0
+  [src/share/datum/ob_datum_cmp_func_def.h]=0
 )
 changed_count=0
 while IFS=$'\t' read -r status path extra; do
@@ -158,13 +159,21 @@ candidate_strategy=""
 if (( changed_count == 2 )) \
     && (( reviewed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] == 1 )) \
     && (( reviewed_paths[src/sql/optimizer/ob_optimizer_util.cpp] == 1 )) \
-    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 0 )); then
+    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 0 )) \
+    && (( reviewed_paths[src/share/datum/ob_datum_cmp_func_def.h] == 0 )); then
   candidate_strategy="encoded_sort"
 elif (( changed_count == 1 )) \
     && (( reviewed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] == 0 )) \
     && (( reviewed_paths[src/sql/optimizer/ob_optimizer_util.cpp] == 0 )) \
-    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 1 )); then
+    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 1 )) \
+    && (( reviewed_paths[src/share/datum/ob_datum_cmp_func_def.h] == 0 )); then
   candidate_strategy="byte_equal"
+elif (( changed_count == 1 )) \
+    && (( reviewed_paths[src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp] == 0 )) \
+    && (( reviewed_paths[src/sql/optimizer/ob_optimizer_util.cpp] == 0 )) \
+    && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 0 )) \
+    && (( reviewed_paths[src/share/datum/ob_datum_cmp_func_def.h] == 1 )); then
+  candidate_strategy="charset_handler_cache"
 else
   echo "candidate must match exactly one reviewed FTS strategy" >&2
   exit 2

@@ -114,7 +114,8 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
 
 
 class ComparatorTest(unittest.TestCase):
-    def run_comparator(self, *, candidate_report=None, candidate_probe=None):
+    def run_comparator(self, *, candidate_report=None, base_before_probe=None,
+                       candidate_probe=None, base_after_probe=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             reports = {
@@ -123,9 +124,9 @@ class ComparatorTest(unittest.TestCase):
                 "base-after": report(),
             }
             probes = {
-                "base-before": probe("base-before"),
+                "base-before": base_before_probe or probe("base-before"),
                 "candidate": candidate_probe or probe("candidate", "1.0000005"),
-                "base-after": probe("base-after"),
+                "base-after": base_after_probe or probe("base-after"),
             }
             command = [sys.executable, str(SCRIPT)]
             for name, content in reports.items():
@@ -182,14 +183,18 @@ class ComparatorTest(unittest.TestCase):
         self.assertFalse(comparison["valid"])
         self.assertIn("restore global parameters", comparison["errors"][0])
 
-    def test_unobserved_mvcc_is_reported_as_not_verified(self):
-        changed = probe("candidate", mvcc_evidence=False)
-        result, comparison = self.run_comparator(candidate_probe=changed)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(comparison["valid"])
-        self.assertTrue(comparison["accepted"])
-        self.assertFalse(comparison["correctness"]["verified"]["mvcc_concurrency"])
-        self.assertEqual(comparison["correctness"]["not_verified"], ["mvcc_concurrency"])
+    def test_rejects_unobserved_mvcc_in_any_probe(self):
+        cases = {
+            "base_before_probe": probe("base-before", mvcc_evidence=False),
+            "candidate_probe": probe("candidate", mvcc_evidence=False),
+            "base_after_probe": probe("base-after", mvcc_evidence=False),
+        }
+        for argument, changed in cases.items():
+            with self.subTest(argument=argument):
+                result, comparison = self.run_comparator(**{argument: changed})
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(comparison["valid"])
+                self.assertIn("no MVCC evidence", comparison["errors"][0])
 
     def test_rejects_probe_hit_mismatch(self):
         changed = probe("candidate")

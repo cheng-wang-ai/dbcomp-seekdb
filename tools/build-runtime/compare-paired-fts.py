@@ -173,6 +173,8 @@ def comparable_concurrent_fts(probe, name):
     concurrent = probe.get("concurrent_fts")
     if not isinstance(concurrent, dict) or concurrent.get("passed") is not True:
         raise ValueError("{} concurrent FTS probe did not pass".format(name))
+    if concurrent.get("mvcc_evidence") is not True:
+        raise ValueError("{} concurrent FTS probe has no MVCC evidence".format(name))
     if concurrent.get("expected_ids") != EXPECTED_CONCURRENT_IDS:
         raise ValueError("{} concurrent FTS expected IDs are invalid".format(name))
     if concurrent.get("actual_ids") != EXPECTED_CONCURRENT_IDS \
@@ -266,15 +268,12 @@ def compare_probe_results(probes):
             "concurrent FTS",
             name,
         )
-    mvcc_verified = all(
-        result["concurrent_fts"]["mvcc_evidence"] for result in normalized.values()
-    )
     return {
         "passed": True,
         "score_tolerance": PROBE_SCORE_TOLERANCE,
         "stages": sorted(baseline["fts"]),
-        "verified": {"low_memory_spill": True, "mvcc_concurrency": mvcc_verified},
-        "not_verified": [] if mvcc_verified else ["mvcc_concurrency"],
+        "verified": {"low_memory_spill": True, "mvcc_concurrency": True},
+        "not_verified": [],
     }
 
 

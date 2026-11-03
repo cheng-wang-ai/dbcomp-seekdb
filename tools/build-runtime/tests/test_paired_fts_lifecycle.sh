@@ -20,12 +20,14 @@ git -C "$repo" config user.email fixture@example.invalid
 git -C "$repo" config user.name fixture
 mkdir -p \
   "$repo/src/oblib/lib/charset" \
+  "$repo/src/share/datum" \
   "$repo/src/rootserver/ddl_task" \
   "$repo/src/sql/optimizer" \
   "$repo/src/observer/ai_service" \
   "$repo/.github/script/seekdb"
 for path in \
   src/oblib/lib/charset/ob_charset.cpp \
+  src/share/datum/ob_datum_cmp_func_def.h \
   src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp \
   src/sql/optimizer/ob_optimizer_util.cpp \
   src/observer/ai_service/ob_ai_column_worker.cpp \
@@ -64,6 +66,26 @@ git -C "$repo" switch -qc byte-equal-candidate
 echo candidate >> "$repo/src/oblib/lib/charset/ob_charset.cpp"
 git -C "$repo" commit -qam byte-equal
 byte_equal_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc charset-handler-cache-candidate
+echo candidate >> "$repo/src/share/datum/ob_datum_cmp_func_def.h"
+git -C "$repo" commit -qam charset-handler-cache
+charset_handler_cache_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc charset-handler-cache-extra-candidate
+echo candidate >> "$repo/src/share/datum/ob_datum_cmp_func_def.h"
+echo extra >> "$repo/src/observer/ai_service/ob_ai_column_worker.cpp"
+git -C "$repo" commit -qam charset-handler-cache-extra
+charset_handler_cache_extra_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc charset-handler-cache-mixed-candidate
+echo mixed >> "$repo/src/share/datum/ob_datum_cmp_func_def.h"
+echo mixed >> "$repo/src/oblib/lib/charset/ob_charset.cpp"
+git -C "$repo" commit -qam charset-handler-cache-mixed
+charset_handler_cache_mixed_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
 
 git -C "$repo" switch -q --detach "$source_ref"
 git -C "$repo" switch -qc mixed-candidate
@@ -249,8 +271,13 @@ expect_rejected "$old_candidate_ref" old-candidate \
   'unapproved change.*ob_ai_column_worker'
 expect_rejected "$mixed_candidate_ref" mixed-candidate \
   'must match exactly one reviewed FTS strategy'
+expect_rejected "$charset_handler_cache_extra_candidate_ref" charset-handler-cache-extra \
+  'unapproved change.*ob_ai_column_worker'
+expect_rejected "$charset_handler_cache_mixed_candidate_ref" charset-handler-cache-mixed \
+  'must match exactly one reviewed FTS strategy'
 expect_rejected "$invalid_parent_candidate_ref" invalid-parent-candidate \
   'candidate_ref must have source_ref as its sole parent'
 run_valid_candidate "$candidate_ref" encoded-sort encoded_sort
 run_valid_candidate "$byte_equal_candidate_ref" byte-equal byte_equal
+run_valid_candidate "$charset_handler_cache_candidate_ref" charset-handler-cache charset_handler_cache
 echo 'paired lifecycle fixture: PASS'

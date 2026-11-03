@@ -153,12 +153,20 @@ VALUES = [
     (27, "界" * 21 + "a"), (28, "界" * 21 + "aa"),
 ]
 
+SORT_TABLES = (
+    ("utf8mb4_general_ci", "sort_values", "utf8mb4_general_ci"),
+    ("utf8mb4_bin", "sort_values_bin", "utf8mb4_bin"),
+    ("utf8mb4_unicode_ci", "sort_values_unicode", "utf8mb4_unicode_ci"),
+    ("binary", "sort_values_binary", None),
+)
 
-def insert_values_sql(db: str) -> str:
-    encoded = [f"({ident},CONVERT(UNHEX('{sql_hex(value)}') USING utf8mb4))"
-               for ident, value in VALUES]
+
+def insert_values_sql(db: str, table: str = "sort_values", binary: bool = False) -> str:
+    value_sql = ((lambda value: f"UNHEX('{sql_hex(value)}')") if binary else
+                 (lambda value: f"CONVERT(UNHEX('{sql_hex(value)}') USING utf8mb4)"))
+    encoded = [f"({ident},{value_sql(value)})" for ident, value in VALUES]
     encoded.append("(20,NULL)")
-    return f"INSERT INTO `{db}`.sort_values(id,val) VALUES " + ",".join(encoded)
+    return f"INSERT INTO `{db}`.`{table}`(id,val) VALUES " + ",".join(encoded)
 
 
 def hint(enabled: bool) -> str:
@@ -187,15 +195,21 @@ def compare_paths(client: Client, db: str, table: str) -> dict[str, Any]:
     return {"legacy": left, "encoded": right, "equal": left == right}
 
 
-def compare_equal_values(client: Client, db: str, table: str, collation: str) -> dict[str, Any]:
+def compare_equal_values(client: Client, db: str, table: str,
+                         collation: str | None) -> dict[str, Any]:
     expected = [[str(ident), "1"] for ident in sorted([ident for ident, _ in VALUES] + [20])]
     outcomes = []
     for enabled in (False, True):
+        if collation is None:
+            equality = ("CASE WHEN val IS NULL THEN STRCMP(val,val) IS NULL "
+                        "ELSE STRCMP(val,SUBSTRING(CONCAT(UNHEX('7A'),val),2))=0 END ")
+        else:
+            equality = ("CASE WHEN val IS NULL THEN STRCMP(val,val) IS NULL "
+                        "ELSE STRCMP(val COLLATE %s,SUBSTRING(CONCAT('z',val),2) "
+                        "COLLATE %s)=0 END " % (collation, collation))
         sql = (
-            "SELECT /*+ opt_param('enable_newsort','%s') */ id,"
-            "CASE WHEN val IS NULL THEN STRCMP(val,val) IS NULL "
-            "ELSE STRCMP(val COLLATE %s,SUBSTRING(CONCAT('z',val),2) COLLATE %s)=0 END "
-            "FROM `%s`.`%s` ORDER BY id" % (hint(enabled), collation, collation, db, table)
+            "SELECT /*+ opt_param('enable_newsort','%s') */ id,%s"
+            "FROM `%s`.`%s` ORDER BY id" % (hint(enabled), equality, db, table)
         )
         outcomes.append(comparable_outcome(client.run(sql, check=False)))
     passed = all(outcome.get("ok") and outcome.get("rows") == expected for outcome in outcomes)
@@ -529,8 +543,17 @@ def setup(client: Client, db: str) -> None:
         f"CREATE TABLE `{db}`.sort_values_bin(id INT PRIMARY KEY,val VARCHAR(512)) "
         "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
     )
+    client.run(
+        f"CREATE TABLE `{db}`.sort_values_unicode(id INT PRIMARY KEY,val VARCHAR(512)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+    )
+    client.run(
+        f"CREATE TABLE `{db}`.sort_values_binary(id INT PRIMARY KEY,val VARBINARY(512))"
+    )
     client.run(insert_values_sql(db))
     client.run(f"INSERT INTO `{db}`.sort_values_bin SELECT * FROM `{db}`.sort_values")
+    client.run(f"INSERT INTO `{db}`.sort_values_unicode SELECT * FROM `{db}`.sort_values")
+    client.run(insert_values_sql(db, "sort_values_binary", binary=True))
     client.run(
         f"CREATE TABLE `{db}`.docs(id INT PRIMARY KEY,body VARCHAR(1024)) "
         "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci"
@@ -572,8 +595,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         "schema_version": 2, "label": args.label, "seed": "fts-sort-correctness-v2",
         "started_unix": int(time.time()), "status": "failed", "database": db,
         "extended": args.extended,
-        "coverage": ["varchar_general_ci_order", "varchar_bin_order", "invalid_utf8_sql_boundary",
-                     "fts_hits_rank", "fts_post_update", "fts_post_delete"],
+        "coverage": ["varchar_general_ci_order", "varchar_bin_order",
+                     "varchar_unicode_ci_order", "varbinary_binary_order",
+                     "invalid_utf8_sql_boundary", "fts_hits_rank", "fts_post_update",
+                     "fts_post_delete"],
         "gaps": ["low_memory_spill_not_forced", "concurrent_snapshot_not_exercised",
                  "explain_may_not_expose_runtime_encoder", "null_fallback_not_proven"],
     }
@@ -587,18 +612,13 @@ def main(argv: Iterable[str] | None = None) -> int:
         create_owned_database(client, db, marker)
         owned = True
         setup(client, db)
-        report["ordering"] = {
-            "utf8mb4_general_ci": compare_paths(client, db, "sort_values"),
-            "utf8mb4_bin": compare_paths(client, db, "sort_values_bin"),
-            "equal_values_general_ci": compare_equal_values(
-                client, db, "sort_values", "utf8mb4_general_ci"),
-            "equal_values_bin": compare_equal_values(
-                client, db, "sort_values_bin", "utf8mb4_bin"),
-        }
-        report["explain"] = {
-            "utf8mb4_general_ci": explain_activation(client, db, "sort_values"),
-            "utf8mb4_bin": explain_activation(client, db, "sort_values_bin"),
-        }
+        report["ordering"] = {}
+        report["explain"] = {}
+        for label, table, collation in SORT_TABLES:
+            report["ordering"][label] = compare_paths(client, db, table)
+            report["ordering"]["equal_values_" + label] = compare_equal_values(
+                client, db, table, collation)
+            report["explain"][label] = explain_activation(client, db, table)
         report["invalid_utf8"] = invalid_utf8_probe(client)
         report["fts"] = fts_probe(client, db)
         extended_ok = True

@@ -72,6 +72,36 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("\x00", sql)
         self.assertIn("6E756C00696E73696465", sql)
 
+    def test_binary_insert_preserves_bytes_without_utf8_conversion(self):
+        sql = probe.insert_values_sql(
+            "fts_sort_probe_0123456789abcdef", "sort_values_binary", binary=True)
+        self.assertIn("`sort_values_binary`", sql)
+        self.assertIn("UNHEX('6E756C00696E73696465')", sql)
+        self.assertNotIn("USING utf8mb4", sql)
+
+    def test_setup_creates_all_retained_collation_tables(self):
+        client = RecordingClient()
+        probe.setup(client, "safe")
+        setup_sql = "\n".join(client.sql)
+        self.assertIn("COLLATE utf8mb4_general_ci", setup_sql)
+        self.assertIn("COLLATE utf8mb4_bin", setup_sql)
+        self.assertIn("COLLATE utf8mb4_unicode_ci", setup_sql)
+        self.assertIn("val VARBINARY(512)", setup_sql)
+        self.assertNotIn("VARBINARY(512)) DEFAULT CHARACTER SET", setup_sql)
+
+    def test_binary_equal_value_probe_does_not_force_utf8_collation(self):
+        client = RecordingClient()
+        probe.compare_equal_values(client, "safe", "sort_values_binary", None)
+        self.assertEqual(len(client.sql), 2)
+        self.assertTrue(all(" COLLATE " not in sql for sql in client.sql))
+        self.assertTrue(all("UNHEX('7A')" in sql for sql in client.sql))
+
+    def test_sort_matrix_lists_four_retained_collations(self):
+        self.assertEqual(
+            [label for label, _, _ in probe.SORT_TABLES],
+            ["utf8mb4_general_ci", "utf8mb4_bin", "utf8mb4_unicode_ci", "binary"],
+        )
+
     def test_compare_paths_reports_equal_id_sequences(self):
         result = {"ok": True, "returncode": 0, "rows": [["1"], ["2"]]}
         comparison = probe.compare_paths(FakeClient([result, result]), "safe", "items")
