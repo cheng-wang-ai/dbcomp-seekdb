@@ -32,7 +32,7 @@ EXPECTED_ORDERING_MODES = {
     "utf8mb4_bin": "legacy_encoded_equal",
     "equal_values_utf8mb4_bin": "legacy_encoded_equal",
     "utf8mb4_unicode_ci": "legacy_only_unsupported_encoded",
-    "equal_values_utf8mb4_unicode_ci": "legacy_only_unsupported_encoded",
+    "equal_values_utf8mb4_unicode_ci": "legacy_encoded_equal",
     "binary": "legacy_encoded_equal",
     "equal_values_binary": "legacy_encoded_equal",
 }
@@ -322,7 +322,8 @@ def compare_probe_results(probes):
         "stages": sorted(baseline["fts"]),
         "verified": {"low_memory_spill": True, "mvcc_concurrency": True,
                      "utf8mb4_unicode_ci_legacy_ordering": True,
-                     "utf8mb4_unicode_ci_encoded_unsupported_1235": True},
+                     "utf8mb4_unicode_ci_encoded_unsupported_1235": True,
+                     "utf8mb4_unicode_ci_equal_values_both_paths": True},
         "coverage_boundaries": {
             "utf8mb4_unicode_ci_encoded_sort": "not_supported_error_1235",
         },

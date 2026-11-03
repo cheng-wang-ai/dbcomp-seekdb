@@ -149,6 +149,23 @@ class ProbeTests(unittest.TestCase):
             "legacy_only_unsupported_encoded")
         self.assertFalse(comparison["passed"])
 
+    def test_unicode_equal_values_requires_both_complete_success_paths(self):
+        expected = [[str(ident), "1"] for ident in range(1, 29)]
+        success = {"ok": True, "returncode": 0, "rows": expected}
+        comparison = probe.compare_equal_values(
+            FakeClient([success, success]), "safe", "items", "utf8mb4_unicode_ci")
+        self.assertEqual(comparison["mode"], "legacy_encoded_equal")
+        self.assertTrue(comparison["equal"])
+        self.assertTrue(comparison["passed"])
+
+        unsupported = {"ok": False, "returncode": 1, "rows": [],
+                       "error": {"code": 1235, "message_sha256": "unsupported",
+                                 "message_excerpt": "Not supported"}}
+        rejected = probe.compare_equal_values(
+            FakeClient([success, unsupported]), "safe", "items", "utf8mb4_unicode_ci")
+        self.assertFalse(rejected["equal"])
+        self.assertFalse(rejected["passed"])
+
     def test_matching_invalid_utf8_errors_are_comparable(self):
         error = {"ok": False, "returncode": 1, "rows": [],
                  "error": {"code": 1366, "message_sha256": "same", "message_excerpt": "bad"}}

@@ -211,8 +211,7 @@ def compare_paths(client: Client, db: str, table: str,
 
 
 def compare_equal_values(client: Client, db: str, table: str,
-                         collation: str | None,
-                         mode: str = "legacy_encoded_equal") -> dict[str, Any]:
+                         collation: str | None) -> dict[str, Any]:
     expected = [[str(ident), "1"] for ident in sorted([ident for ident, _ in VALUES] + [20])]
     outcomes = []
     for enabled in (False, True):
@@ -229,22 +228,11 @@ def compare_equal_values(client: Client, db: str, table: str,
         )
         outcomes.append(comparable_outcome(client.run(sql, check=False)))
     legacy_ok = outcomes[0].get("ok") is True and outcomes[0].get("rows") == expected
-    if mode == "legacy_encoded_equal":
-        passed = legacy_ok and outcomes[1].get("ok") is True \
-            and outcomes[1].get("rows") == expected
-        return {"mode": mode, "legacy": outcomes[0], "encoded": outcomes[1],
-                "equal": passed, "passed": passed,
-                "note": "same content in independently produced buffers, including byte-length 64/65 and NULL"}
-    if mode == "legacy_only_unsupported_encoded":
-        unsupported = (outcomes[1].get("ok") is False
-                       and outcomes[1].get("error", {}).get("code") == 1235)
-        return {"mode": mode, "legacy": outcomes[0], "encoded": outcomes[1],
-                "equal": False, "passed": legacy_ok and unsupported,
-                "encoded_supported": outcomes[1].get("ok") is True,
-                "encoded_boundary": ("explicit_error_1235_not_supported" if unsupported
-                                     else "unexpected_encoded_outcome"),
-                "note": "legacy buffer equality covered; encoded unicode_ci is explicitly unsupported"}
-    raise ValueError(f"unsupported sort comparison mode: {mode}")
+    passed = legacy_ok and outcomes[1].get("ok") is True \
+        and outcomes[1].get("rows") == expected
+    return {"mode": "legacy_encoded_equal", "legacy": outcomes[0],
+            "encoded": outcomes[1], "equal": passed, "passed": passed,
+            "note": "same content in independently produced buffers, including byte-length 64/65 and NULL"}
 
 
 def explain_activation(client: Client, db: str, table: str) -> dict[str, Any]:
@@ -687,7 +675,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         for label, table, collation, mode in SORT_TABLES:
             report["ordering"][label] = compare_paths(client, db, table, mode)
             report["ordering"]["equal_values_" + label] = compare_equal_values(
-                client, db, table, collation, mode)
+                client, db, table, collation)
             report["explain"][label] = explain_activation(client, db, table)
         report["invalid_utf8"] = invalid_utf8_probe(client)
         report["fts"] = fts_probe(client, db)

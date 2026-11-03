@@ -98,7 +98,7 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
             "utf8mb4_bin": equal_paths(ordering),
             "equal_values_utf8mb4_bin": equal_paths(equal_values),
             "utf8mb4_unicode_ci": unsupported_encoded(ordering),
-            "equal_values_utf8mb4_unicode_ci": unsupported_encoded(equal_values),
+            "equal_values_utf8mb4_unicode_ci": equal_paths(equal_values),
             "binary": equal_paths(ordering),
             "equal_values_binary": equal_paths(equal_values),
         },
@@ -178,6 +178,8 @@ class ComparatorTest(unittest.TestCase):
                         ["utf8mb4_unicode_ci_legacy_ordering"])
         self.assertTrue(comparison["correctness"]["verified"]
                         ["utf8mb4_unicode_ci_encoded_unsupported_1235"])
+        self.assertTrue(comparison["correctness"]["verified"]
+                        ["utf8mb4_unicode_ci_equal_values_both_paths"])
         self.assertTrue(comparison["correctness"]["verified"]["low_memory_spill"])
         self.assertTrue(comparison["correctness"]["verified"]["mvcc_concurrency"])
 
@@ -207,6 +209,23 @@ class ComparatorTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertFalse(comparison["valid"])
         self.assertIn("not explicit error 1235", comparison["errors"][0])
+
+    def test_rejects_unicode_equal_values_disguised_as_unsupported_1235(self):
+        changed = probe("candidate")
+        entry = changed["ordering"]["equal_values_utf8mb4_unicode_ci"]
+        entry.update({
+            "mode": "legacy_only_unsupported_encoded",
+            "encoded": {"ok": False, "error": {"code": 1235}},
+            "equal": False,
+            "passed": True,
+            "encoded_supported": False,
+            "encoded_boundary": "explicit_error_1235_not_supported",
+        })
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("invalid ordering mode for equal_values_utf8mb4_unicode_ci",
+                      comparison["errors"][0])
 
     def test_rejects_unicode_legacy_order_change_across_stages(self):
         changed = probe("candidate")

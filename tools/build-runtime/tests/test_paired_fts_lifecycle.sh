@@ -187,7 +187,7 @@ cat > "$destination/fts-correctness.json" <<JSON
     "utf8mb4_bin": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": true, "rows": $ordering_rows}, "equal": true, "passed": true},
     "equal_values_utf8mb4_bin": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": true, "rows": $equal_value_rows}, "equal": true, "passed": true},
     "utf8mb4_unicode_ci": {"mode": "legacy_only_unsupported_encoded", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": false, "error": {"code": 1235}}, "equal": false, "passed": true, "encoded_supported": false, "encoded_boundary": "explicit_error_1235_not_supported"},
-    "equal_values_utf8mb4_unicode_ci": {"mode": "legacy_only_unsupported_encoded", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": false, "error": {"code": 1235}}, "equal": false, "passed": true, "encoded_supported": false, "encoded_boundary": "explicit_error_1235_not_supported"},
+    "equal_values_utf8mb4_unicode_ci": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": true, "rows": $equal_value_rows}, "equal": true, "passed": true},
     "binary": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": true, "rows": $ordering_rows}, "equal": true, "passed": true},
     "equal_values_binary": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": true, "rows": $equal_value_rows}, "equal": true, "passed": true}
   },
