@@ -111,6 +111,86 @@ using namespace share::schema;
 namespace sql
 {
 
+namespace
+{
+
+template <ObCmpNullPos NULL_POS>
+int compare_fts_doc_id_binary(const ObDatum &left,
+                              const ObDatum &right,
+                              int &cmp_ret,
+                              const ObDatumAccessContext *access_ctx)
+{
+  int ret = OB_SUCCESS;
+  if (OB_UNLIKELY(left.is_null()) && OB_UNLIKELY(right.is_null())) {
+    cmp_ret = 0;
+  } else if (OB_UNLIKELY(left.is_null())) {
+    cmp_ret = NULL_FIRST == NULL_POS ? -1 : 1;
+  } else if (OB_UNLIKELY(right.is_null())) {
+    cmp_ret = NULL_FIRST == NULL_POS ? 1 : -1;
+  } else if (OB_UNLIKELY((left.len_ > 0 && OB_ISNULL(left.ptr_))
+                         || (right.len_ > 0 && OB_ISNULL(right.ptr_))
+                         || left.len_ > OB_MAX_VARCHAR_LENGTH
+                         || right.len_ > OB_MAX_VARCHAR_LENGTH)) {
+    ObDatumCmpFuncType fallback = ObDatumFuncs::get_nullsafe_cmp_func(
+        ObVarcharType, ObVarcharType, NULL_POS, CS_TYPE_BINARY,
+        SCALE_UNKNOWN_YET, false);
+    ret = fallback(left, right, cmp_ret, access_ctx);
+  } else {
+    const uint32_t min_len = MIN(left.len_, right.len_);
+    cmp_ret = min_len > 0 ? MEMCMP(left.ptr_, right.ptr_, min_len) : 0;
+    if (0 == cmp_ret) {
+      cmp_ret = left.len_ < right.len_ ? -1 : (left.len_ > right.len_ ? 1 : 0);
+    }
+  }
+  return ret;
+}
+
+void use_fts_doc_id_binary_cmp(const ObIArray<OrderItem> &sort_keys,
+                               const ObSortCollations &collations,
+                               ObSortFuncs &sort_funcs)
+{
+  int64_t cmp_idx = 0;
+  int64_t doc_id_cmp_idx = -1;
+  int64_t doc_id_count = 0;
+  int64_t word_segment_count = 0;
+  bool all_sort_keys_are_column_refs = true;
+  for (int64_t i = 0; i < sort_keys.count(); ++i) {
+    const ObRawExpr *raw_expr = sort_keys.at(i).expr_;
+    if (OB_ISNULL(raw_expr) || raw_expr->is_const_expr()) {
+      continue;
+    }
+    if (T_REF_COLUMN == raw_expr->get_expr_type()) {
+      const ObColumnRefRawExpr *column_expr = static_cast<const ObColumnRefRawExpr *>(raw_expr);
+      const uint64_t column_flags = column_expr->get_column_flags();
+      if (ObSchemaUtils::is_word_segment_column(column_flags)) {
+        ++word_segment_count;
+      } else if (ObSchemaUtils::is_doc_id_column(column_flags)
+                 && ObVarcharType == raw_expr->get_result_type().get_type()
+                 && CS_TYPE_BINARY == raw_expr->get_result_type().get_collation_type()) {
+        ++doc_id_count;
+        doc_id_cmp_idx = cmp_idx;
+      }
+    } else {
+      all_sort_keys_are_column_refs = false;
+    }
+    ++cmp_idx;
+  }
+
+  if (all_sort_keys_are_column_refs && 1 == word_segment_count && 1 == doc_id_count
+      && cmp_idx == collations.count() && collations.count() == sort_funcs.count()
+      && doc_id_cmp_idx >= 0 && doc_id_cmp_idx < collations.count()
+      && CS_TYPE_BINARY == collations.at(doc_id_cmp_idx).cs_type_) {
+    ObSortCmpFunc &cmp_func = sort_funcs.at(doc_id_cmp_idx);
+    cmp_func.cmp_func_ = NULL_FIRST == collations.at(doc_id_cmp_idx).null_pos_
+        ? compare_fts_doc_id_binary<NULL_FIRST>
+        : compare_fts_doc_id_binary<NULL_LAST>;
+    LOG_INFO("use FTS DOC_ID binary sort comparator", K(doc_id_cmp_idx),
+             K(collations.at(doc_id_cmp_idx)));
+  }
+}
+
+} // namespace
+
 struct ObFilterTSC
 {
 };
@@ -1455,6 +1535,9 @@ int ObStaticEngineCG::generate_spec(ObLogSort &op, ObSortSpec &spec, const bool 
       } else if (OB_FAIL(append_array_no_dup(spec.all_exprs_, spec.get_child()->output_))) {
       } else if (opt_ctx_->is_online_ddl() && OB_FAIL(fill_compress_type(op, spec.compress_type_))) {
       } else {
+        if (opt_ctx_->is_online_ddl()) {
+          use_fts_doc_id_binary_cmp(sortkeys, spec.sort_collations_, spec.sort_cmp_funs_);
+        }
         spec.prefix_pos_ = op.get_prefix_pos();
         spec.is_local_merge_sort_ = op.is_local_merge_sort();
         if (op.get_plan()->get_optimizer_context().is_online_ddl()) {
