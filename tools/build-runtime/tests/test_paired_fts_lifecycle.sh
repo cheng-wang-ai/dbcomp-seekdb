@@ -23,6 +23,9 @@ mkdir -p \
   "$repo/src/share/datum" \
   "$repo/src/rootserver/ddl_task" \
   "$repo/src/sql/optimizer" \
+  "$repo/src/sql/das/iter" \
+  "$repo/src/storage/retrieval" \
+  "$repo/src/observer/composition/retrieval" \
   "$repo/src/observer/ai_service" \
   "$repo/.github/script/seekdb"
 for path in \
@@ -30,6 +33,12 @@ for path in \
   src/share/datum/ob_datum_cmp_func_def.h \
   src/rootserver/ddl_task/ob_ddl_common_rs_impl.cpp \
   src/sql/optimizer/ob_optimizer_util.cpp \
+  src/sql/optimizer/ob_log_plan.cpp \
+  src/sql/das/iter/ob_das_iter_utils.cpp \
+  src/storage/retrieval/ob_text_retrieval_token_iter.cpp \
+  src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp \
+  src/storage/retrieval/ob_text_taat_iter.cpp \
+  src/storage/retrieval/ob_sparse_taat_iter.cpp \
   src/observer/ai_service/ob_ai_column_worker.cpp \
   src/observer/ai_service/ob_ai_column_worker.h; do
   echo source > "$repo/$path"
@@ -72,6 +81,20 @@ git -C "$repo" switch -qc charset-handler-cache-candidate
 echo candidate >> "$repo/src/share/datum/ob_datum_cmp_func_def.h"
 git -C "$repo" commit -qam charset-handler-cache
 charset_handler_cache_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
+
+git -C "$repo" switch -q --detach "$source_ref"
+git -C "$repo" switch -qc boolean-count-taat-candidate
+for path in \
+  src/sql/optimizer/ob_log_plan.cpp \
+  src/sql/das/iter/ob_das_iter_utils.cpp \
+  src/storage/retrieval/ob_text_retrieval_token_iter.cpp \
+  src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp \
+  src/storage/retrieval/ob_text_taat_iter.cpp \
+  src/storage/retrieval/ob_sparse_taat_iter.cpp; do
+  echo candidate >> "$repo/$path"
+done
+git -C "$repo" commit -qam boolean-count-taat
+boolean_count_taat_candidate_ref="$(git -C "$repo" rev-parse HEAD)"
 
 git -C "$repo" switch -q --detach "$source_ref"
 git -C "$repo" switch -qc charset-handler-cache-extra-candidate
@@ -170,6 +193,15 @@ REPORT
 echo fixture > "$destination/fts-console.log"
 ordering_rows='[["1"],["2"],["3"],["4"],["5"],["6"],["7"],["8"],["9"],["10"],["11"],["12"],["13"],["14"],["15"],["16"],["17"],["18"],["19"],["20"],["21"],["22"],["23"],["24"],["25"],["26"],["27"],["28"]]'
 equal_value_rows='[["1","1"],["2","1"],["3","1"],["4","1"],["5","1"],["6","1"],["7","1"],["8","1"],["9","1"],["10","1"],["11","1"],["12","1"],["13","1"],["14","1"],["15","1"],["16","1"],["17","1"],["18","1"],["19","1"],["20","1"],["21","1"],["22","1"],["23","1"],["24","1"],["25","1"],["26","1"],["27","1"],["28","1"]]'
+count_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["2"]]}'
+prepared_count_query='{"ok":true,"returncode":0,"error_code":null,"raw_rows":[["2"],["1"]]}'
+count_stage="{\"single_token\":$count_query,\"two_token_overlap\":$count_query,\"repeated_token\":$count_query,\"empty\":$count_query,\"no_hit\":$count_query,\"null_search\":$count_query,\"stopword\":$count_query,\"ordinary_and\":$count_query,\"prepared_terms\":$prepared_count_query}"
+if [[ "${FTS_CORRECTNESS_LABEL}" == candidate ]]; then
+  eligible_calc_relevance=false
+else
+  eligible_calc_relevance=true
+fi
+ineligible_calc_relevance=true
 cat > "$destination/fts-correctness.json" <<JSON
 {
   "schema_version": 2,
@@ -197,6 +229,22 @@ cat > "$destination/fts-correctness.json" <<JSON
     "post_update": {"database": {"ok": true, "rows": [["6", "1.2"]]}},
     "post_delete": {"repeated": {"ok": true, "rows": [["3", "0.7"]]}}
   },
+  "count_queries": {
+    "initial": $count_stage,
+    "post_update": $count_stage,
+    "post_delete": $count_stage
+  },
+  "count_explain": {
+    "eligible_single": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "eligible_multi": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "eligible_ordinary_and": {"ok": true, "activation": "$eligible_calc_relevance", "calc_relevance_values": ["$eligible_calc_relevance"], "raw_rows": [["calc_relevance=$eligible_calc_relevance"]]},
+    "ineligible_or": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_not": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_boolean": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_score_observing": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]},
+    "ineligible_nested_limit": {"ok": true, "activation": "$ineligible_calc_relevance", "calc_relevance_values": ["$ineligible_calc_relevance"], "raw_rows": [["calc_relevance=$ineligible_calc_relevance"]]}
+  },
+  "partitioned_count": {"supported": true, "query": $count_query},
   "spill": {
     "data": {"rows": 3000, "bytes": 40000000, "at_least_32_mib": true},
     "legacy": {"ordering": {"ok": true, "count": 3000, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "workarea": {"available": true, "spill_observed": true, "changed": [{"onepass_delta": 1, "multipass_delta": 0}]}},
@@ -288,4 +336,5 @@ expect_rejected "$invalid_parent_candidate_ref" invalid-parent-candidate \
 run_valid_candidate "$candidate_ref" encoded-sort encoded_sort
 run_valid_candidate "$byte_equal_candidate_ref" byte-equal byte_equal
 run_valid_candidate "$charset_handler_cache_candidate_ref" charset-handler-cache charset_handler_cache
+run_valid_candidate "$boolean_count_taat_candidate_ref" boolean-count-taat boolean_count_taat
 echo 'paired lifecycle fixture: PASS'

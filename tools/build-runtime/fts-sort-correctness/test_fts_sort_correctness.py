@@ -177,6 +177,50 @@ class ProbeTests(unittest.TestCase):
         report = probe.explain_activation(FakeClient([plan, plan]), "safe", "items")
         self.assertEqual(report["true"]["activation"], "not_observed")
 
+    def test_count_sql_projects_only_count_and_keeps_match_in_where(self):
+        sql = probe.count_match_sql("safe", "database audit", ordinary_and=True)
+        self.assertTrue(sql.startswith("SELECT COUNT(*) FROM `safe`.`docs` WHERE MATCH(body)"))
+        self.assertNotIn("ORDER BY", sql)
+        self.assertIn(" AND id > 1", sql)
+
+    def test_prepared_count_reuses_one_connection_for_two_terms(self):
+        client = RecordingClient()
+        result = probe.prepared_count_query(client, "safe")
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(client.sql), 1)
+        self.assertEqual(client.sql[0].count("EXECUTE fts_count_stmt"), 2)
+        self.assertIn("PREPARE fts_count_stmt", client.sql[0])
+        self.assertIn("DEALLOCATE PREPARE fts_count_stmt", client.sql[0])
+
+    def test_count_explain_parses_actual_calc_relevance_marker(self):
+        plan = {"ok": True, "returncode": 0,
+                "rows": [["TABLE SCAN", "calc_relevance=false, match_expr(...)"]]}
+        report = probe.explain_evidence(
+            FakeClient([plan]), probe.count_match_sql("safe", "database"))
+        self.assertEqual(report["activation"], "false")
+        self.assertEqual(report["calc_relevance_values"], ["false"])
+        self.assertEqual(report["raw_rows"], plan["rows"])
+
+    def test_count_explain_matrix_contains_eligible_and_exclusion_controls(self):
+        plan = {"ok": True, "returncode": 0,
+                "rows": [["calc_relevance=true"]]}
+        client = FakeClient([plan] * 8)
+        matrix = probe.count_explain_matrix(client, "safe")
+        self.assertEqual(set(matrix), {
+            "eligible_single", "eligible_multi", "eligible_ordinary_and",
+            "ineligible_or", "ineligible_not", "ineligible_boolean",
+            "ineligible_score_observing", "ineligible_nested_limit",
+        })
+
+    def test_positive_count_validation_rejects_error_and_negative(self):
+        valid = {name: {"ok": True, "raw_rows": (
+            [["1"], ["2"]] if name == "prepared_terms" else [["1"]])}
+                 for name in probe.POSITIVE_COUNT_QUERIES}
+        self.assertTrue(probe.positive_counts_are_valid({"initial": valid}))
+        invalid = dict(valid)
+        invalid["single_token"] = {"ok": True, "raw_rows": [["-1"]]}
+        self.assertFalse(probe.positive_counts_are_valid({"initial": invalid}))
+
     def test_cleanup_refuses_database_without_matching_marker(self):
         mismatch = {"ok": True, "returncode": 0, "rows": [["other"]]}
         result = probe.cleanup_owned(FakeClient([mismatch]),
@@ -288,7 +332,12 @@ class ProbeTests(unittest.TestCase):
         client = RecordingClient()
         saved = {"_sort_area_size": "32M", "workarea_size_policy": "AUTO"}
         ordering = {"equal": True, "passed": True}
-        fts = {"initial": {"term": {"ok": True}}}
+        fts = {
+            "scored_queries": {"initial": {"term": {"ok": True}}},
+            "count_queries": {}, "count_explain": {},
+            "partitioned_count": {"supported": False,
+                                  "boundary": "explicit_error_1235_not_supported"},
+        }
         with tempfile.TemporaryDirectory() as temp_dir:
             output = pathlib.Path(temp_dir) / "report.json"
             args = ["--obclient", "/missing/obclient", "--port", "10100",

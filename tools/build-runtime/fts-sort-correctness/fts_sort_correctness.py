@@ -284,15 +284,181 @@ def fts_insert_sql(db: str) -> str:
     return f"INSERT INTO `{db}`.docs(id,body) VALUES {values}"
 
 
-def fts_query(client: Client, db: str, term: str) -> dict[str, Any]:
+def fts_query(client: Client, db: str, term: str,
+              boolean_mode: bool = False) -> dict[str, Any]:
     term_hex = sql_hex(term)
-    score_expr = "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4))" % term_hex
+    mode = " IN BOOLEAN MODE" if boolean_mode else ""
+    score_expr = "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4)%s)" % (term_hex, mode)
     sql = (
         "SELECT id,CAST(MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4)) "
         "AS CHAR) score FROM `%s`.docs WHERE MATCH(body) AGAINST(CONVERT(UNHEX('%s') "
         "USING utf8mb4)) ORDER BY %s DESC,id ASC" % (term_hex, db, term_hex, score_expr)
     )
     return comparable_outcome(client.run(sql, check=False))
+
+
+COUNT_QUERY_NAMES = (
+    "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
+    "null_search", "stopword", "ordinary_and", "prepared_terms",
+)
+POSITIVE_COUNT_QUERIES = {
+    "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
+    "prepared_terms",
+}
+
+
+def count_outcome(result: dict[str, Any]) -> dict[str, Any]:
+    error = result.get("error") if isinstance(result, dict) else None
+    return {
+        "ok": result.get("ok") is True,
+        "returncode": result.get("returncode"),
+        "error_code": error.get("code") if isinstance(error, dict) else None,
+        "raw_rows": result.get("rows", []),
+    }
+
+
+def count_match_sql(db: str, term: str, ordinary_and: bool = False,
+                    table: str = "docs") -> str:
+    match = "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4))" % sql_hex(term)
+    suffix = " AND id > 1" if ordinary_and else ""
+    return f"SELECT COUNT(*) FROM `{db}`.`{table}` WHERE {match}{suffix}"
+
+
+def count_query(client: Client, sql: str) -> dict[str, Any]:
+    return count_outcome(client.run(sql, check=False))
+
+
+def prepared_count_query(client: Client, db: str) -> dict[str, Any]:
+    statement = (
+        f"SELECT COUNT(*) FROM `{db}`.docs WHERE MATCH(body) "
+        "AGAINST(CONVERT(UNHEX(?) USING utf8mb4))"
+    )
+    sql = (
+        "PREPARE fts_count_stmt FROM '%s';"
+        "SET @fts_count_term='%s';EXECUTE fts_count_stmt USING @fts_count_term;"
+        "SET @fts_count_term='%s';EXECUTE fts_count_stmt USING @fts_count_term;"
+        "DEALLOCATE PREPARE fts_count_stmt"
+        % (statement.replace("'", "''"), sql_hex("database"), sql_hex("repeated"))
+    )
+    return count_query(client, sql)
+
+
+def count_stage(client: Client, db: str) -> dict[str, Any]:
+    queries = {
+        "single_token": count_query(client, count_match_sql(db, "database")),
+        "two_token_overlap": count_query(client, count_match_sql(db, "database audit")),
+        "repeated_token": count_query(client, count_match_sql(db, "repeated repeated")),
+        "empty": count_query(client, count_match_sql(db, "")),
+        "no_hit": count_query(client, count_match_sql(db, "definitelynomatchtoken")),
+        "null_search": count_query(
+            client, f"SELECT COUNT(*) FROM `{db}`.docs WHERE MATCH(body) AGAINST(NULL)"),
+        "stopword": count_query(client, count_match_sql(db, "the")),
+        "ordinary_and": count_query(
+            client, count_match_sql(db, "database", ordinary_and=True)),
+        "prepared_terms": prepared_count_query(client, db),
+    }
+    return queries
+
+
+CALC_RELEVANCE_RE = re.compile(r"\bcalc_relevance\s*=\s*(true|false)\b", re.IGNORECASE)
+
+
+def explain_evidence(client: Client, sql: str) -> dict[str, Any]:
+    result = client.run("EXPLAIN " + sql, check=False)
+    raw_rows = result.get("rows", [])
+    source = "\n".join("\t".join(row) for row in raw_rows)
+    values = sorted(set(value.lower() for value in CALC_RELEVANCE_RE.findall(source)))
+    error = result.get("error") if isinstance(result, dict) else None
+    return {
+        "ok": result.get("ok") is True,
+        "returncode": result.get("returncode"),
+        "error_code": error.get("code") if isinstance(error, dict) else None,
+        "raw_rows": raw_rows,
+        "plan_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "calc_relevance_values": values,
+        "activation": values[0] if len(values) == 1 else "not_observed",
+    }
+
+
+def count_explain_matrix(client: Client, db: str) -> dict[str, Any]:
+    def match(term: str, boolean: bool = False) -> str:
+        mode = " IN BOOLEAN MODE" if boolean else ""
+        return "MATCH(body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4)%s)" % (
+            sql_hex(term), mode)
+
+    database = match("database")
+    audit = match("audit")
+    return {
+        "eligible_single": explain_evidence(client, count_match_sql(db, "database")),
+        "eligible_multi": explain_evidence(client, count_match_sql(db, "database audit")),
+        "eligible_ordinary_and": explain_evidence(
+            client, count_match_sql(db, "database", ordinary_and=True)),
+        "ineligible_or": explain_evidence(
+            client, f"SELECT COUNT(*) FROM `{db}`.docs WHERE {database} "
+                    f"AND ({audit} OR id=6)"),
+        "ineligible_not": explain_evidence(
+            client, f"SELECT COUNT(*) FROM `{db}`.docs WHERE {database} AND NOT ({audit})"),
+        "ineligible_boolean": explain_evidence(
+            client, f"SELECT COUNT(*) FROM `{db}`.docs WHERE {match('+database', True)}"),
+        "ineligible_score_observing": explain_evidence(
+            client, f"SELECT id,CAST({database} AS CHAR) FROM `{db}`.docs "
+                    f"WHERE {database} ORDER BY {database} DESC,id ASC LIMIT 3"),
+        "ineligible_nested_limit": explain_evidence(
+            client, f"SELECT COUNT(*) FROM (SELECT id FROM `{db}`.docs "
+                    f"WHERE {database} LIMIT 2) counted_docs"),
+    }
+
+
+def partitioned_count_probe(client: Client, db: str) -> dict[str, Any]:
+    create = client.run(
+        f"CREATE TABLE `{db}`.partition_docs(id INT PRIMARY KEY,body VARCHAR(1024)) "
+        "DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci "
+        "PARTITION BY HASH(id) PARTITIONS 2", check=False)
+    if not create["ok"]:
+        return {"supported": False, "boundary": "create_failed",
+                "create": count_outcome(create)}
+    inserted = client.run(
+        f"INSERT INTO `{db}`.partition_docs SELECT id,body FROM `{db}`.docs", check=False)
+    if not inserted["ok"]:
+        return {"supported": False, "boundary": "insert_failed",
+                "insert": count_outcome(inserted)}
+    indexed = client.run(
+        f"ALTER TABLE `{db}`.partition_docs ADD FULLTEXT INDEX fti_partition_body(body) "
+        "WITH PARSER ik", check=False)
+    if not indexed["ok"]:
+        code = indexed.get("error", {}).get("code")
+        return {"supported": False,
+                "boundary": "explicit_error_1235_not_supported" if code == 1235
+                            else "unexpected_index_error",
+                "index": count_outcome(indexed)}
+    result = count_query(
+        client, count_match_sql(db, "database audit", table="partition_docs"))
+    return {"supported": True, "query": result}
+
+
+def count_result_is_valid(result: Any, expected_rows: int = 1) -> bool:
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        return False
+    raw_rows = result.get("raw_rows")
+    if not isinstance(raw_rows, list) or not raw_rows:
+        return False
+    try:
+        counts = [int(row[0]) for row in raw_rows
+                  if isinstance(row, list) and len(row) == 1]
+    except (TypeError, ValueError):
+        return False
+    return len(counts) == len(raw_rows) == expected_rows \
+        and all(value >= 0 for value in counts)
+
+
+def positive_counts_are_valid(stages: dict[str, Any]) -> bool:
+    for queries in stages.values():
+        for name in POSITIVE_COUNT_QUERIES:
+            result = queries.get(name)
+            expected_rows = 2 if name == "prepared_terms" else 1
+            if not count_result_is_valid(result, expected_rows):
+                return False
+    return True
 
 
 def fts_probe(client: Client, db: str) -> dict[str, Any]:
@@ -302,13 +468,21 @@ def fts_probe(client: Client, db: str) -> dict[str, Any]:
         "initial": {term: fts_query(client, db, term)
                     for term in ("database", "全文索引", "repeated", "café")}
     }
+    stages["initial"]["boolean_database"] = fts_query(
+        client, db, "+database", boolean_mode=True)
+    count_stages = {"initial": count_stage(client, db)}
+    count_explains = count_explain_matrix(client, db)
+    partitioned = partitioned_count_probe(client, db)
     client.run(f"UPDATE `{db}`.docs SET body='database updated search' WHERE id=6")
     stages["post_update"] = {term: fts_query(client, db, term)
                              for term in ("database", "unrelated")}
+    count_stages["post_update"] = count_stage(client, db)
     client.run(f"DELETE FROM `{db}`.docs WHERE id=4")
     stages["post_delete"] = {term: fts_query(client, db, term)
                              for term in ("database", "repeated")}
-    return stages
+    count_stages["post_delete"] = count_stage(client, db)
+    return {"scored_queries": stages, "count_queries": count_stages,
+            "count_explain": count_explains, "partitioned_count": partitioned}
 
 
 PARAMETERS = ("_sort_area_size", "workarea_size_policy")
@@ -678,7 +852,11 @@ def main(argv: Iterable[str] | None = None) -> int:
                 client, db, table, collation)
             report["explain"][label] = explain_activation(client, db, table)
         report["invalid_utf8"] = invalid_utf8_probe(client)
-        report["fts"] = fts_probe(client, db)
+        fts_report = fts_probe(client, db)
+        report["fts"] = fts_report["scored_queries"]
+        report["count_queries"] = fts_report["count_queries"]
+        report["count_explain"] = fts_report["count_explain"]
+        report["partitioned_count"] = fts_report["partitioned_count"]
         extended_ok = True
         if args.extended:
             saved = read_parameters(client)
@@ -713,7 +891,21 @@ def main(argv: Iterable[str] | None = None) -> int:
         invalid_ok = report["invalid_utf8"]["equal"]
         fts_ok = all(result["ok"] for stage in report["fts"].values()
                      for result in stage.values())
-        report["status"] = "passed" if ordering_ok and invalid_ok and fts_ok and extended_ok else "failed"
+        counts_ok = positive_counts_are_valid(report["count_queries"])
+        explain_ok = all(
+            result.get("ok") is True and result.get("activation") in {"true", "false"}
+            for result in report["count_explain"].values())
+        partitioned = report["partitioned_count"]
+        partition_ok = (
+            partitioned.get("supported") is True
+            and count_result_is_valid(partitioned.get("query"))
+        ) or partitioned.get("boundary") == "explicit_error_1235_not_supported"
+        if partitioned.get("boundary") == "explicit_error_1235_not_supported":
+            report["gaps"].append("partitioned_fts_explicit_error_1235_not_supported")
+        else:
+            report["coverage"].append("partitioned_fts_count")
+        report["status"] = "passed" if ordering_ok and invalid_ok and fts_ok \
+            and counts_ok and explain_ok and partition_ok and extended_ok else "failed"
         exit_code = 0 if report["status"] == "passed" else 2
     except ConcurrentFtsProbeError as exc:
         report["fatal_error"] = {"type": type(exc.original).__name__,

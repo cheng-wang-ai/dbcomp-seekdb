@@ -79,6 +79,20 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
         "updatedmarker": ["1"],
         "deletemarker": [],
     }
+    count_query = {"ok": True, "returncode": 0, "error_code": None,
+                   "raw_rows": [["2"]]}
+    count_queries = {
+        stage: {name: {**count_query, "raw_rows": (
+            [["2"], ["1"]] if name == "prepared_terms" else [["2"]])} for name in (
+            "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
+            "null_search", "stopword", "ordinary_and", "prepared_terms")}
+        for stage in ("initial", "post_update", "post_delete")
+    }
+    eligible_explains = {
+        "eligible_single", "eligible_multi", "eligible_ordinary_and"}
+    ineligible_explains = {
+        "ineligible_or", "ineligible_not", "ineligible_boolean",
+        "ineligible_score_observing", "ineligible_nested_limit"}
     return {
         "schema_version": 2,
         "label": label,
@@ -108,6 +122,17 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
             "post_update": {"database": outcome([["6", "1.2"]])},
             "post_delete": {"repeated": outcome([["3", "0.7"]])},
         },
+        "count_queries": count_queries,
+        "count_explain": {
+            name: {"ok": True,
+                   "activation": ("false" if label == "candidate"
+                                  and name in eligible_explains else "true"),
+                   "calc_relevance_values": [
+                       "false" if label == "candidate" and name in eligible_explains else "true"],
+                   "raw_rows": [[name]]}
+            for name in eligible_explains | ineligible_explains
+        },
+        "partitioned_count": {"supported": True, "query": dict(count_query)},
         "spill": {
             "data": {"rows": 3000, "bytes": 40_000_000, "at_least_32_mib": True},
             "legacy": {"ordering": spill_ordering, "workarea": spill_workarea},
@@ -135,7 +160,8 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
 
 class ComparatorTest(unittest.TestCase):
     def run_comparator(self, *, candidate_report=None, base_before_probe=None,
-                       candidate_probe=None, base_after_probe=None):
+                       candidate_probe=None, base_after_probe=None,
+                       strategy="encoded_sort"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             reports = {
@@ -148,7 +174,7 @@ class ComparatorTest(unittest.TestCase):
                 "candidate": candidate_probe or probe("candidate", "1.0000005"),
                 "base-after": base_after_probe or probe("base-after"),
             }
-            command = [sys.executable, str(SCRIPT)]
+            command = [sys.executable, str(SCRIPT), "--strategy", strategy]
             for name, content in reports.items():
                 path = root / (name + ".txt")
                 path.write_text(content, encoding="utf-8")
@@ -182,6 +208,91 @@ class ComparatorTest(unittest.TestCase):
                         ["utf8mb4_unicode_ci_equal_values_both_paths"])
         self.assertTrue(comparison["correctness"]["verified"]["low_memory_spill"])
         self.assertTrue(comparison["correctness"]["verified"]["mvcc_concurrency"])
+
+    def test_boolean_count_taat_requires_count_activation_flip(self):
+        result, comparison = self.run_comparator(strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(comparison["correctness"]["verified"]["count_differential"])
+        self.assertTrue(comparison["correctness"]["verified"]
+                        ["count_calc_relevance_activation"])
+
+    def test_boolean_count_taat_rejects_count_mismatch(self):
+        changed = probe("candidate")
+        changed["count_queries"]["post_update"]["two_token_overlap"]["raw_rows"] = [["3"]]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("COUNT outcomes mismatch", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_positive_count_error(self):
+        changed = probe("candidate")
+        changed["count_queries"]["initial"]["two_token_overlap"] = {
+            "ok": False, "returncode": 1, "error_code": 4000, "raw_rows": []}
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("positive COUNT failed", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_one_row_prepared_result(self):
+        changed = probe("candidate")
+        changed["count_queries"]["initial"]["prepared_terms"]["raw_rows"] = [["2"]]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("row count is not 2", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_two_row_direct_count(self):
+        changed = probe("candidate")
+        changed["count_queries"]["initial"]["single_token"]["raw_rows"] = [
+            ["2"], ["1"]]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("row count is not 1", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_missing_false_activation(self):
+        changed = probe("candidate")
+        for evidence in changed["count_explain"].values():
+            evidence["activation"] = "true"
+            evidence["calc_relevance_values"] = ["true"]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_false_ineligible_control(self):
+        changed = probe("candidate")
+        evidence = changed["count_explain"]["ineligible_or"]
+        evidence["activation"] = "false"
+        evidence["calc_relevance_values"] = ["false"]
+        result, comparison = self.run_comparator(
+            candidate_probe=changed, strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_legacy_strategy_accepts_reports_without_count_evidence(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        for item in probes:
+            item.pop("count_queries")
+            item.pop("count_explain")
+            item.pop("partitioned_count")
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="encoded_sort")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(comparison["correctness"]["verified"]["count_differential"])
+
+    def test_boolean_count_taat_rejects_reports_without_count_evidence(self):
+        probes = [probe("base-before"), probe("candidate"), probe("base-after")]
+        for item in probes:
+            item.pop("count_queries")
+            item.pop("count_explain")
+            item.pop("partitioned_count")
+        result, comparison = self.run_comparator(
+            base_before_probe=probes[0], candidate_probe=probes[1],
+            base_after_probe=probes[2], strategy="boolean_count_taat")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("requires COUNT evidence", comparison["errors"][0])
 
     def test_rejects_schema_one_probe(self):
         changed = probe("candidate")

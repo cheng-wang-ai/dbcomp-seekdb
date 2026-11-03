@@ -36,6 +36,23 @@ EXPECTED_ORDERING_MODES = {
     "binary": "legacy_encoded_equal",
     "equal_values_binary": "legacy_encoded_equal",
 }
+EXPECTED_COUNT_STAGES = {"initial", "post_update", "post_delete"}
+EXPECTED_COUNT_QUERIES = {
+    "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
+    "null_search", "stopword", "ordinary_and", "prepared_terms",
+}
+POSITIVE_COUNT_QUERIES = {
+    "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
+    "prepared_terms",
+}
+ELIGIBLE_COUNT_EXPLAINS = {
+    "eligible_single", "eligible_multi", "eligible_ordinary_and",
+}
+INELIGIBLE_COUNT_EXPLAINS = {
+    "ineligible_or", "ineligible_not", "ineligible_boolean",
+    "ineligible_score_observing", "ineligible_nested_limit",
+}
+EXPECTED_COUNT_EXPLAINS = ELIGIBLE_COUNT_EXPLAINS | INELIGIBLE_COUNT_EXPLAINS
 
 
 def load_report(path):
@@ -171,6 +188,93 @@ def comparable_fts(probe, name):
     }
 
 
+def comparable_count_outcome(result, name, scope, positive=False, expected_rows=1):
+    if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
+        raise ValueError("{} has invalid COUNT outcome for {}".format(name, scope))
+    raw_rows = result.get("raw_rows")
+    if not isinstance(raw_rows, list):
+        raise ValueError("{} COUNT raw rows are missing for {}".format(name, scope))
+    returncode = result.get("returncode")
+    if not isinstance(returncode, int) or (result["ok"] and returncode != 0) \
+            or (not result["ok"] and returncode == 0):
+        raise ValueError("{} COUNT return code is inconsistent for {}".format(name, scope))
+    if result["ok"]:
+        parsed = []
+        for row in raw_rows:
+            if not isinstance(row, list) or len(row) != 1:
+                raise ValueError("{} COUNT row is malformed for {}".format(name, scope))
+            try:
+                value = int(row[0])
+            except (TypeError, ValueError):
+                raise ValueError("{} COUNT row is non-integer for {}".format(name, scope))
+            if value < 0:
+                raise ValueError("{} COUNT row is negative for {}".format(name, scope))
+            parsed.append(value)
+        if len(parsed) != expected_rows:
+            raise ValueError("{} COUNT row count is not {} for {}".format(
+                name, expected_rows, scope))
+        return {"ok": True, "returncode": returncode,
+                "counts": parsed, "raw_rows": raw_rows}
+    error_code = result.get("error_code")
+    if positive:
+        raise ValueError("{} positive COUNT failed for {}".format(name, scope))
+    if not isinstance(error_code, int):
+        raise ValueError("{} failed COUNT has no error code for {}".format(name, scope))
+    return {"ok": False, "returncode": returncode,
+            "error_code": error_code, "raw_rows": raw_rows}
+
+
+def comparable_count_queries(probe, name):
+    stages = probe.get("count_queries")
+    if not isinstance(stages, dict) or set(stages) != EXPECTED_COUNT_STAGES:
+        raise ValueError("{} COUNT stages are incomplete".format(name))
+    normalized = {}
+    for stage, queries in stages.items():
+        if not isinstance(queries, dict) or set(queries) != EXPECTED_COUNT_QUERIES:
+            raise ValueError("{} COUNT queries are incomplete for {}".format(name, stage))
+        normalized[stage] = {
+            query: comparable_count_outcome(
+                result, name, "{}/{}".format(stage, query),
+                query in POSITIVE_COUNT_QUERIES,
+                2 if query == "prepared_terms" else 1)
+            for query, result in queries.items()
+        }
+    return normalized
+
+
+def comparable_count_explain(probe, name):
+    explains = probe.get("count_explain")
+    if not isinstance(explains, dict) or set(explains) != EXPECTED_COUNT_EXPLAINS:
+        raise ValueError("{} COUNT EXPLAIN evidence is incomplete".format(name))
+    normalized = {}
+    for query, result in explains.items():
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            raise ValueError("{} COUNT EXPLAIN failed for {}".format(name, query))
+        activation = result.get("activation")
+        values = result.get("calc_relevance_values")
+        if activation not in {"true", "false"} or values != [activation]:
+            raise ValueError("{} COUNT EXPLAIN lacks a unique calc_relevance for {}".format(
+                name, query))
+        normalized[query] = activation
+    return normalized
+
+
+def comparable_partitioned_count(probe, name):
+    result = probe.get("partitioned_count")
+    if not isinstance(result, dict):
+        raise ValueError("{} partitioned COUNT evidence is missing".format(name))
+    if result.get("supported") is True:
+        return {"supported": True, "query": comparable_count_outcome(
+            result.get("query"), name, "partitioned_count", positive=True,
+            expected_rows=1)}
+    if result.get("boundary") != "explicit_error_1235_not_supported":
+        raise ValueError("{} partitioned COUNT has an unexpected boundary".format(name))
+    index = result.get("index")
+    if not isinstance(index, dict) or index.get("error_code") != 1235:
+        raise ValueError("{} partitioned COUNT boundary is not explicit error 1235".format(name))
+    return {"supported": False, "boundary": "explicit_error_1235_not_supported"}
+
+
 def comparable_spill(probe, name):
     spill = probe.get("spill")
     if not isinstance(spill, dict) or spill.get("passed") is not True:
@@ -271,13 +375,18 @@ def compare_query_maps(baseline, current, scope, name):
                 raise ValueError("{} rank mismatch for {} in {}".format(scope, query, name))
 
 
-def compare_probe_results(probes):
+def compare_probe_results(probes, strategy):
     normalized = {}
     expected_labels = {
         "base_before": "base-before",
         "candidate": "candidate",
         "base_after": "base-after",
     }
+    count_evidence_present = ["count_queries" in probe for probe in probes.values()]
+    if strategy == "boolean_count_taat" and not all(count_evidence_present):
+        raise ValueError("boolean_count_taat requires COUNT evidence in all probes")
+    if any(count_evidence_present) and not all(count_evidence_present):
+        raise ValueError("COUNT evidence is present in only some probes")
     for name, probe in probes.items():
         if probe.get("label") != expected_labels[name]:
             raise ValueError("unexpected correctness probe label for {}".format(name))
@@ -289,6 +398,10 @@ def compare_probe_results(probes):
             "spill": comparable_spill(probe, name),
             "concurrent_fts": comparable_concurrent_fts(probe, name),
         }
+        if all(count_evidence_present):
+            normalized[name]["count_queries"] = comparable_count_queries(probe, name)
+            normalized[name]["count_explain"] = comparable_count_explain(probe, name)
+            normalized[name]["partitioned_count"] = comparable_partitioned_count(probe, name)
     baseline = normalized["base_before"]
     expected_stages = {"initial", "post_update", "post_delete"}
     if set(baseline["fts"]) != expected_stages:
@@ -316,6 +429,25 @@ def compare_probe_results(probes):
             "concurrent FTS",
             name,
         )
+        if all(count_evidence_present):
+            if current["count_queries"] != baseline["count_queries"]:
+                raise ValueError("COUNT outcomes mismatch between base_before and {}".format(name))
+            if current["partitioned_count"] != baseline["partitioned_count"]:
+                raise ValueError("partitioned COUNT mismatch between base_before and {}".format(name))
+    if strategy == "boolean_count_taat":
+        expected_activation = {
+            "base_before": {query: "true" for query in EXPECTED_COUNT_EXPLAINS},
+            "candidate": {
+                **{query: "false" for query in ELIGIBLE_COUNT_EXPLAINS},
+                **{query: "true" for query in INELIGIBLE_COUNT_EXPLAINS},
+            },
+            "base_after": {query: "true" for query in EXPECTED_COUNT_EXPLAINS},
+        }
+        for name, expected in expected_activation.items():
+            if normalized[name]["count_explain"] != expected:
+                raise ValueError("COUNT calc_relevance activation mismatch for {}".format(name))
+    count_verified = all(count_evidence_present)
+    partitioned_supported = count_verified and baseline["partitioned_count"]["supported"]
     return {
         "passed": True,
         "score_tolerance": PROBE_SCORE_TOLERANCE,
@@ -323,11 +455,15 @@ def compare_probe_results(probes):
         "verified": {"low_memory_spill": True, "mvcc_concurrency": True,
                      "utf8mb4_unicode_ci_legacy_ordering": True,
                      "utf8mb4_unicode_ci_encoded_unsupported_1235": True,
-                     "utf8mb4_unicode_ci_equal_values_both_paths": True},
+                     "utf8mb4_unicode_ci_equal_values_both_paths": True,
+                     "count_differential": count_verified,
+                     "count_calc_relevance_activation": strategy == "boolean_count_taat",
+                     "partitioned_fts_count": partitioned_supported},
         "coverage_boundaries": {
             "utf8mb4_unicode_ci_encoded_sort": "not_supported_error_1235",
         },
-        "not_verified": ["utf8mb4_unicode_ci_encoded_sort"],
+        "not_verified": ["utf8mb4_unicode_ci_encoded_sort"] +
+                        ([] if partitioned_supported else ["partitioned_fts_count"]),
     }
 
 
@@ -354,6 +490,9 @@ def main():
     parser.add_argument("--candidate-correctness", type=Path, required=True)
     parser.add_argument("--base-after-correctness", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--strategy", choices=("encoded_sort", "byte_equal",
+                        "charset_handler_cache", "boolean_count_taat"),
+                        default="encoded_sort")
     args = parser.parse_args()
     result = {
         "valid": False,
@@ -376,7 +515,7 @@ def main():
             "candidate": load_probe(args.candidate_correctness),
             "base_after": load_probe(args.base_after_correctness),
         }
-        correctness = compare_probe_results(probes)
+        correctness = compare_probe_results(probes, args.strategy)
         for name, report in reports.items():
             for metric in (*CONFIG, *HITS, "select1_avg_ms", *PERFORMANCE):
                 if metric not in report or not math.isfinite(report[metric]) or report[metric] < 0:

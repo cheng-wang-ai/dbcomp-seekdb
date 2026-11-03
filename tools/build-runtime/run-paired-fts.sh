@@ -144,6 +144,12 @@ declare -A reviewed_paths=(
   [src/sql/optimizer/ob_optimizer_util.cpp]=0
   [src/oblib/lib/charset/ob_charset.cpp]=0
   [src/share/datum/ob_datum_cmp_func_def.h]=0
+  [src/sql/optimizer/ob_log_plan.cpp]=0
+  [src/sql/das/iter/ob_das_iter_utils.cpp]=0
+  [src/storage/retrieval/ob_text_retrieval_token_iter.cpp]=0
+  [src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp]=0
+  [src/storage/retrieval/ob_text_taat_iter.cpp]=0
+  [src/storage/retrieval/ob_sparse_taat_iter.cpp]=0
 )
 changed_count=0
 while IFS=$'\t' read -r status path extra; do
@@ -174,6 +180,14 @@ elif (( changed_count == 1 )) \
     && (( reviewed_paths[src/oblib/lib/charset/ob_charset.cpp] == 0 )) \
     && (( reviewed_paths[src/share/datum/ob_datum_cmp_func_def.h] == 1 )); then
   candidate_strategy="charset_handler_cache"
+elif (( changed_count == 6 )) \
+    && (( reviewed_paths[src/sql/optimizer/ob_log_plan.cpp] == 1 )) \
+    && (( reviewed_paths[src/sql/das/iter/ob_das_iter_utils.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_text_retrieval_token_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_text_taat_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_sparse_taat_iter.cpp] == 1 )); then
+  candidate_strategy="boolean_count_taat"
 else
   echo "candidate must match exactly one reviewed FTS strategy" >&2
   exit 2
@@ -230,6 +244,7 @@ record_binary "base-after" "$saved_base_binary" "$source_ref" "$base_after_dir"
 run_fresh_fts "base-after" "$saved_base_binary" "$base_after_dir"
 
 python3 "$comparator" \
+  --strategy "$candidate_strategy" \
   --base-before "$output_dir/base-before/fts-report.txt" \
   --candidate "$candidate_dir/fts-report.txt" \
   --base-after "$base_after_dir/fts-report.txt" \
