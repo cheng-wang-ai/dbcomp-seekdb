@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Collect bounded, allowlisted FTS diagnostic markers from owned logs."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -82,6 +83,19 @@ def timeout(*_):
     raise ScanTimeout
 
 
+def prefix_digest(stream, start, end):
+    digest = hashlib.sha256()
+    stream.seek(start)
+    remaining = end - start
+    while remaining:
+        chunk = stream.read(min(64 * 1024, remaining))
+        if not chunk:
+            return None
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("base-dir", "output", "state"):
@@ -107,6 +121,7 @@ def main():
     if set(previous) - current_ids:
         skips.append({"reason": "tracked_file_missing", "count": len(set(previous) - current_ids)})
     scanned = 0
+    late_appends = 0
     if not args.initialize:
         signal.signal(signal.SIGALRM, timeout)
         signal.setitimer(signal.ITIMER_REAL, LIMITS["seconds"])
@@ -121,38 +136,73 @@ def main():
             offsets[identity] = info.st_size if args.initialize else start
             if args.initialize:
                 continue
+            capture_end = info.st_size
+            file_records = []
             try:
                 with path.open("rb") as stream:
                     actual = os.fstat(stream.fileno())
                     if (actual.st_dev, actual.st_ino) != (info.st_dev, info.st_ino):
                         skips.append({"reason": "rotated_during_scan", "count": 1}); continue
+                    if actual.st_uid != info.st_uid:
+                        skips.append({"reason": "owner_changed_during_scan", "count": 1}); continue
+                    if actual.st_size < capture_end:
+                        skips.append({"reason": "truncated_during_scan", "count": 1}); continue
                     stream.seek(start)
-                    while stream.tell() < info.st_size:
-                        if len(records) >= LIMITS["records"]:
+                    digest = hashlib.sha256()
+                    safe_offset = start
+                    while stream.tell() < capture_end:
+                        if len(records) + len(file_records) >= LIMITS["records"]:
                             skips.append({"reason": "record_limit", "count": 1})
                             stop = True
                             break
                         remaining = LIMITS["bytes"] - scanned
                         if remaining <= 0:
                             skips.append({"reason": "byte_limit", "count": 1}); break
-                        raw = stream.readline(remaining)
+                        raw = stream.readline(min(remaining, capture_end - stream.tell()))
                         scanned += len(raw)
                         if not raw.endswith(b"\n"):
                             reason = "byte_limit" if len(raw) == remaining else "incomplete_line"
                             skips.append({"reason": reason, "count": 1}); break
+                        digest.update(raw)
                         parsed, malformed = marker(raw.decode("utf-8", "replace"), args.probe)
                         if malformed:
                             skips.append({"reason": "marker_parse_error", "count": 1})
                         elif parsed:
-                            records.append(parsed)
-                        offsets[identity] = stream.tell()
+                            file_records.append(parsed)
+                        safe_offset = stream.tell()
+                    verified = prefix_digest(stream, start, safe_offset)
+                    actual_after = os.fstat(stream.fileno())
+                    try:
+                        path_after = path.lstat()
+                    except OSError:
+                        path_after = None
+                    same_identity = (path_after is not None
+                                     and stat.S_ISREG(path_after.st_mode)
+                                     and not stat.S_ISLNK(path_after.st_mode)
+                                     and (path_after.st_dev, path_after.st_ino)
+                                     == (info.st_dev, info.st_ino)
+                                     and (actual_after.st_dev, actual_after.st_ino)
+                                     == (info.st_dev, info.st_ino))
+                    if not same_identity:
+                        skips.append({"reason": "rotated_during_scan", "count": 1})
+                    elif path_after.st_uid != info.st_uid \
+                            or actual_after.st_uid != info.st_uid:
+                        skips.append({"reason": "owner_changed_during_scan", "count": 1})
+                    elif actual_after.st_size < capture_end or path_after.st_size < capture_end:
+                        skips.append({"reason": "truncated_during_scan", "count": 1})
+                    elif verified != digest.hexdigest():
+                        skips.append({"reason": "prefix_changed_during_scan", "count": 1})
+                    else:
+                        offsets[identity] = safe_offset
+                        records.extend(file_records)
+                        if actual_after.st_size > capture_end or path_after.st_size > capture_end:
+                            late_appends += 1
+            except ScanTimeout:
+                offsets[identity] = start
+                raise
             except OSError:
+                offsets[identity] = start
                 skips.append({"reason": "read_error", "count": 1}); continue
-            try:
-                if path.stat().st_size != info.st_size:
-                    skips.append({"reason": "changed_during_scan", "count": 1})
-            except OSError:
-                skips.append({"reason": "changed_during_scan", "count": 1})
             if stop:
                 break
     except ScanTimeout:
@@ -166,6 +216,8 @@ def main():
     result = {"schema_version": 1, "probe": args.probe, "coverage": coverage,
               "initialized": args.initialize, "files_considered": len(candidates),
               "files_scanned": len(selected), "bytes_scanned": scanned,
+              "complete_through_capture_start": coverage == "complete" and not args.initialize,
+              "late_appends_deferred": late_appends,
               "limits": LIMITS, "skips": skips, "records": records}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

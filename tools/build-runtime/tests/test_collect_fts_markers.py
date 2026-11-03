@@ -54,6 +54,15 @@ class CollectorTest(unittest.TestCase):
         subprocess.run(command, check=True)
         return json.loads(self.output.read_text(encoding="utf-8"))
 
+    def run_in_process(self, probe="probe-1", require_complete=False):
+        argv = [str(TOOL), "--base-dir", str(self.root), "--output", str(self.output),
+                "--state", str(self.state), "--probe", probe]
+        if require_complete:
+            argv.append("--require-complete")
+        with mock.patch.object(sys, "argv", argv):
+            COLLECTOR.main()
+        return json.loads(self.output.read_text(encoding="utf-8"))
+
     def test_reads_marker_before_two_megabyte_tail_and_sanitizes(self):
         log = self.root / "log/seekdb.log"
         malicious = ('SELECT "PENDING_DDL_SCHEMA_RETRY requested_schema_version=999 '
@@ -82,6 +91,139 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(1, len(first["records"]))
         self.assertEqual("probe-1", first["records"][0]["probe"])
         self.assertEqual([], second["records"])
+
+    def test_append_during_scan_completes_only_snapshot_prefix(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\n")
+        capture_start_size = log.stat().st_size
+        original_marker = COLLECTOR.marker
+        appended = False
+
+        def append_after_first_read(line, probe):
+            nonlocal appended
+            parsed = original_marker(line, probe)
+            if not appended:
+                with log.open("a", encoding="utf-8") as stream:
+                    stream.write(PENDING + "\n")
+                appended = True
+            return parsed
+
+        with mock.patch.object(COLLECTOR, "marker", side_effect=append_after_first_read):
+            first = self.run_in_process("probe-1", require_complete=True)
+        info = log.stat()
+        identity = f"{info.st_dev}:{info.st_ino}"
+        self.assertEqual("complete", first["coverage"])
+        self.assertTrue(first["complete_through_capture_start"])
+        self.assertEqual(1, first["late_appends_deferred"])
+        self.assertEqual(capture_start_size, json.loads(self.state.read_text())[identity])
+        self.assertEqual(["DBCOMP_DOMAIN_ID_MERGE_INVARIANT"],
+                         [item["tag"] for item in first["records"]])
+
+        second = self.run_tool("probe-2")
+        third = self.run_tool("probe-3")
+        self.assertEqual(["PENDING_DDL_SCHEMA_RETRY"],
+                         [item["tag"] for item in second["records"]])
+        self.assertEqual([], third["records"])
+
+    def test_same_inode_prefix_overwrite_is_partial_and_keeps_cursor(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        start = log.stat().st_size
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\n")
+        original_marker = COLLECTOR.marker
+        overwritten = False
+
+        def overwrite_after_first_read(line, probe):
+            nonlocal overwritten
+            parsed = original_marker(line, probe)
+            if not overwritten:
+                with log.open("r+b") as stream:
+                    stream.seek(start)
+                    stream.write(b"X")
+                overwritten = True
+            return parsed
+
+        with mock.patch.object(COLLECTOR, "marker", side_effect=overwrite_after_first_read):
+            result = self.run_in_process("probe-1")
+        self.assertEqual("partial", result["coverage"])
+        self.assertFalse(result["complete_through_capture_start"])
+        self.assertIn("prefix_changed_during_scan",
+                      {item["reason"] for item in result["skips"]})
+        self.assertEqual([], result["records"])
+        self.assertEqual(initial, json.loads(self.state.read_text()))
+
+    def test_rotation_after_marker_parse_discards_staged_record(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\n")
+        original_marker = COLLECTOR.marker
+
+        def rotate_after_first_read(line, probe):
+            parsed = original_marker(line, probe)
+            log.rename(self.root / "rotated.log")
+            log.write_text("replacement\n", encoding="utf-8")
+            return parsed
+
+        with mock.patch.object(COLLECTOR, "marker", side_effect=rotate_after_first_read):
+            result = self.run_in_process("probe-1")
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual([], result["records"])
+        self.assertIn("rotated_during_scan",
+                      {item["reason"] for item in result["skips"]})
+        self.assertEqual(initial, json.loads(self.state.read_text()))
+
+    def test_truncate_after_marker_parse_discards_staged_record(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        start = log.stat().st_size
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\n")
+        original_marker = COLLECTOR.marker
+
+        def truncate_after_first_read(line, probe):
+            parsed = original_marker(line, probe)
+            with log.open("r+b") as stream:
+                stream.truncate(start)
+            return parsed
+
+        with mock.patch.object(COLLECTOR, "marker", side_effect=truncate_after_first_read):
+            result = self.run_in_process("probe-1")
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual([], result["records"])
+        self.assertIn("truncated_during_scan",
+                      {item["reason"] for item in result["skips"]})
+        self.assertEqual(initial, json.loads(self.state.read_text()))
+
+    def test_timeout_during_prefix_verification_discards_staged_record(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\n")
+        original_seconds = COLLECTOR.LIMITS["seconds"]
+        COLLECTOR.LIMITS["seconds"] = 0.02
+        try:
+            with mock.patch.object(
+                    COLLECTOR, "prefix_digest", side_effect=lambda *_: time.sleep(0.1)):
+                result = self.run_in_process("probe-1")
+        finally:
+            COLLECTOR.LIMITS["seconds"] = original_seconds
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual([], result["records"])
+        self.assertIn("time_limit", {item["reason"] for item in result["skips"]})
+        self.assertEqual(initial, json.loads(self.state.read_text()))
 
     def test_byte_bound_is_explicit_and_partial(self):
         (self.root / "log/seekdb.log").write_bytes(b"z" * (17 * 1024 * 1024))
@@ -116,6 +258,23 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual("complete", second["coverage"])
         self.assertEqual(["PENDING_DDL_SCHEMA_RETRY"],
                          [item["tag"] for item in second["records"]])
+
+    def test_partial_tail_keeps_only_verified_complete_line_prefix(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        start = log.stat().st_size
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\nunfinished")
+        result = self.run_tool("probe-1")
+        info = log.stat()
+        identity = f"{info.st_dev}:{info.st_ino}"
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual(["DBCOMP_DOMAIN_ID_MERGE_INVARIANT"],
+                         [item["tag"] for item in result["records"]])
+        self.assertEqual(start + len((DOMAIN + "\n").encode()),
+                         json.loads(self.state.read_text())[identity])
+        self.assertIn("incomplete_line", {item["reason"] for item in result["skips"]})
 
     def test_marker_missing_required_field_is_partial_without_record(self):
         malformed = PENDING.replace(", trans_stat=1", "")
