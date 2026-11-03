@@ -72,6 +72,50 @@ static const char *ExplainColumnName[] =
   "COST"
 };
 
+static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
+                                              const ObRawExpr *match_pred,
+                                              const ObMatchFunRawExpr *match_expr,
+                                              const int64_t scan_match_filter_cnt,
+                                              const int64_t all_match_filter_cnt)
+{
+  bool can_skip = false;
+  // is_shared_reference() is planner bookkeeping: repeated statement formalization can set it
+  // even when MATCH is only the WHERE predicate, so it does not prove score observability.
+  if (OB_NOT_NULL(stmt) && stmt->is_select_stmt()
+      && OB_NOT_NULL(match_pred) && OB_NOT_NULL(match_expr)
+      && NATURAL_LANGUAGE_MODE == match_expr->get_mode_flag()
+      && 1 == scan_match_filter_cnt && 1 == all_match_filter_cnt
+      && T_OP_BOOL == match_pred->get_expr_type()
+      && 1 == match_pred->get_param_count()
+      && match_expr == match_pred->get_param_expr(0)) {
+    const ObSelectStmt *select_stmt = static_cast<const ObSelectStmt *>(stmt);
+    const ObRawExpr *select_expr = nullptr;
+    bool is_top_level_where_condition = false;
+    const ObIArray<ObRawExpr *> &conditions = select_stmt->get_condition_exprs();
+    for (int64_t i = 0; !is_top_level_where_condition && i < conditions.count(); ++i) {
+      is_top_level_where_condition = match_pred == conditions.at(i);
+    }
+    // Subquery rewrites can observe MATCH score outside the access-path filters.
+    can_skip = is_top_level_where_condition
+        && select_stmt->is_single_table_stmt()
+        && select_stmt->is_scala_group_by()
+        && 1 == select_stmt->get_select_item_size()
+        && 1 == select_stmt->get_aggr_item_size()
+        && !select_stmt->has_order_by()
+        && !select_stmt->has_having()
+        && !select_stmt->has_distinct()
+        && !select_stmt->has_window_function()
+        && !select_stmt->is_set_stmt()
+        && !select_stmt->has_select_into()
+        && !select_stmt->has_subquery()
+        && OB_NOT_NULL(select_expr = select_stmt->get_select_item(0).expr_)
+        && select_expr == select_stmt->get_aggr_item(0)
+        && T_FUN_COUNT == select_expr->get_expr_type()
+        && !select_expr->has_flag(CNT_MATCH_EXPR);
+  }
+  return can_skip;
+}
+
 ObLogPlan::ObLogPlan(ObOptimizerContext &ctx, const ObDMLStmt *stmt)
   : optimizer_context_(ctx),
     allocator_(ctx.get_allocator()),
@@ -12044,8 +12088,14 @@ int ObLogPlan::prepare_text_retrieval_scan(const ObIArray<ObRawExpr *> &scan_mat
                                                  table_scan->get_text_retrieval_info()))) {
   } else {
     ObTextRetrievalInfo &tr_info = table_scan->get_text_retrieval_info();
+    const bool can_skip_relevance = can_skip_text_retrieval_relevance(get_stmt(),
+                                                                      match_pred,
+                                                                      match_against,
+                                                                      scan_match_filters.count(),
+                                                                      all_match_filters.count());
     tr_info.match_expr_ = match_against;
-    tr_info.pushdown_match_filter_ = match_pred;
+    tr_info.need_calc_relevance_ = !can_skip_relevance;
+    tr_info.pushdown_match_filter_ = can_skip_relevance ? nullptr : match_pred;
     // The mapping table is absent when the data-table rowkey is used as the document ID.
     table_scan->set_doc_id_index_table_id(tr_info.doc_id_idx_tid_);
     if (table_scan->is_vec_adaptive_scan() || table_scan->is_vec_idx_scan_post_filter()) {
