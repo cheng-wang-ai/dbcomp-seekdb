@@ -79,6 +79,64 @@ static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
                                               const int64_t all_match_filter_cnt)
 {
   bool can_skip = false;
+  const bool stmt_not_null = OB_NOT_NULL(stmt);
+  const bool is_select_stmt = stmt_not_null && stmt->is_select_stmt();
+  const bool match_pred_not_null = OB_NOT_NULL(match_pred);
+  const bool match_expr_not_null = OB_NOT_NULL(match_expr);
+  const bool natural_language = match_expr_not_null
+      && NATURAL_LANGUAGE_MODE == match_expr->get_mode_flag();
+  const bool non_shared_match = match_expr_not_null && !match_expr->is_shared_reference();
+  const bool one_scan_match_filter = 1 == scan_match_filter_cnt;
+  const bool one_all_match_filter = 1 == all_match_filter_cnt;
+  const bool bool_match_pred = match_pred_not_null && T_OP_BOOL == match_pred->get_expr_type();
+  const bool one_match_pred_param = match_pred_not_null && 1 == match_pred->get_param_count();
+  const bool same_match_child = one_match_pred_param
+      && match_expr == match_pred->get_param_expr(0);
+  bool is_top_level_where_condition = false;
+  bool is_single_table_stmt = false;
+  bool is_scalar_group_by = false;
+  bool one_select_item = false;
+  bool one_aggr_item = false;
+  bool no_order_by = false;
+  bool no_having = false;
+  bool no_distinct = false;
+  bool no_window_function = false;
+  bool no_set_stmt = false;
+  bool no_select_into = false;
+  bool select_expr_not_null = false;
+  bool select_expr_same_aggr = false;
+  bool select_expr_is_count = false;
+  bool count_has_no_match = false;
+  int64_t match_pred_type = match_pred_not_null
+      ? static_cast<int64_t>(match_pred->get_expr_type()) : -1;
+  int64_t select_expr_type = -1;
+  if (is_select_stmt) {
+    const ObSelectStmt *select_stmt = static_cast<const ObSelectStmt *>(stmt);
+    const ObIArray<ObRawExpr *> &conditions = select_stmt->get_condition_exprs();
+    for (int64_t i = 0; !is_top_level_where_condition && i < conditions.count(); ++i) {
+      is_top_level_where_condition = match_pred == conditions.at(i);
+    }
+    is_single_table_stmt = select_stmt->is_single_table_stmt();
+    is_scalar_group_by = select_stmt->is_scala_group_by();
+    one_select_item = 1 == select_stmt->get_select_item_size();
+    one_aggr_item = 1 == select_stmt->get_aggr_item_size();
+    no_order_by = !select_stmt->has_order_by();
+    no_having = !select_stmt->has_having();
+    no_distinct = !select_stmt->has_distinct();
+    no_window_function = !select_stmt->has_window_function();
+    no_set_stmt = !select_stmt->is_set_stmt();
+    no_select_into = !select_stmt->has_select_into();
+    const ObRawExpr *select_expr = one_select_item
+        ? select_stmt->get_select_item(0).expr_ : nullptr;
+    select_expr_not_null = OB_NOT_NULL(select_expr);
+    select_expr_same_aggr = select_expr_not_null && one_aggr_item
+        && select_expr == select_stmt->get_aggr_item(0);
+    select_expr_is_count = select_expr_not_null
+        && T_FUN_COUNT == select_expr->get_expr_type();
+    count_has_no_match = select_expr_not_null && !select_expr->has_flag(CNT_MATCH_EXPR);
+    select_expr_type = select_expr_not_null
+        ? static_cast<int64_t>(select_expr->get_expr_type()) : -1;
+  }
   if (OB_NOT_NULL(stmt) && stmt->is_select_stmt()
       && OB_NOT_NULL(match_pred) && OB_NOT_NULL(match_expr)
       && NATURAL_LANGUAGE_MODE == match_expr->get_mode_flag()
@@ -109,6 +167,30 @@ static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
         && select_expr == select_stmt->get_aggr_item(0)
         && T_FUN_COUNT == select_expr->get_expr_type()
         && !select_expr->has_flag(CNT_MATCH_EXPR);
+  }
+  if (is_select_stmt && is_scalar_group_by && one_select_item
+      && select_expr_is_count && REACH_TIME_INTERVAL(1 * 1000 * 1000)) {
+    LOG_DBA_WARN(OB_ERR_UNEXPECTED,
+                 "marker", "DBCOMP_FTS_RELEVANCE_GATE_OUTER",
+                 "section", "outer",
+                 K(can_skip), K(stmt_not_null), K(is_select_stmt),
+                 K(match_pred_not_null), K(match_expr_not_null),
+                 K(natural_language), K(non_shared_match),
+                 K(scan_match_filter_cnt), K(all_match_filter_cnt),
+                 K(one_scan_match_filter), K(one_all_match_filter),
+                 K(match_pred_type), K(bool_match_pred),
+                 K(one_match_pred_param), K(same_match_child));
+    LOG_DBA_WARN(OB_ERR_UNEXPECTED,
+                 "marker", "DBCOMP_FTS_RELEVANCE_GATE_SELECT",
+                 "section", "select",
+                 K(can_skip),
+                 K(is_top_level_where_condition), K(is_single_table_stmt),
+                 K(is_scalar_group_by), K(one_select_item), K(one_aggr_item),
+                 K(no_order_by), K(no_having), K(no_distinct),
+                 K(no_window_function), K(no_set_stmt), K(no_select_into),
+                 K(select_expr_not_null), K(select_expr_same_aggr),
+                 K(select_expr_type), K(select_expr_is_count),
+                 K(count_has_no_match));
   }
   return can_skip;
 }
