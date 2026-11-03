@@ -160,6 +160,13 @@ collect_fts_markers() {
     --state "$direct_root/fts-marker-state.json" --probe "$probe" "$@"
 }
 
+collect_fts_doc_id_binary_activation() {
+  [[ "$run_fts" == "1" && -d "$fts_base_dir/log" ]] || return 0
+  LC_ALL=C grep -ahFm 128 'use FTS DOC_ID binary sort comparator' \
+    "$fts_base_dir"/log/seekdb.log* 2>/dev/null \
+    | head -n 128 > "$output_dir/fts-docid-binary-activation.log" || true
+}
+
 # FTS_PROFILE_PHASE_HELPERS_BEGIN
 snapshot_profiled_fts_logs() (
   set -euo pipefail
@@ -681,6 +688,7 @@ cleanup() {
   if [[ "$run_fts" == "1" && -d "$fts_base_dir/log" ]]; then
     collect_fts_markers final "$output_dir/fts-marker-coverage-final.json"
   fi
+  collect_fts_doc_id_binary_activation
   collect_logs
   if [[ -n "$mock_pid" ]]; then
     kill "$mock_pid" 2>/dev/null || true
