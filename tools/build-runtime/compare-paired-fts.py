@@ -40,11 +40,11 @@ EXPECTED_COUNT_STAGES = {"initial", "post_update", "post_delete"}
 EXPECTED_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
     "null_search", "stopword", "ordinary_and", "scalar_subquery", "any_subquery",
-    "prepared_terms",
+    "prepared_terms", "long_taat_fallback",
 }
 POSITIVE_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
-    "scalar_subquery", "any_subquery", "prepared_terms",
+    "scalar_subquery", "any_subquery", "prepared_terms", "long_taat_fallback",
 }
 ELIGIBLE_COUNT_EXPLAINS = {
     "eligible_single", "eligible_multi", "eligible_ordinary_and",
@@ -234,13 +234,17 @@ def comparable_count_queries(probe, name):
     for stage, queries in stages.items():
         if not isinstance(queries, dict) or set(queries) != EXPECTED_COUNT_QUERIES:
             raise ValueError("{} COUNT queries are incomplete for {}".format(name, stage))
-        normalized[stage] = {
+        normalized_stage = {
             query: comparable_count_outcome(
                 result, name, "{}/{}".format(stage, query),
                 query in POSITIVE_COUNT_QUERIES,
                 2 if query == "prepared_terms" else 1)
             for query, result in queries.items()
         }
+        if normalized_stage["long_taat_fallback"]["counts"][0] <= 0:
+            raise ValueError("{} long-query COUNT did not hit a row for {}".format(
+                name, stage))
+        normalized[stage] = normalized_stage
     return normalized
 
 
@@ -259,6 +263,42 @@ def comparable_count_explain(probe, name):
                 name, query))
         normalized[query] = activation
     return normalized
+
+
+def comparable_long_query_tokenization(probe, name):
+    result = probe.get("long_query_tokenization")
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise ValueError("{} long-query TOKENIZE failed".format(name))
+    raw_rows = result.get("raw_rows")
+    if not isinstance(raw_rows, list) or len(raw_rows) != 1 \
+            or not isinstance(raw_rows[0], list) or len(raw_rows[0]) != 1 \
+            or not isinstance(raw_rows[0][0], str):
+        raise ValueError("{} long-query TOKENIZE must return one JSON row".format(name))
+    try:
+        detail = json.loads(raw_rows[0][0])
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError("{} long-query TOKENIZE JSON is invalid".format(name)) from exc
+    if not isinstance(detail, dict) or set(detail) != {"tokens", "doc_len"}:
+        raise ValueError("{} long-query TOKENIZE JSON shape is invalid".format(name))
+    tokens, doc_len = detail["tokens"], detail["doc_len"]
+    if not isinstance(tokens, list) or not isinstance(doc_len, int) or doc_len < 0:
+        raise ValueError("{} long-query TOKENIZE detail is invalid".format(name))
+    canonical = []
+    for token in tokens:
+        if not isinstance(token, dict) or len(token) != 1:
+            raise ValueError("{} long-query TOKENIZE token is invalid".format(name))
+        term, frequency = next(iter(token.items()))
+        if not isinstance(term, str) or not isinstance(frequency, int) or frequency <= 0:
+            raise ValueError("{} long-query TOKENIZE token is invalid".format(name))
+        canonical.append((term, frequency))
+    token_count = len(tokens)
+    if token_count <= 256:
+        raise ValueError("{} long-query TOKENIZE observed only {} tokens".format(
+            name, token_count))
+    if result.get("token_count") != token_count or result.get("doc_len") != doc_len:
+        raise ValueError("{} long-query TOKENIZE parsed metadata is inconsistent".format(name))
+    return {"token_count": token_count, "doc_len": doc_len,
+            "tokens": sorted(canonical)}
 
 
 def comparable_partitioned_count(probe, name):
@@ -385,10 +425,17 @@ def compare_probe_results(probes, strategy):
         "base_after": "base-after",
     }
     count_evidence_present = ["count_queries" in probe for probe in probes.values()]
-    if strategy == "boolean_count_taat" and not all(count_evidence_present):
-        raise ValueError("boolean_count_taat requires COUNT evidence in all probes")
+    strict_count_strategy = strategy in {"boolean_count_taat", "boolean_count_daat"}
+    if strict_count_strategy and not all(count_evidence_present):
+        raise ValueError("{} requires COUNT evidence in all probes".format(strategy))
     if any(count_evidence_present) and not all(count_evidence_present):
         raise ValueError("COUNT evidence is present in only some probes")
+    tokenize_evidence_present = [
+        "long_query_tokenization" in probe for probe in probes.values()]
+    if strategy == "boolean_count_daat" and not all(tokenize_evidence_present):
+        raise ValueError("boolean_count_daat requires long-query TOKENIZE evidence in all probes")
+    if any(tokenize_evidence_present) and not all(tokenize_evidence_present):
+        raise ValueError("long-query TOKENIZE evidence is present in only some probes")
     for name, probe in probes.items():
         if probe.get("label") != expected_labels[name]:
             raise ValueError("unexpected correctness probe label for {}".format(name))
@@ -404,6 +451,9 @@ def compare_probe_results(probes, strategy):
             normalized[name]["count_queries"] = comparable_count_queries(probe, name)
             normalized[name]["count_explain"] = comparable_count_explain(probe, name)
             normalized[name]["partitioned_count"] = comparable_partitioned_count(probe, name)
+        if all(tokenize_evidence_present):
+            normalized[name]["long_query_tokenization"] = \
+                comparable_long_query_tokenization(probe, name)
     baseline = normalized["base_before"]
     expected_stages = {"initial", "post_update", "post_delete"}
     if set(baseline["fts"]) != expected_stages:
@@ -436,7 +486,10 @@ def compare_probe_results(probes, strategy):
                 raise ValueError("COUNT outcomes mismatch between base_before and {}".format(name))
             if current["partitioned_count"] != baseline["partitioned_count"]:
                 raise ValueError("partitioned COUNT mismatch between base_before and {}".format(name))
-    if strategy == "boolean_count_taat":
+        if all(tokenize_evidence_present) \
+                and current["long_query_tokenization"] != baseline["long_query_tokenization"]:
+            raise ValueError("long-query TOKENIZE mismatch between base_before and {}".format(name))
+    if strict_count_strategy:
         expected_activation = {
             "base_before": {query: "true" for query in EXPECTED_COUNT_EXPLAINS},
             "candidate": {
@@ -459,7 +512,9 @@ def compare_probe_results(probes, strategy):
                      "utf8mb4_unicode_ci_encoded_unsupported_1235": True,
                      "utf8mb4_unicode_ci_equal_values_both_paths": True,
                      "count_differential": count_verified,
-                     "count_calc_relevance_activation": strategy == "boolean_count_taat",
+                     "count_calc_relevance_activation": strict_count_strategy,
+                     "long_query_taat_fallback": strategy == "boolean_count_daat"
+                     and all(tokenize_evidence_present),
                      "partitioned_fts_count": partitioned_supported},
         "coverage_boundaries": {
             "utf8mb4_unicode_ci_encoded_sort": "not_supported_error_1235",
@@ -493,7 +548,8 @@ def main():
     parser.add_argument("--base-after-correctness", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--strategy", choices=("encoded_sort", "byte_equal",
-                        "charset_handler_cache", "boolean_count_taat"),
+                        "charset_handler_cache", "boolean_count_taat",
+                        "boolean_count_daat"),
                         default="encoded_sort")
     args = parser.parse_args()
     result = {

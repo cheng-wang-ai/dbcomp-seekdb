@@ -300,12 +300,29 @@ def fts_query(client: Client, db: str, term: str,
 COUNT_QUERY_NAMES = (
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
     "null_search", "stopword", "ordinary_and", "scalar_subquery", "any_subquery",
-    "prepared_terms",
+    "prepared_terms", "long_taat_fallback",
 )
 POSITIVE_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
-    "scalar_subquery", "any_subquery", "prepared_terms",
+    "scalar_subquery", "any_subquery", "prepared_terms", "long_taat_fallback",
 }
+
+LONG_QUERY_NONSENSE_TERM_COUNT = 320
+
+
+def long_query_terms() -> tuple[str, ...]:
+    terms = []
+    for value in range(LONG_QUERY_NONSENSE_TERM_COUNT):
+        suffix = []
+        number = value
+        for _ in range(4):
+            suffix.append(chr(ord("a") + number % 26))
+            number //= 26
+        terms.append("qz" + "".join(reversed(suffix)))
+    return tuple(terms)
+
+
+LONG_QUERY_TEXT = " ".join(("database", *long_query_terms()))
 
 
 def count_outcome(result: dict[str, Any]) -> dict[str, Any]:
@@ -355,6 +372,28 @@ def prepared_count_query(client: Client, db: str) -> dict[str, Any]:
     return count_query(client, sql)
 
 
+def long_query_tokenization(client: Client) -> dict[str, Any]:
+    result = client.run(
+        "SELECT TOKENIZE(CONVERT(UNHEX('%s') USING utf8mb4),'ik',"
+        "'[{\"output\":\"all\"}]')" % sql_hex(LONG_QUERY_TEXT), check=False)
+    outcome = count_outcome(result)
+    outcome["token_count"] = None
+    outcome["doc_len"] = None
+    raw_rows = outcome["raw_rows"]
+    if outcome["ok"] and len(raw_rows) == 1 and len(raw_rows[0]) == 1:
+        try:
+            detail = json.loads(raw_rows[0][0])
+            tokens = detail["tokens"]
+            doc_len = detail["doc_len"]
+            if not isinstance(tokens, list) or not isinstance(doc_len, int):
+                raise ValueError("TOKENIZE detail has unexpected types")
+            outcome["token_count"] = len(tokens)
+            outcome["doc_len"] = doc_len
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            outcome["parse_error"] = type(exc).__name__
+    return outcome
+
+
 def count_stage(client: Client, db: str) -> dict[str, Any]:
     queries = {
         "single_token": count_query(client, count_match_sql(db, "database")),
@@ -370,6 +409,7 @@ def count_stage(client: Client, db: str) -> dict[str, Any]:
         "scalar_subquery": count_query(client, count_subquery_sql(db)),
         "any_subquery": count_query(client, count_subquery_sql(db, quantified=True)),
         "prepared_terms": prepared_count_query(client, db),
+        "long_taat_fallback": count_query(client, count_match_sql(db, LONG_QUERY_TEXT)),
     }
     return queries
 
@@ -476,6 +516,9 @@ def positive_counts_are_valid(stages: dict[str, Any]) -> bool:
             expected_rows = 2 if name == "prepared_terms" else 1
             if not count_result_is_valid(result, expected_rows):
                 return False
+            if name == "long_taat_fallback" \
+                    and int(result["raw_rows"][0][0]) <= 0:
+                return False
     return True
 
 
@@ -493,6 +536,7 @@ def fts_probe(client: Client, db: str) -> dict[str, Any]:
     stages["initial"]["boolean_database"] = fts_query(
         client, db, "+database", boolean_mode=True)
     count_stages = {"initial": count_stage(client, db)}
+    long_tokenization = long_query_tokenization(client)
     count_explains = count_explain_matrix(client, db)
     partitioned = partitioned_count_probe(client, db)
     client.run(f"UPDATE `{db}`.docs SET body='database updated search' WHERE id=6")
@@ -504,7 +548,8 @@ def fts_probe(client: Client, db: str) -> dict[str, Any]:
                              for term in ("database", "repeated")}
     count_stages["post_delete"] = count_stage(client, db)
     return {"scored_queries": stages, "count_queries": count_stages,
-            "count_explain": count_explains, "partitioned_count": partitioned}
+            "count_explain": count_explains, "partitioned_count": partitioned,
+            "long_query_tokenization": long_tokenization}
 
 
 PARAMETERS = ("_sort_area_size", "workarea_size_policy")
@@ -879,6 +924,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         report["count_queries"] = fts_report["count_queries"]
         report["count_explain"] = fts_report["count_explain"]
         report["partitioned_count"] = fts_report["partitioned_count"]
+        report["long_query_tokenization"] = fts_report["long_query_tokenization"]
         extended_ok = True
         if args.extended:
             saved = read_parameters(client)
@@ -914,6 +960,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         fts_ok = all(result["ok"] for stage in report["fts"].values()
                      for result in stage.values())
         counts_ok = positive_counts_are_valid(report["count_queries"])
+        long_tokenization = report["long_query_tokenization"]
+        long_tokenization_ok = long_tokenization.get("ok") is True \
+            and isinstance(long_tokenization.get("token_count"), int) \
+            and long_tokenization["token_count"] > 256
         explain_ok = all(
             result.get("ok") is True and result.get("activation") in {"true", "false"}
             for result in report["count_explain"].values())
@@ -927,7 +977,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         else:
             report["coverage"].append("partitioned_fts_count")
         report["status"] = "passed" if ordering_ok and invalid_ok and fts_ok \
-            and counts_ok and explain_ok and partition_ok and extended_ok else "failed"
+            and counts_ok and long_tokenization_ok and explain_ok \
+            and partition_ok and extended_ok else "failed"
         exit_code = 0 if report["status"] == "passed" else 2
     except ConcurrentFtsProbeError as exc:
         report["fatal_error"] = {"type": type(exc.original).__name__,

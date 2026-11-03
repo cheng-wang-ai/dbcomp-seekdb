@@ -150,6 +150,8 @@ declare -A reviewed_paths=(
   [src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp]=0
   [src/storage/retrieval/ob_text_taat_iter.cpp]=0
   [src/storage/retrieval/ob_sparse_taat_iter.cpp]=0
+  [src/storage/retrieval/ob_text_daat_iter.cpp]=0
+  [src/storage/retrieval/ob_sparse_daat_iter.cpp]=0
 )
 changed_count=0
 while IFS=$'\t' read -r status path extra; do
@@ -188,6 +190,16 @@ elif (( changed_count == 6 )) \
     && (( reviewed_paths[src/storage/retrieval/ob_text_taat_iter.cpp] == 1 )) \
     && (( reviewed_paths[src/storage/retrieval/ob_sparse_taat_iter.cpp] == 1 )); then
   candidate_strategy="boolean_count_taat"
+elif (( changed_count == 8 )) \
+    && (( reviewed_paths[src/sql/optimizer/ob_log_plan.cpp] == 1 )) \
+    && (( reviewed_paths[src/sql/das/iter/ob_das_iter_utils.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_text_retrieval_token_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/observer/composition/retrieval/ob_das_legacy_tr_merge_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_text_taat_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_sparse_taat_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_text_daat_iter.cpp] == 1 )) \
+    && (( reviewed_paths[src/storage/retrieval/ob_sparse_daat_iter.cpp] == 1 )); then
+  candidate_strategy="boolean_count_daat"
 else
   echo "candidate must match exactly one reviewed FTS strategy" >&2
   exit 2

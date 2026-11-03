@@ -192,6 +192,26 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("PREPARE fts_count_stmt", client.sql[0])
         self.assertIn("DEALLOCATE PREPARE fts_count_stmt", client.sql[0])
 
+    def test_long_query_has_320_unique_lowercase_nonsense_terms(self):
+        terms = probe.long_query_terms()
+        self.assertEqual(len(terms), 320)
+        self.assertEqual(len(set(terms)), 320)
+        self.assertTrue(all(term.isascii() and term.isalpha() and term.islower()
+                            for term in terms))
+        self.assertNotIn("database", terms)
+        self.assertEqual(probe.LONG_QUERY_TEXT.split()[0], "database")
+        self.assertEqual(len(probe.LONG_QUERY_TEXT.split()), 321)
+
+    def test_long_query_tokenization_parses_real_output_all_shape(self):
+        detail = {"tokens": [{"database": 1}] + [
+            {term: 1} for term in probe.long_query_terms()], "doc_len": 321}
+        result = {"ok": True, "returncode": 0,
+                  "rows": [[json.dumps(detail)]]}
+        report = probe.long_query_tokenization(FakeClient([result]))
+        self.assertEqual(report["raw_rows"], result["rows"])
+        self.assertEqual(report["token_count"], 321)
+        self.assertEqual(report["doc_len"], 321)
+
     def test_subquery_counts_repeat_match_and_depend_on_outer_row(self):
         scalar = probe.count_subquery_sql("safe")
         quantified = probe.count_subquery_sql("safe", quantified=True)
@@ -348,6 +368,8 @@ class ProbeTests(unittest.TestCase):
             "count_queries": {}, "count_explain": {},
             "partitioned_count": {"supported": False,
                                   "boundary": "explicit_error_1235_not_supported"},
+            "long_query_tokenization": {"ok": True, "token_count": 321,
+                                        "doc_len": 321, "raw_rows": []},
         }
         with tempfile.TemporaryDirectory() as temp_dir:
             output = pathlib.Path(temp_dir) / "report.json"
