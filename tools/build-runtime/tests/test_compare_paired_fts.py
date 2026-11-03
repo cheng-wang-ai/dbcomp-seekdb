@@ -45,7 +45,21 @@ def outcome(rows):
 
 
 def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
-    ordering = outcome([["1"], ["2"]])
+    ordering = outcome([[str(ident)] for ident in range(1, 29)])
+    equal_values = outcome([[str(ident), "1"] for ident in range(1, 29)])
+    unsupported = {"ok": False, "error": {
+        "code": 1235, "message_sha256": "unsupported", "message_excerpt": "Not supported"}}
+
+    def equal_paths(result):
+        return {"mode": "legacy_encoded_equal", "legacy": result, "encoded": result,
+                "equal": True, "passed": True}
+
+    def unsupported_encoded(result):
+        return {"mode": "legacy_only_unsupported_encoded", "legacy": result,
+                "encoded": unsupported, "equal": False, "passed": True,
+                "encoded_supported": False,
+                "encoded_boundary": "explicit_error_1235_not_supported"}
+
     invalid = {"ok": False, "error": {"code": 1300, "message_sha256": "same"}}
     spill_ordering = {
         "ok": True,
@@ -79,8 +93,14 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
         "extended_parameters_set": {"ok": True, "alter_issued": True, "effective": True},
         "extended_parameters_restore": {"ok": True, "alter_issued": True, "effective": True},
         "ordering": {
-            "utf8mb4_general_ci": {"legacy": ordering, "encoded": ordering, "equal": True},
-            "utf8mb4_bin": {"legacy": ordering, "encoded": ordering, "equal": True},
+            "utf8mb4_general_ci": equal_paths(ordering),
+            "equal_values_utf8mb4_general_ci": equal_paths(equal_values),
+            "utf8mb4_bin": equal_paths(ordering),
+            "equal_values_utf8mb4_bin": equal_paths(equal_values),
+            "utf8mb4_unicode_ci": unsupported_encoded(ordering),
+            "equal_values_utf8mb4_unicode_ci": unsupported_encoded(equal_values),
+            "binary": equal_paths(ordering),
+            "equal_values_binary": equal_paths(equal_values),
         },
         "invalid_utf8": {"false": invalid, "true": invalid, "equal": True},
         "fts": {
@@ -148,7 +168,16 @@ class ComparatorTest(unittest.TestCase):
         self.assertTrue(comparison["valid"])
         self.assertTrue(comparison["accepted"])
         self.assertTrue(comparison["correctness"]["passed"])
-        self.assertEqual(comparison["correctness"]["not_verified"], [])
+        self.assertEqual(comparison["correctness"]["not_verified"],
+                         ["utf8mb4_unicode_ci_encoded_sort"])
+        self.assertEqual(
+            comparison["correctness"]["coverage_boundaries"]
+            ["utf8mb4_unicode_ci_encoded_sort"],
+            "not_supported_error_1235")
+        self.assertTrue(comparison["correctness"]["verified"]
+                        ["utf8mb4_unicode_ci_legacy_ordering"])
+        self.assertTrue(comparison["correctness"]["verified"]
+                        ["utf8mb4_unicode_ci_encoded_unsupported_1235"])
         self.assertTrue(comparison["correctness"]["verified"]["low_memory_spill"])
         self.assertTrue(comparison["correctness"]["verified"]["mvcc_concurrency"])
 
@@ -159,6 +188,45 @@ class ComparatorTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertFalse(comparison["valid"])
         self.assertIn("unexpected correctness probe schema", comparison["errors"][0])
+
+    def test_rejects_failed_unicode_legacy_ordering(self):
+        changed = probe("candidate")
+        changed["ordering"]["utf8mb4_unicode_ci"]["legacy"] = {
+            "ok": False, "error": {"code": 4000}}
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("legacy ordering failed for utf8mb4_unicode_ci",
+                      comparison["errors"][0])
+
+    def test_rejects_unicode_encoded_error_other_than_1235(self):
+        changed = probe("candidate")
+        changed["ordering"]["utf8mb4_unicode_ci"]["encoded"] = {
+            "ok": False, "error": {"code": 4000}}
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("not explicit error 1235", comparison["errors"][0])
+
+    def test_rejects_unicode_legacy_order_change_across_stages(self):
+        changed = probe("candidate")
+        changed["ordering"]["utf8mb4_unicode_ci"]["legacy"] = outcome(
+            [[str(ident)] for ident in range(28, 0, -1)])
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("ordering mismatch between base_before and candidate",
+                      comparison["errors"][0])
+
+    def test_rejects_downgraded_mode_for_supported_collation(self):
+        changed = probe("candidate")
+        changed["ordering"]["utf8mb4_general_ci"]["mode"] = \
+            "legacy_only_unsupported_encoded"
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(comparison["valid"])
+        self.assertIn("invalid ordering mode for utf8mb4_general_ci",
+                      comparison["errors"][0])
 
     def test_rejects_spill_ordering_mismatch(self):
         changed = probe("candidate", spill_hash="b" * 64)

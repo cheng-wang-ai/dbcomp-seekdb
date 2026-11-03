@@ -25,6 +25,17 @@ EXPECTED_CONCURRENT_IDS = {
     "updatedmarker": ["1"],
     "deletemarker": [],
 }
+EXPECTED_SORT_IDS = {str(ident) for ident in range(1, 29)}
+EXPECTED_ORDERING_MODES = {
+    "utf8mb4_general_ci": "legacy_encoded_equal",
+    "equal_values_utf8mb4_general_ci": "legacy_encoded_equal",
+    "utf8mb4_bin": "legacy_encoded_equal",
+    "equal_values_utf8mb4_bin": "legacy_encoded_equal",
+    "utf8mb4_unicode_ci": "legacy_only_unsupported_encoded",
+    "equal_values_utf8mb4_unicode_ci": "legacy_only_unsupported_encoded",
+    "binary": "legacy_encoded_equal",
+    "equal_values_binary": "legacy_encoded_equal",
+}
 
 
 def load_report(path):
@@ -59,20 +70,57 @@ def load_probe(path):
     return probe
 
 
+def complete_order_rows(outcome, name, collation, path, equal_values):
+    if not isinstance(outcome, dict) or outcome.get("ok") is not True:
+        raise ValueError("{} {} ordering failed for {}".format(name, path, collation))
+    rows = outcome.get("rows")
+    expected_columns = 2 if equal_values else 1
+    if not isinstance(rows, list) or any(
+        not isinstance(row, list) or len(row) != expected_columns
+        or (equal_values and str(row[1]) != "1") for row in rows
+    ):
+        raise ValueError("{} {} ordering rows are malformed for {}".format(
+            name, path, collation))
+    ids = [str(row[0]) for row in rows]
+    if len(ids) != len(EXPECTED_SORT_IDS) or set(ids) != EXPECTED_SORT_IDS:
+        raise ValueError("{} {} ordering rows are incomplete for {}".format(
+            name, path, collation))
+    return ids
+
+
 def comparable_ordering(probe, name):
     ordering = probe.get("ordering")
-    if not isinstance(ordering, dict) or not ordering:
-        raise ValueError("{} has no ordering results".format(name))
+    if not isinstance(ordering, dict) or set(ordering) != set(EXPECTED_ORDERING_MODES):
+        raise ValueError("{} ordering matrix is incomplete".format(name))
     comparable = {}
     for collation, result in ordering.items():
-        if not isinstance(result, dict) or result.get("equal") is not True:
-            raise ValueError("{} ordering paths differ for {}".format(name, collation))
+        expected_mode = EXPECTED_ORDERING_MODES[collation]
+        if not isinstance(result, dict) or result.get("mode") != expected_mode:
+            raise ValueError("{} has invalid ordering mode for {}".format(name, collation))
         legacy, encoded = result.get("legacy"), result.get("encoded")
-        if not isinstance(legacy, dict) or legacy.get("ok") is not True:
-            raise ValueError("{} legacy ordering failed for {}".format(name, collation))
-        if legacy != encoded or not isinstance(legacy.get("rows"), list):
-            raise ValueError("{} encoded ordering differs for {}".format(name, collation))
-        comparable[collation] = legacy["rows"]
+        equal_values = collation.startswith("equal_values_")
+        legacy_ids = complete_order_rows(legacy, name, collation, "legacy", equal_values)
+        if expected_mode == "legacy_encoded_equal":
+            encoded_ids = complete_order_rows(
+                encoded, name, collation, "encoded", equal_values)
+            if result.get("equal") is not True or result.get("passed") is not True \
+                    or encoded != legacy or encoded_ids != legacy_ids:
+                raise ValueError("{} encoded ordering differs for {}".format(name, collation))
+            comparable[collation] = {"mode": expected_mode, "rows": legacy_ids}
+        else:
+            error = encoded.get("error") if isinstance(encoded, dict) else None
+            if result.get("passed") is not True or result.get("equal") is not False \
+                    or result.get("encoded_supported") is not False \
+                    or result.get("encoded_boundary") != "explicit_error_1235_not_supported" \
+                    or not isinstance(encoded, dict) or encoded.get("ok") is not False \
+                    or not isinstance(error, dict) or error.get("code") != 1235:
+                raise ValueError("{} encoded unicode ordering is not explicit error 1235 for {}".format(
+                    name, collation))
+            comparable[collation] = {
+                "mode": expected_mode,
+                "legacy_rows": legacy_ids,
+                "encoded_error_code": 1235,
+            }
     return comparable
 
 
@@ -272,8 +320,13 @@ def compare_probe_results(probes):
         "passed": True,
         "score_tolerance": PROBE_SCORE_TOLERANCE,
         "stages": sorted(baseline["fts"]),
-        "verified": {"low_memory_spill": True, "mvcc_concurrency": True},
-        "not_verified": [],
+        "verified": {"low_memory_spill": True, "mvcc_concurrency": True,
+                     "utf8mb4_unicode_ci_legacy_ordering": True,
+                     "utf8mb4_unicode_ci_encoded_unsupported_1235": True},
+        "coverage_boundaries": {
+            "utf8mb4_unicode_ci_encoded_sort": "not_supported_error_1235",
+        },
+        "not_verified": ["utf8mb4_unicode_ci_encoded_sort"],
     }
 
 

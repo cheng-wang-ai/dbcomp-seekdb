@@ -154,10 +154,11 @@ VALUES = [
 ]
 
 SORT_TABLES = (
-    ("utf8mb4_general_ci", "sort_values", "utf8mb4_general_ci"),
-    ("utf8mb4_bin", "sort_values_bin", "utf8mb4_bin"),
-    ("utf8mb4_unicode_ci", "sort_values_unicode", "utf8mb4_unicode_ci"),
-    ("binary", "sort_values_binary", None),
+    ("utf8mb4_general_ci", "sort_values", "utf8mb4_general_ci", "legacy_encoded_equal"),
+    ("utf8mb4_bin", "sort_values_bin", "utf8mb4_bin", "legacy_encoded_equal"),
+    ("utf8mb4_unicode_ci", "sort_values_unicode", "utf8mb4_unicode_ci",
+     "legacy_only_unsupported_encoded"),
+    ("binary", "sort_values_binary", None, "legacy_encoded_equal"),
 )
 
 
@@ -188,15 +189,30 @@ def comparable_outcome(result: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "error": result["error"]}
 
 
-def compare_paths(client: Client, db: str, table: str) -> dict[str, Any]:
+def compare_paths(client: Client, db: str, table: str,
+                  mode: str = "legacy_encoded_equal") -> dict[str, Any]:
     legacy = client.run(order_sql(db, table, False), check=False)
     encoded = client.run(order_sql(db, table, True), check=False)
     left, right = comparable_outcome(legacy), comparable_outcome(encoded)
-    return {"legacy": left, "encoded": right, "equal": left == right}
+    if mode == "legacy_encoded_equal":
+        equal = left == right
+        return {"mode": mode, "legacy": left, "encoded": right,
+                "equal": equal, "passed": equal and left.get("ok") is True}
+    if mode == "legacy_only_unsupported_encoded":
+        unsupported = (right.get("ok") is False
+                       and right.get("error", {}).get("code") == 1235)
+        passed = left.get("ok") is True and isinstance(left.get("rows"), list) and unsupported
+        return {"mode": mode, "legacy": left, "encoded": right,
+                "equal": False, "passed": passed,
+                "encoded_supported": right.get("ok") is True,
+                "encoded_boundary": ("explicit_error_1235_not_supported" if unsupported
+                                     else "unexpected_encoded_outcome")}
+    raise ValueError(f"unsupported sort comparison mode: {mode}")
 
 
 def compare_equal_values(client: Client, db: str, table: str,
-                         collation: str | None) -> dict[str, Any]:
+                         collation: str | None,
+                         mode: str = "legacy_encoded_equal") -> dict[str, Any]:
     expected = [[str(ident), "1"] for ident in sorted([ident for ident, _ in VALUES] + [20])]
     outcomes = []
     for enabled in (False, True):
@@ -212,9 +228,23 @@ def compare_equal_values(client: Client, db: str, table: str,
             "FROM `%s`.`%s` ORDER BY id" % (hint(enabled), equality, db, table)
         )
         outcomes.append(comparable_outcome(client.run(sql, check=False)))
-    passed = all(outcome.get("ok") and outcome.get("rows") == expected for outcome in outcomes)
-    return {"legacy": outcomes[0], "encoded": outcomes[1], "equal": passed,
-            "note": "same content in independently produced buffers, including byte-length 64/65 and NULL"}
+    legacy_ok = outcomes[0].get("ok") is True and outcomes[0].get("rows") == expected
+    if mode == "legacy_encoded_equal":
+        passed = legacy_ok and outcomes[1].get("ok") is True \
+            and outcomes[1].get("rows") == expected
+        return {"mode": mode, "legacy": outcomes[0], "encoded": outcomes[1],
+                "equal": passed, "passed": passed,
+                "note": "same content in independently produced buffers, including byte-length 64/65 and NULL"}
+    if mode == "legacy_only_unsupported_encoded":
+        unsupported = (outcomes[1].get("ok") is False
+                       and outcomes[1].get("error", {}).get("code") == 1235)
+        return {"mode": mode, "legacy": outcomes[0], "encoded": outcomes[1],
+                "equal": False, "passed": legacy_ok and unsupported,
+                "encoded_supported": outcomes[1].get("ok") is True,
+                "encoded_boundary": ("explicit_error_1235_not_supported" if unsupported
+                                     else "unexpected_encoded_outcome"),
+                "note": "legacy buffer equality covered; encoded unicode_ci is explicitly unsupported"}
+    raise ValueError(f"unsupported sort comparison mode: {mode}")
 
 
 def explain_activation(client: Client, db: str, table: str) -> dict[str, Any]:
@@ -455,6 +485,37 @@ def create_concurrent_fts_seed(client: Client, db: str, row_count: int = 12000) 
         client.run(f"INSERT INTO `{db}`.concurrent_docs(id,body) VALUES {values}")
 
 
+def read_base_table_identity(client: Client, db: str) -> dict[str, Any]:
+    if not DB_RE.fullmatch(db):
+        return {"ok": False, "reason": "unsafe probe database name"}
+    sql = (
+        "SELECT t.table_id,t.tablet_id FROM oceanbase.__all_table t "
+        "JOIN oceanbase.__all_database d ON d.database_id=t.database_id "
+        f"WHERE d.database_name='{db}' AND t.table_name='concurrent_docs'"
+    )
+    try:
+        result = client.run(sql, check=False)
+    except Exception as exc:
+        return {"ok": False, "reason": "metadata query raised",
+                "error_type": type(exc).__name__, "message": str(exc)[:300]}
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        return {"ok": False, "reason": "metadata query failed",
+                **({"error": result.get("error")} if isinstance(result, dict)
+                   and result.get("error") is not None else {})}
+    metadata_rows = result.get("rows")
+    if not isinstance(metadata_rows, list) or len(metadata_rows) != 1 \
+            or not isinstance(metadata_rows[0], list) or len(metadata_rows[0]) != 2:
+        return {"ok": False, "reason": "expected exactly one metadata row",
+                "row_count": len(metadata_rows) if isinstance(metadata_rows, list) else None}
+    try:
+        table_id, tablet_id = (int(value) for value in metadata_rows[0])
+    except (TypeError, ValueError):
+        return {"ok": False, "reason": "metadata identifiers are not integers"}
+    if table_id <= 0 or tablet_id <= 0:
+        return {"ok": False, "reason": "metadata identifiers are not positive"}
+    return {"ok": True, "table_id": table_id, "tablet_id": tablet_id}
+
+
 def ddl_visible(client: Client, table: str) -> bool:
     result = client.run("SHOW PROCESSLIST", check=False)
     if not result["ok"]:
@@ -466,6 +527,7 @@ def ddl_visible(client: Client, table: str) -> bool:
 
 def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any]:
     create_concurrent_fts_seed(client, db)
+    base_table_identity = read_base_table_identity(client, db)
     ddl = client.start(
         f"ALTER TABLE `{db}`.concurrent_docs ADD FULLTEXT INDEX fti_concurrent(body) WITH PARSER ik")
     reaped = False
@@ -510,7 +572,8 @@ def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any
                   for term, outcome in queries.items()}
         final_ids_match = actual == expected
         overlap = visible and completed_while_ddl_running
-        return {"ddl_processlist_observed": visible,
+        return {"base_table_identity": base_table_identity,
+                "ddl_processlist_observed": visible,
                 "dml_completed_while_ddl_running": completed_while_ddl_running,
                 "overlap_observed": overlap, "ddl": ddl_result, "actions": action_reports,
                 "queries": queries, "expected_ids": expected, "actual_ids": actual,
@@ -596,11 +659,14 @@ def main(argv: Iterable[str] | None = None) -> int:
         "started_unix": int(time.time()), "status": "failed", "database": db,
         "extended": args.extended,
         "coverage": ["varchar_general_ci_order", "varchar_bin_order",
-                     "varchar_unicode_ci_order", "varbinary_binary_order",
+                     "varchar_unicode_ci_legacy_order",
+                     "varchar_unicode_ci_encoded_unsupported_1235",
+                     "varbinary_binary_order",
                      "invalid_utf8_sql_boundary", "fts_hits_rank", "fts_post_update",
                      "fts_post_delete"],
         "gaps": ["low_memory_spill_not_forced", "concurrent_snapshot_not_exercised",
-                 "explain_may_not_expose_runtime_encoder", "null_fallback_not_proven"],
+                 "explain_may_not_expose_runtime_encoder", "null_fallback_not_proven",
+                 "varchar_unicode_ci_encoded_sort_not_supported"],
     }
     client = Client(args.obclient.resolve(), args.host, args.port, args.user, args.timeout)
     owned = False
@@ -614,10 +680,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         setup(client, db)
         report["ordering"] = {}
         report["explain"] = {}
-        for label, table, collation in SORT_TABLES:
-            report["ordering"][label] = compare_paths(client, db, table)
+        for label, table, collation, mode in SORT_TABLES:
+            report["ordering"][label] = compare_paths(client, db, table, mode)
             report["ordering"]["equal_values_" + label] = compare_equal_values(
-                client, db, table, collation)
+                client, db, table, collation, mode)
             report["explain"][label] = explain_activation(client, db, table)
         report["invalid_utf8"] = invalid_utf8_probe(client)
         report["fts"] = fts_probe(client, db)
@@ -651,7 +717,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                 report["gaps"].remove("concurrent_snapshot_not_exercised")
             else:
                 report["gaps"].append("fts_ddl_dml_overlap_not_observed")
-        ordering_ok = all(item["equal"] for item in report["ordering"].values())
+        ordering_ok = all(item["passed"] for item in report["ordering"].values())
         invalid_ok = report["invalid_utf8"]["equal"]
         fts_ok = all(result["ok"] for stage in report["fts"].values()
                      for result in stage.values())

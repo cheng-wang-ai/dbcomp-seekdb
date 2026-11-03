@@ -98,7 +98,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_sort_matrix_lists_four_retained_collations(self):
         self.assertEqual(
-            [label for label, _, _ in probe.SORT_TABLES],
+            [label for label, _, _, _ in probe.SORT_TABLES],
             ["utf8mb4_general_ci", "utf8mb4_bin", "utf8mb4_unicode_ci", "binary"],
         )
 
@@ -112,6 +112,42 @@ class ProbeTests(unittest.TestCase):
         second = {"ok": True, "returncode": 0, "rows": [["2"], ["1"]]}
         comparison = probe.compare_paths(FakeClient([first, second]), "safe", "items")
         self.assertFalse(comparison["equal"])
+
+    def test_unicode_paths_accept_complete_legacy_and_explicit_1235(self):
+        legacy = {"ok": True, "returncode": 0, "rows": [[str(i)] for i in range(1, 29)]}
+        unsupported = {"ok": False, "returncode": 1, "rows": [],
+                       "error": {"code": 1235, "message_sha256": "unsupported",
+                                 "message_excerpt": "Not supported"}}
+        comparison = probe.compare_paths(
+            FakeClient([legacy, unsupported]), "safe", "items",
+            "legacy_only_unsupported_encoded")
+        self.assertTrue(comparison["passed"])
+        self.assertFalse(comparison["equal"])
+        self.assertFalse(comparison["encoded_supported"])
+        self.assertEqual(comparison["encoded_boundary"],
+                         "explicit_error_1235_not_supported")
+
+    def test_unicode_paths_reject_failed_legacy(self):
+        failed = {"ok": False, "returncode": 1, "rows": [],
+                  "error": {"code": 4000, "message_sha256": "failed",
+                            "message_excerpt": "legacy failed"}}
+        unsupported = {"ok": False, "returncode": 1, "rows": [],
+                       "error": {"code": 1235, "message_sha256": "unsupported",
+                                 "message_excerpt": "Not supported"}}
+        comparison = probe.compare_paths(
+            FakeClient([failed, unsupported]), "safe", "items",
+            "legacy_only_unsupported_encoded")
+        self.assertFalse(comparison["passed"])
+
+    def test_unicode_paths_reject_encoded_error_other_than_1235(self):
+        legacy = {"ok": True, "returncode": 0, "rows": [[str(i)] for i in range(1, 29)]}
+        wrong_error = {"ok": False, "returncode": 1, "rows": [],
+                       "error": {"code": 4000, "message_sha256": "wrong",
+                                 "message_excerpt": "unexpected"}}
+        comparison = probe.compare_paths(
+            FakeClient([legacy, wrong_error]), "safe", "items",
+            "legacy_only_unsupported_encoded")
+        self.assertFalse(comparison["passed"])
 
     def test_matching_invalid_utf8_errors_are_comparable(self):
         error = {"ok": False, "returncode": 1, "rows": [],
@@ -185,6 +221,44 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(insert.count("deletemarker"), 1)
         self.assertIn("(2,CONCAT", insert)
 
+    def test_base_table_identity_accepts_one_positive_numeric_row(self):
+        result = {"ok": True, "rows": [["500024", "200021"]]}
+        identity = probe.read_base_table_identity(
+            FakeClient([result]), "fts_sort_probe_0123456789abcdef")
+        self.assertEqual(identity, {"ok": True, "table_id": 500024,
+                                    "tablet_id": 200021})
+
+    def test_base_table_identity_rejects_empty_or_multiple_rows(self):
+        cases = ([], [["500024", "200021"], ["500025", "200022"]])
+        for rows in cases:
+            with self.subTest(row_count=len(rows)):
+                identity = probe.read_base_table_identity(
+                    FakeClient([{"ok": True, "rows": rows}]),
+                    "fts_sort_probe_0123456789abcdef")
+                self.assertFalse(identity["ok"])
+                self.assertEqual(identity["reason"], "expected exactly one metadata row")
+                self.assertNotIn("table_id", identity)
+                self.assertNotIn("tablet_id", identity)
+
+    def test_base_table_identity_rejects_non_numeric_identifiers(self):
+        result = {"ok": True, "rows": [["not-a-table", "200021"]]}
+        identity = probe.read_base_table_identity(
+            FakeClient([result]), "fts_sort_probe_0123456789abcdef")
+        self.assertFalse(identity["ok"])
+        self.assertEqual(identity["reason"], "metadata identifiers are not integers")
+        self.assertNotIn("table_id", identity)
+        self.assertNotIn("tablet_id", identity)
+
+    def test_base_table_identity_reports_query_failure_without_ids(self):
+        result = {"ok": False, "error": {"code": 1146}}
+        identity = probe.read_base_table_identity(
+            FakeClient([result]), "fts_sort_probe_0123456789abcdef")
+        self.assertFalse(identity["ok"])
+        self.assertEqual(identity["reason"], "metadata query failed")
+        self.assertEqual(identity["error"], {"code": 1146})
+        self.assertNotIn("table_id", identity)
+        self.assertNotIn("tablet_id", identity)
+
     def test_parameter_read_requires_uniform_values(self):
         result = {"ok": True, "returncode": 0, "rows": [
             ["_sort_area_size", "32M"], ["_sort_area_size", "64M"],
@@ -196,7 +270,7 @@ class ProbeTests(unittest.TestCase):
     def test_parameter_timeout_after_dispatch_still_attempts_restore(self):
         client = RecordingClient()
         saved = {"_sort_area_size": "32M", "workarea_size_policy": "AUTO"}
-        ordering = {"equal": True}
+        ordering = {"equal": True, "passed": True}
         fts = {"initial": {"term": {"ok": True}}}
         with tempfile.TemporaryDirectory() as temp_dir:
             output = pathlib.Path(temp_dir) / "report.json"

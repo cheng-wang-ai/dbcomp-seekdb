@@ -168,6 +168,8 @@ query_mixed_avg_ms: $value
 query_limit_avg_ms: $value
 REPORT
 echo fixture > "$destination/fts-console.log"
+ordering_rows='[["1"],["2"],["3"],["4"],["5"],["6"],["7"],["8"],["9"],["10"],["11"],["12"],["13"],["14"],["15"],["16"],["17"],["18"],["19"],["20"],["21"],["22"],["23"],["24"],["25"],["26"],["27"],["28"]]'
+equal_value_rows='[["1","1"],["2","1"],["3","1"],["4","1"],["5","1"],["6","1"],["7","1"],["8","1"],["9","1"],["10","1"],["11","1"],["12","1"],["13","1"],["14","1"],["15","1"],["16","1"],["17","1"],["18","1"],["19","1"],["20","1"],["21","1"],["22","1"],["23","1"],["24","1"],["25","1"],["26","1"],["27","1"],["28","1"]]'
 cat > "$destination/fts-correctness.json" <<JSON
 {
   "schema_version": 2,
@@ -180,8 +182,14 @@ cat > "$destination/fts-correctness.json" <<JSON
   "extended_parameters_set": {"ok": true, "alter_issued": true, "effective": true},
   "extended_parameters_restore": {"ok": true, "alter_issued": true, "effective": true},
   "ordering": {
-    "utf8mb4_general_ci": {"legacy": {"ok": true, "rows": [["1"]]}, "encoded": {"ok": true, "rows": [["1"]]}, "equal": true},
-    "utf8mb4_bin": {"legacy": {"ok": true, "rows": [["1"]]}, "encoded": {"ok": true, "rows": [["1"]]}, "equal": true}
+    "utf8mb4_general_ci": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": true, "rows": $ordering_rows}, "equal": true, "passed": true},
+    "equal_values_utf8mb4_general_ci": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": true, "rows": $equal_value_rows}, "equal": true, "passed": true},
+    "utf8mb4_bin": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": true, "rows": $ordering_rows}, "equal": true, "passed": true},
+    "equal_values_utf8mb4_bin": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": true, "rows": $equal_value_rows}, "equal": true, "passed": true},
+    "utf8mb4_unicode_ci": {"mode": "legacy_only_unsupported_encoded", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": false, "error": {"code": 1235}}, "equal": false, "passed": true, "encoded_supported": false, "encoded_boundary": "explicit_error_1235_not_supported"},
+    "equal_values_utf8mb4_unicode_ci": {"mode": "legacy_only_unsupported_encoded", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": false, "error": {"code": 1235}}, "equal": false, "passed": true, "encoded_supported": false, "encoded_boundary": "explicit_error_1235_not_supported"},
+    "binary": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $ordering_rows}, "encoded": {"ok": true, "rows": $ordering_rows}, "equal": true, "passed": true},
+    "equal_values_binary": {"mode": "legacy_encoded_equal", "legacy": {"ok": true, "rows": $equal_value_rows}, "encoded": {"ok": true, "rows": $equal_value_rows}, "equal": true, "passed": true}
   },
   "invalid_utf8": {"false": {"ok": false, "error": {"code": 1300}}, "true": {"ok": false, "error": {"code": 1300}}, "equal": true},
   "fts": {
