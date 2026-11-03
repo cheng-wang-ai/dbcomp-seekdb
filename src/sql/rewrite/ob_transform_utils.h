@@ -1430,6 +1430,10 @@ public:
                                  hash::ObHashMap<uint64_t, ObParentDMLStmt, common::hash::NoPthreadDefendMode> *parent_map = NULL,
                                  const ObIArray<ObSelectStmt*> *ignore_stmts = NULL);
 
+  static bool is_cardinality_only_limited_fulltext_view(const ObSelectStmt *outer_stmt,
+                                                        const ObSelectStmt *inner_stmt,
+                                                        const bool allow_pruned_dummy = false);
+
   static int check_select_expr_is_const(ObSelectStmt *stmt, ObRawExpr *expr, bool &is_const);
 
   static int check_project_pruning_validity(ObSelectStmt &stmt, bool &is_valid);

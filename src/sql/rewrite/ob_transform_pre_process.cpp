@@ -178,8 +178,17 @@ int ObTransformPreProcess::transform_one_stmt(common::ObIArray<ObParentDMLStmt> 
       }
     }
     if (OB_SUCC(ret)) {
+      bool skip_implicit_match_order = false;
+      if (1 == parent_stmts.count()
+          && OB_NOT_NULL(parent_stmts.at(0).stmt_)
+          && parent_stmts.at(0).stmt_->is_select_stmt()
+          && stmt->is_select_stmt()) {
+        skip_implicit_match_order = ObTransformUtils::is_cardinality_only_limited_fulltext_view(
+            static_cast<const ObSelectStmt *>(parent_stmts.at(0).stmt_),
+            static_cast<const ObSelectStmt *>(stmt));
+      }
       if (stmt->get_match_exprs().count() > 0 &&
-          OB_FAIL(preserve_order_for_fulltext_search(stmt, is_happened))) {
+          OB_FAIL(preserve_order_for_fulltext_search(stmt, skip_implicit_match_order, is_happened))) {
       } else {
         trans_happened |= is_happened;
       }
@@ -3790,7 +3799,9 @@ int ObTransformPreProcess::do_flatten_conditions(ObDMLStmt *stmt, ObIArray<ObRaw
 
 // full-text index queries on a single base table are processed with order preservation. 
 // (Order is not preserved in multi-table join scenarios.)
-int ObTransformPreProcess::preserve_order_for_fulltext_search(ObDMLStmt *stmt, bool& trans_happened)
+int ObTransformPreProcess::preserve_order_for_fulltext_search(ObDMLStmt *stmt,
+                                                              const bool skip_implicit_match_order,
+                                                              bool& trans_happened)
 {
   int ret = OB_SUCCESS;
   trans_happened = false;
@@ -3798,6 +3809,8 @@ int ObTransformPreProcess::preserve_order_for_fulltext_search(ObDMLStmt *stmt, b
   ObRawExpr *match_expr = nullptr;
   if (OB_ISNULL(stmt)) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (skip_implicit_match_order) {
+    // The sole parent observes only the limited view's cardinality.
   } else if (stmt->get_table_items().count() != 1 || stmt->get_order_item_size() != 0) {
     // do nothing
   } else if (stmt->is_select_stmt() && 

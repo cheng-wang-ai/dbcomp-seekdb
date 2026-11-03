@@ -73,6 +73,7 @@ static const char *ExplainColumnName[] =
 };
 
 static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
+                                              const ObDMLStmt *root_stmt,
                                               const ObRawExpr *match_pred,
                                               const ObMatchFunRawExpr *match_expr,
                                               const int64_t scan_match_filter_cnt,
@@ -96,8 +97,7 @@ static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
       is_top_level_where_condition = match_pred == conditions.at(i);
     }
     // Subquery rewrites can observe MATCH score outside the access-path filters.
-    can_skip = is_top_level_where_condition
-        && select_stmt->is_single_table_stmt()
+    const bool is_direct_scalar_count = select_stmt->is_single_table_stmt()
         && select_stmt->is_scala_group_by()
         && 1 == select_stmt->get_select_item_size()
         && 1 == select_stmt->get_aggr_item_size()
@@ -114,6 +114,12 @@ static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
         // COUNT(expr) retains its per-row argument evaluation and original plan.
         && 0 == select_stmt->get_aggr_item(0)->get_real_param_count()
         && !select_expr->has_flag(CNT_MATCH_EXPR);
+    const bool is_limited_view_scalar_count = OB_NOT_NULL(root_stmt)
+        && root_stmt->is_select_stmt()
+        && ObTransformUtils::is_cardinality_only_limited_fulltext_view(
+            static_cast<const ObSelectStmt *>(root_stmt), select_stmt, true /* allow_pruned_dummy */);
+    can_skip = is_top_level_where_condition
+        && (is_direct_scalar_count || is_limited_view_scalar_count);
   }
   return can_skip;
 }
@@ -12091,6 +12097,7 @@ int ObLogPlan::prepare_text_retrieval_scan(const ObIArray<ObRawExpr *> &scan_mat
   } else {
     ObTextRetrievalInfo &tr_info = table_scan->get_text_retrieval_info();
     const bool can_skip_relevance = can_skip_text_retrieval_relevance(get_stmt(),
+                                                                      optimizer_context_.get_root_stmt(),
                                                                       match_pred,
                                                                       match_against,
                                                                       scan_match_filters.count(),

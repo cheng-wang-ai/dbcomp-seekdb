@@ -33,6 +33,124 @@ namespace oceanbase {
 using namespace common;
 using namespace share::schema;
 namespace sql {
+bool ObTransformUtils::is_cardinality_only_limited_fulltext_view(const ObSelectStmt *outer_stmt,
+                                                                 const ObSelectStmt *inner_stmt,
+                                                                 const bool allow_pruned_dummy)
+{
+  bool is_valid = false;
+  const TableItem *outer_table = nullptr;
+  const TableItem *inner_table = nullptr;
+  const ObRawExpr *outer_select_expr = nullptr;
+  const ObRawExpr *inner_select_expr = nullptr;
+  const ObRawExpr *match_pred = nullptr;
+  const ObRawExpr *match_expr = nullptr;
+  const ObRawExpr *limit_expr = nullptr;
+  if (OB_ISNULL(outer_stmt) || OB_ISNULL(inner_stmt)
+      || outer_stmt == inner_stmt
+      || !outer_stmt->is_single_table_stmt()
+      || !outer_stmt->is_scala_group_by()
+      || 1 != outer_stmt->get_select_item_size()
+      || 1 != outer_stmt->get_aggr_item_size()
+      || 0 != outer_stmt->get_condition_size()
+      || outer_stmt->has_having()
+      || outer_stmt->has_order_by()
+      || outer_stmt->has_distinct()
+      || outer_stmt->has_window_function()
+      || outer_stmt->has_window_function_filter()
+      || outer_stmt->is_set_stmt()
+      || outer_stmt->has_subquery()
+      || outer_stmt->is_contains_assignment()
+      || outer_stmt->has_limit()
+      || outer_stmt->has_for_update()
+      || outer_stmt->has_select_into()
+      || outer_stmt->is_calc_found_rows()
+      || outer_stmt->is_affect_found_rows()
+      || outer_stmt->has_top_limit()
+      || outer_stmt->has_fetch()
+      || outer_stmt->is_view_stmt()
+      || 0 != outer_stmt->get_joined_tables().count()
+      || 0 != outer_stmt->get_semi_info_size()
+      || 0 != outer_stmt->get_cte_definition_size()
+      || 0 != outer_stmt->get_match_exprs().count()
+      || outer_stmt->get_from_item(0).is_joined_
+      || OB_ISNULL(outer_table = outer_stmt->get_table_item(0))
+      || !outer_table->is_generated_table()
+      || outer_table->ref_query_ != inner_stmt
+      || TableItem::NOT_CTE != outer_table->cte_type_
+      || outer_table->is_lateral_table()
+      || outer_table->is_view_table_
+      || outer_table->is_has_sample_info()
+      || !outer_table->exec_params_.empty()
+      || OB_ISNULL(outer_select_expr = outer_stmt->get_select_item(0).expr_)
+      || outer_select_expr != outer_stmt->get_aggr_item(0)
+      || T_FUN_COUNT != outer_select_expr->get_expr_type()
+      || 0 != outer_stmt->get_aggr_item(0)->get_real_param_count()
+      || outer_select_expr->has_flag(CNT_MATCH_EXPR)
+      || !inner_stmt->is_single_table_stmt()
+      || 1 != inner_stmt->get_select_item_size()
+      || 0 != inner_stmt->get_aggr_item_size()
+      || 0 != inner_stmt->get_group_expr_size()
+      || 0 != inner_stmt->get_rollup_expr_size()
+      || 0 != inner_stmt->get_having_expr_size()
+      || inner_stmt->has_order_by()
+      || inner_stmt->has_distinct()
+      || inner_stmt->has_window_function()
+      || inner_stmt->has_window_function_filter()
+      || inner_stmt->is_set_stmt()
+      || inner_stmt->has_subquery()
+      || inner_stmt->is_contains_assignment()
+      || inner_stmt->has_for_update()
+      || inner_stmt->has_select_into()
+      || inner_stmt->is_calc_found_rows()
+      || inner_stmt->is_affect_found_rows()
+      || inner_stmt->has_top_limit()
+      || inner_stmt->has_fetch()
+      || inner_stmt->is_view_stmt()
+      || 0 != inner_stmt->get_joined_tables().count()
+      || 0 != inner_stmt->get_semi_info_size()
+      || 0 != inner_stmt->get_cte_definition_size()
+      || 1 != inner_stmt->get_condition_size()
+      || 1 != inner_stmt->get_match_exprs().count()
+      || inner_stmt->get_from_item(0).is_joined_
+      || OB_ISNULL(inner_table = inner_stmt->get_table_item(0))
+      || !inner_table->is_basic_table()
+      || inner_table->is_view_table_
+      || inner_table->is_has_sample_info()
+      || !inner_table->exec_params_.empty()
+      || OB_ISNULL(inner_select_expr = inner_stmt->get_select_item(0).expr_)
+      || !((T_REF_COLUMN == inner_select_expr->get_expr_type()
+            && !static_cast<const ObColumnRefRawExpr *>(inner_select_expr)->is_generated_column()
+            && !static_cast<const ObColumnRefRawExpr *>(inner_select_expr)->is_hidden_column()
+            && static_cast<const ObColumnRefRawExpr *>(inner_select_expr)->get_table_id()
+                == inner_table->table_id_)
+          || (allow_pruned_dummy
+              && inner_select_expr->is_const_raw_expr()
+              && T_INT == inner_select_expr->get_expr_type()
+              && ObIntType == inner_select_expr->get_data_type()
+              && static_cast<const ObConstRawExpr *>(inner_select_expr)->get_value().is_int()
+              && 1 == static_cast<const ObConstRawExpr *>(inner_select_expr)->get_value().get_int()))
+      || inner_select_expr->has_flag(CNT_MATCH_EXPR)
+      || OB_ISNULL(match_pred = inner_stmt->get_condition_exprs().at(0))
+      || T_OP_BOOL != match_pred->get_expr_type()
+      || 1 != match_pred->get_param_count()
+      || OB_ISNULL(match_expr = match_pred->get_param_expr(0))
+      || T_FUN_MATCH_AGAINST != match_expr->get_expr_type()
+      || match_expr != inner_stmt->get_match_exprs().at(0)
+      || NATURAL_LANGUAGE_MODE != static_cast<const ObMatchFunRawExpr *>(match_expr)->get_mode_flag()
+      || OB_ISNULL(limit_expr = inner_stmt->get_limit_expr())
+      || OB_NOT_NULL(inner_stmt->get_offset_expr())
+      || OB_NOT_NULL(inner_stmt->get_limit_percent_expr())
+      || inner_stmt->is_fetch_with_ties()) {
+    // The limited view has an observer or a shape that can expose row identity/order/score.
+  } else {
+    is_valid = T_INT == limit_expr->get_expr_type()
+        || (T_QUESTIONMARK == limit_expr->get_expr_type()
+            && limit_expr->is_static_scalar_const_expr()
+            && ObIntTC == limit_expr->get_result_type().get_type_class());
+  }
+  return is_valid;
+}
+
 int ObTransformUtils::LazyJoinInfo::assign(const LazyJoinInfo &other)
 {
   int ret = OB_SUCCESS;
