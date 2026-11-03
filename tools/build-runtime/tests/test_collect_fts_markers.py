@@ -45,18 +45,19 @@ class CollectorTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def run_tool(self, probe="probe-1", initialize=False):
+    def run_tool(self, probe="probe-1", initialize=False, max_chunks=1):
         command = ["python3", str(TOOL), "--base-dir", str(self.root),
                    "--output", str(self.output), "--state", str(self.state),
-                   "--probe", probe]
+                   "--probe", probe, "--max-chunks", str(max_chunks)]
         if initialize:
             command.append("--initialize")
         subprocess.run(command, check=True)
         return json.loads(self.output.read_text(encoding="utf-8"))
 
-    def run_in_process(self, probe="probe-1", require_complete=False):
+    def run_in_process(self, probe="probe-1", require_complete=False, max_chunks=1):
         argv = [str(TOOL), "--base-dir", str(self.root), "--output", str(self.output),
-                "--state", str(self.state), "--probe", probe]
+                "--state", str(self.state), "--probe", probe,
+                "--max-chunks", str(max_chunks)]
         if require_complete:
             argv.append("--require-complete")
         with mock.patch.object(sys, "argv", argv):
@@ -112,12 +113,14 @@ class CollectorTest(unittest.TestCase):
             return parsed
 
         with mock.patch.object(COLLECTOR, "marker", side_effect=append_after_first_read):
-            first = self.run_in_process("probe-1", require_complete=True)
+            first = self.run_in_process("probe-1", require_complete=True, max_chunks=4)
         info = log.stat()
         identity = f"{info.st_dev}:{info.st_ino}"
         self.assertEqual("complete", first["coverage"])
         self.assertTrue(first["complete_through_capture_start"])
+        self.assertTrue(first["complete_through_initial_capture_start"])
         self.assertEqual(1, first["late_appends_deferred"])
+        self.assertEqual(1, len(first["chunks"]))
         self.assertEqual(capture_start_size, json.loads(self.state.read_text())[identity])
         self.assertEqual(["DBCOMP_DOMAIN_ID_MERGE_INVARIANT"],
                          [item["tag"] for item in first["records"]])
@@ -150,7 +153,7 @@ class CollectorTest(unittest.TestCase):
             return parsed
 
         with mock.patch.object(COLLECTOR, "marker", side_effect=overwrite_after_first_read):
-            result = self.run_in_process("probe-1")
+            result = self.run_in_process("probe-1", max_chunks=4)
         self.assertEqual("partial", result["coverage"])
         self.assertFalse(result["complete_through_capture_start"])
         self.assertIn("prefix_changed_during_scan",
@@ -174,7 +177,7 @@ class CollectorTest(unittest.TestCase):
             return parsed
 
         with mock.patch.object(COLLECTOR, "marker", side_effect=rotate_after_first_read):
-            result = self.run_in_process("probe-1")
+            result = self.run_in_process("probe-1", max_chunks=4)
         self.assertEqual("partial", result["coverage"])
         self.assertEqual([], result["records"])
         self.assertIn("rotated_during_scan",
@@ -198,7 +201,7 @@ class CollectorTest(unittest.TestCase):
             return parsed
 
         with mock.patch.object(COLLECTOR, "marker", side_effect=truncate_after_first_read):
-            result = self.run_in_process("probe-1")
+            result = self.run_in_process("probe-1", max_chunks=4)
         self.assertEqual("partial", result["coverage"])
         self.assertEqual([], result["records"])
         self.assertIn("truncated_during_scan",
@@ -217,12 +220,13 @@ class CollectorTest(unittest.TestCase):
         try:
             with mock.patch.object(
                     COLLECTOR, "prefix_digest", side_effect=lambda *_: time.sleep(0.1)):
-                result = self.run_in_process("probe-1")
+                result = self.run_in_process("probe-1", max_chunks=4)
         finally:
             COLLECTOR.LIMITS["seconds"] = original_seconds
         self.assertEqual("partial", result["coverage"])
         self.assertEqual([], result["records"])
         self.assertIn("time_limit", {item["reason"] for item in result["skips"]})
+        self.assertEqual(4, len(result["chunks"]))
         self.assertEqual(initial, json.loads(self.state.read_text()))
 
     def test_byte_bound_is_explicit_and_partial(self):
@@ -231,6 +235,93 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual("partial", result["coverage"])
         self.assertEqual(16 * 1024 * 1024, result["bytes_scanned"])
         self.assertIn("byte_limit", {item["reason"] for item in result["skips"]})
+
+    def test_bounded_chunks_drain_fixed_initial_target_without_record_gaps(self):
+        log = self.root / "log/seekdb.log"
+        log.write_text("startup\n", encoding="utf-8")
+        self.run_tool(initialize=True)
+        filler_line = b"x" * (256 * 1024 - 1) + b"\n"
+        with log.open("ab") as stream:
+            stream.write((DOMAIN + "\n").encode())
+            stream.write(filler_line * 68)
+            stream.write((PENDING + "\n").encode())
+        result = self.run_tool("probe-1", max_chunks=4)
+        self.assertEqual("complete", result["coverage"])
+        self.assertTrue(result["complete_through_capture_start"])
+        self.assertEqual([], result["skips"])
+        self.assertEqual(["DBCOMP_DOMAIN_ID_MERGE_INVARIANT", "PENDING_DDL_SCHEMA_RETRY"],
+                         [item["tag"] for item in result["records"]])
+        self.assertGreaterEqual(len(result["chunks"]), 2)
+        self.assertLessEqual(len(result["chunks"]), 4)
+        self.assertIn("byte_limit",
+                      {reason["reason"] for reason in result["chunks"][0]["partial_reasons"]})
+        windows = [window for chunk in result["chunks"]
+                   for window in chunk["verified_windows"]]
+        self.assertTrue(windows)
+        self.assertTrue(all(window["end"] - window["start"]
+                            <= result["limits"]["bytes"] for window in windows))
+        self.assertTrue(all(chunk["bytes_scanned"] <= result["limits"]["bytes"]
+                            for chunk in result["chunks"]))
+        self.assertLessEqual(result["io_bounds"]["first_pass_bytes"],
+                             result["io_bounds"]["maximum_bytes_per_pass"])
+        self.assertLessEqual(result["io_bounds"]["chunk_verify_byte_upper_bound"],
+                             result["io_bounds"]["maximum_bytes_per_pass"])
+        self.assertLessEqual(result["io_bounds"]["final_verify_byte_upper_bound"],
+                             result["io_bounds"]["maximum_bytes_per_pass"])
+        self.assertEqual(3 * result["io_bounds"]["maximum_bytes_per_pass"],
+                         result["io_bounds"]["maximum_total_read_bytes"])
+        self.assertEqual(result["target_manifest"][0]["start"], windows[0]["start"])
+        self.assertEqual(result["target_manifest"][0]["end"], windows[-1]["end"])
+        self.assertTrue(all(left["end"] == right["start"]
+                            for left, right in zip(windows, windows[1:])))
+        self.assertLessEqual(result["bytes_scanned"], 4 * result["limits"]["bytes"])
+
+    def test_cross_chunk_same_inode_overwrite_discards_earlier_file_evidence(self):
+        older = self.root / "log/seekdb.log.1"
+        current = self.root / "log/seekdb.log"
+        older.write_text("old\n", encoding="utf-8")
+        current.write_text("current\n", encoding="utf-8")
+        os.utime(older, ns=(1_000_000_000, 1_000_000_000))
+        os.utime(current, ns=(2_000_000_000, 2_000_000_000))
+        self.run_tool(initialize=True)
+        initial = json.loads(self.state.read_text())
+        older_start = older.stat().st_size
+        with older.open("a", encoding="utf-8") as stream:
+            stream.write(DOMAIN + "\n")
+        with current.open("a", encoding="utf-8") as stream:
+            stream.write(PENDING + "\n")
+        os.utime(older, ns=(1_000_000_000, 1_000_000_000))
+        os.utime(current, ns=(2_000_000_000, 2_000_000_000))
+        original_marker = COLLECTOR.marker
+        original_bytes = COLLECTOR.LIMITS["bytes"]
+        COLLECTOR.LIMITS["bytes"] = len((DOMAIN + "\n").encode()) + 1
+
+        def overwrite_earlier_window(line, probe):
+            parsed = original_marker(line, probe)
+            if parsed[0] and parsed[0]["tag"] == "PENDING_DDL_SCHEMA_RETRY":
+                with older.open("r+b") as stream:
+                    stream.seek(older_start)
+                    stream.write(b"X")
+            return parsed
+
+        try:
+            with mock.patch.object(COLLECTOR, "marker",
+                                   side_effect=overwrite_earlier_window), \
+                    self.assertRaises(SystemExit) as raised:
+                self.run_in_process("probe-1", require_complete=True, max_chunks=4)
+        finally:
+            COLLECTOR.LIMITS["bytes"] = original_bytes
+        self.assertEqual(3, raised.exception.code)
+        result = json.loads(self.output.read_text())
+        self.assertEqual("partial", result["coverage"])
+        self.assertNotIn("DBCOMP_DOMAIN_ID_MERGE_INVARIANT",
+                         [item["tag"] for item in result["records"]])
+        self.assertIn("prefix_changed_after_chunk",
+                      {item["reason"] for item in result["skips"]})
+        older_info = older.stat()
+        older_id = f"{older_info.st_dev}:{older_info.st_ino}"
+        self.assertEqual(initial[older_id], json.loads(self.state.read_text())[older_id])
+        self.assertGreaterEqual(len(result["chunks"]), 2)
 
     def test_missing_initialized_rotation_makes_absence_inconclusive(self):
         log = self.root / "log/seekdb.log"
@@ -249,7 +340,7 @@ class CollectorTest(unittest.TestCase):
         split = len(PENDING) // 2
         with log.open("a", encoding="utf-8") as stream:
             stream.write(PENDING[:split])
-        first = self.run_tool("probe-1")
+        first = self.run_tool("probe-1", max_chunks=4)
         self.assertEqual("partial", first["coverage"])
         self.assertEqual([], first["records"])
         with log.open("a", encoding="utf-8") as stream:
@@ -279,7 +370,7 @@ class CollectorTest(unittest.TestCase):
     def test_marker_missing_required_field_is_partial_without_record(self):
         malformed = PENDING.replace(", trans_stat=1", "")
         (self.root / "log/seekdb.log").write_text(malformed + "\n", encoding="utf-8")
-        result = self.run_tool()
+        result = self.run_tool(max_chunks=4)
         self.assertEqual("partial", result["coverage"])
         self.assertEqual([], result["records"])
         self.assertIn("marker_parse_error", {item["reason"] for item in result["skips"]})
@@ -348,7 +439,7 @@ class CollectorTest(unittest.TestCase):
         content = (PENDING + "\n") * 200
         (self.root / "log/seekdb.log.1").write_text(content, encoding="utf-8")
         (self.root / "log/seekdb.log").write_text(content, encoding="utf-8")
-        result = self.run_tool()
+        result = self.run_tool(max_chunks=4)
         self.assertEqual(256, len(result["records"]))
         self.assertEqual("partial", result["coverage"])
         self.assertIn("record_limit", {item["reason"] for item in result["skips"]})

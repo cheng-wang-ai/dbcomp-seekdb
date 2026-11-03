@@ -376,7 +376,8 @@ if [[ "$run_fts" == "1" \
           > "$output_dir/fts-correctness-probe-$probe_number.log" 2>&1
         probe_statuses+=("$?")
         collect_fts_markers "probe-$probe_number" \
-          "$output_dir/fts-marker-coverage-probe-$probe_number.json" --require-complete
+          "$output_dir/fts-marker-coverage-probe-$probe_number.json" \
+          --max-chunks 4 --require-complete
         marker_statuses+=("$?")
         set -e
       done

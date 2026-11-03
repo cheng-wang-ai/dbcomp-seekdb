@@ -76,6 +76,18 @@ test "$(wc -l < "$tmp/runner/benchmark-count")" -eq 1
 test -f "$tmp/output-pending-schema/fts-marker-coverage-probe-3.json"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["diagnostics_complete"] and d["marker_coverages"] == ["complete"] * 3' \
   "$tmp/output-pending-schema/fts-pending-schema-summary.json"
+python3 - "$tmp/output-normal/fts-marker-coverage.json" \
+  "$tmp/output-pending-schema" <<'PY'
+import json
+import pathlib
+import sys
+
+assert json.loads(pathlib.Path(sys.argv[1]).read_text())["max_chunks"] == 1
+root = pathlib.Path(sys.argv[2])
+for number in (1, 2, 3):
+    report = json.loads((root / f"fts-marker-coverage-probe-{number}.json").read_text())
+    assert report["max_chunks"] == 4
+PY
 grep -q 'ai_function=not_run' "$tmp/output-pending-schema/status.txt"
 rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
 set +e
