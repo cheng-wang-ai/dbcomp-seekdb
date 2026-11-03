@@ -98,10 +98,11 @@ int eval_column(const ObDMLBaseCtDef &ctdef, const bool use_new_row, const uint6
   return ret;
 }
 
-int write_column(const ObDMLBaseCtDef &ctdef, const uint64_t column_id, ObEvalCtx &eval_ctx,
+int write_column(const ObDMLBaseCtDef &ctdef, const uint64_t column_id, ObTableModifyOp &op,
                  const ObString *string_value, const int64_t *int_value, const bool set_null)
 {
   int ret = OB_SUCCESS;
+  ObEvalCtx &eval_ctx = op.get_eval_ctx();
   int64_t idx = -1;
   ObExpr *expr = nullptr;
   if (OB_FAIL(find_column_idx(ctdef, column_id, idx))) {
@@ -121,6 +122,9 @@ int write_column(const ObDMLBaseCtDef &ctdef, const uint64_t column_id, ObEvalCt
     }
     if (OB_SUCC(ret)) {
       expr->get_eval_info(eval_ctx).evaluated_ = true;
+      // Recompute generated values that were evaluated before this late write.
+      // Keep this expression evaluated so its new datum is not overwritten.
+      op.clear_dml_evaluated_flag(expr->parent_cnt_, expr->parents_);
     }
   }
   return ret;
@@ -346,10 +350,10 @@ int invalidate_column(ObTableModifyOp &op, const ObDMLBaseCtDef &ctdef,
 {
   int ret = OB_SUCCESS;
   const ObString pending("PENDING");
-  if (OB_FAIL(write_column(ctdef, ai_column.result_column_id_, op.get_eval_ctx(), nullptr, nullptr, true))) {
-  } else if (OB_FAIL(write_column(ctdef, ai_column.state_column_id_, op.get_eval_ctx(), &pending, nullptr, false))) {
-  } else if (OB_FAIL(write_column(ctdef, ai_column.request_column_id_, op.get_eval_ctx(), &request_id, nullptr, false))) {
-  } else if (OB_FAIL(write_column(ctdef, ai_column.result_spec_column_id_, op.get_eval_ctx(),
+  if (OB_FAIL(write_column(ctdef, ai_column.result_column_id_, op, nullptr, nullptr, true))) {
+  } else if (OB_FAIL(write_column(ctdef, ai_column.state_column_id_, op, &pending, nullptr, false))) {
+  } else if (OB_FAIL(write_column(ctdef, ai_column.request_column_id_, op, &request_id, nullptr, false))) {
+  } else if (OB_FAIL(write_column(ctdef, ai_column.result_spec_column_id_, op,
                                   nullptr, &ai_column.definition_version_, false))) {
   } else if (OB_FAIL(queue_task(op, ctdef, ai_column, request_id, predicate, hash))) {
   }
