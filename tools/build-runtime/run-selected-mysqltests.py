@@ -71,6 +71,7 @@ def main():
 
     discover_cases = runner.discover_cases
     run_case = runner.run_case
+    mysqltest_environment = getattr(runner, "mysqltest_environment", None)
     compare_results = runner.files_equal_ignoring_trailing_whitespace
     destroy_instance = runner.destroy_instance
     evidence_context = {"args": None, "case": None, "log_dir": None}
@@ -79,6 +80,13 @@ def main():
     runtime_parameters_collected = False
     ai_concurrency = {"status_seeded": False, "attempted": False, "passed": False}
     case_attempts = {}
+    file_sql_pwd = {"path": None}
+
+    def mysqltest_environment_with_file_sql_pwd(instance_args):
+        environment = mysqltest_environment(instance_args)
+        if file_sql_pwd["path"] is not None:
+            environment["PWD"] = str(file_sql_pwd["path"])
+        return environment
 
     def write_current_case(instance_args, state):
         path = instance_args.work_dir / "current-case.json"
@@ -556,6 +564,17 @@ def main():
             {"args": instance_args, "case": case, "log_dir": log_dir}
         )
         try:
+            if case.name.startswith("file_sql."):
+                if mysqltest_environment is None:
+                    raise runner.RunnerError(
+                        "cannot normalize the file_sql working directory"
+                    )
+                try:
+                    file_sql_pwd["path"] = Path(deploy_dir).resolve(strict=True)
+                except (OSError, RuntimeError) as exc:
+                    raise runner.RunnerError(
+                        "file_sql working directory is unavailable: {}".format(exc)
+                    )
             return_code, output = run_case(
                 instance_args, deploy_dir, case, tmp_dir, log_dir
             )
@@ -598,6 +617,7 @@ def main():
                 pass
             raise
         finally:
+            file_sql_pwd["path"] = None
             stop_case_watchdog(watchdog)
             evidence_context.update({"args": None, "case": None, "log_dir": None})
 
@@ -732,6 +752,8 @@ def main():
             write_tail(output, metadata_output)
 
     runner.discover_cases = discover_selected
+    if mysqltest_environment is not None:
+        runner.mysqltest_environment = mysqltest_environment_with_file_sql_pwd
     runner.prepare_instance = prepare_bounded
     runner.files_equal_ignoring_trailing_whitespace = compare_with_snapshot
     runner.run_case = run_case_with_evidence
