@@ -137,7 +137,8 @@ int compare_fts_doc_id_binary(const ObDatum &left,
     ret = fallback(left, right, cmp_ret, access_ctx);
   } else {
     const uint32_t min_len = MIN(left.len_, right.len_);
-    cmp_ret = min_len > 0 ? MEMCMP(left.ptr_, right.ptr_, min_len) : 0;
+    const int memcmp_ret = min_len > 0 ? MEMCMP(left.ptr_, right.ptr_, min_len) : 0;
+    cmp_ret = memcmp_ret < 0 ? -1 : (memcmp_ret > 0 ? 1 : 0);
     if (0 == cmp_ret) {
       cmp_ret = left.len_ < right.len_ ? -1 : (left.len_ > right.len_ ? 1 : 0);
     }
