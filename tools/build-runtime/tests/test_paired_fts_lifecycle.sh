@@ -160,6 +160,9 @@ test "${PROFILE_FTS:-}" = 0
 test "${RUN_FTS_CORRECTNESS:-}" = 1
 test "${DIAGNOSTIC_PHASE:-}" = fts
 mkdir -p "$destination"
+if [[ -n "${PAIRED_FIXTURE_TRACE:-}" ]]; then
+  printf '%s\n' "$FTS_CORRECTNESS_LABEL" >> "$PAIRED_FIXTURE_TRACE"
+fi
 if [[ "${FTS_CORRECTNESS_LABEL:-}" == candidate ]]; then
   value=8
 else
@@ -302,15 +305,25 @@ run_valid_candidate() {
   local candidate="$1" label="$2" strategy="$3"
   local output="$fixture_root/$label-output"
   local github_output="$fixture_root/$label-github-output.txt"
+  local runtime_trace="$fixture_root/$label-runtime-trace.txt"
   git -C "$repo" switch -q --detach "$source_ref"
   (cd "$repo" && bash build.sh)
   PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
     GITHUB_OUTPUT="$github_output" \
+    PAIRED_FIXTURE_TRACE="$runtime_trace" \
     PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
     bash "$paired" "$repo" "$source_ref" "$candidate" "$base_before" "$output"
 
   grep -q '^candidate_ready=true$' "$github_output"
   grep -q "^candidate_strategy=$strategy$" "$output/lifecycle.log"
+  python3 - "$runtime_trace" <<'PY'
+import pathlib
+import sys
+
+assert pathlib.Path(sys.argv[1]).read_text().splitlines() == [
+    "base-before", "candidate", "base-after",
+], "all three comparison phases must use the same fresh-runtime path"
+PY
   python3 - "$output/comparison.json" <<'PY'
 import json
 import sys

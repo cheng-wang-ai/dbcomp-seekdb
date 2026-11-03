@@ -210,9 +210,9 @@ if (( available_bytes <= required_bytes )); then
 fi
 
 mkdir -p "$output_dir/base-before" "$saved_base_dir"
-cp "$base_before_dir/fts-report.txt" "$output_dir/base-before/fts-report.txt"
-cp "$base_before_dir/fts-console.log" "$output_dir/base-before/fts-console.log"
-cp "$base_before_dir/fts-correctness.json" "$output_dir/base-before/fts-correctness.json"
+# The workflow's earlier run remains a preflight. Measured A/B/A phases all
+# use the same destroy/verify/cache-normalize/fresh-instance preparation.
+run_fresh_fts "base-before" "$binary" "$output_dir/base-before"
 record_binary "base-before" "$binary" "$source_ref" "$output_dir/base-before"
 install -m 0755 "$binary" "$saved_base_binary"
 record_binary "saved-base" "$saved_base_binary" "$source_ref" "$output_dir/saved-base"
