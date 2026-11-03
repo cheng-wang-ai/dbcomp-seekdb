@@ -32,6 +32,27 @@ PENDING = ('[2026-11-02 18:22:00.000001] WARN [STORAGE] '
            'Schema retry(marker="PENDING_DDL_SCHEMA_RETRY", '
            'requested_schema_version=21, pending_schema_version=22, '
            'tablet_id=200021, trans_stat=1)')
+RELEVANCE_OUTER = (
+    '[2026-11-03 06:10:00.000001] WDIAG [OPT] '
+    'can_skip_text_retrieval_relevance (ob_log_plan.cpp:173) [3][T]'
+    '[Y400B427F000001-00065F4F32981B56-0-0] [lt=4] '
+    'Internal error(marker="DBCOMP_FTS_RELEVANCE_GATE_OUTER", section="outer", '
+    'can_skip=false, stmt_not_null=true, is_select_stmt=true, '
+    'match_pred_not_null=true, match_expr_not_null=true, natural_language=true, '
+    'non_shared_match=true, scan_match_filter_cnt=1, all_match_filter_cnt=1, '
+    'one_scan_match_filter=true, one_all_match_filter=true, match_pred_type=103, '
+    'bool_match_pred=true, one_match_pred_param=true, same_match_child=true)')
+RELEVANCE_SELECT = (
+    '[2026-11-03 06:10:00.000002] WDIAG [OPT] '
+    'can_skip_text_retrieval_relevance (ob_log_plan.cpp:184) [3][T]'
+    '[Y400B427F000001-00065F4F32981B56-0-0] [lt=5] '
+    'Internal error(marker="DBCOMP_FTS_RELEVANCE_GATE_SELECT", section="select", '
+    'can_skip=false, is_top_level_where_condition=false, is_single_table_stmt=true, '
+    'is_scalar_group_by=true, one_select_item=true, one_aggr_item=true, '
+    'no_order_by=true, no_having=true, no_distinct=true, no_window_function=true, '
+    'no_set_stmt=true, no_select_into=true, select_expr_not_null=true, '
+    'select_expr_same_aggr=true, select_expr_type=104, select_expr_is_count=true, '
+    'count_has_no_match=true)')
 
 
 class CollectorTest(unittest.TestCase):
@@ -78,6 +99,44 @@ class CollectorTest(unittest.TestCase):
         self.assertNotIn("secret raw SQL", serialized)
         self.assertNotIn("999", serialized)
         self.assertNotIn("PENDING_DDL_SCHEMA_RETRY", log.read_bytes()[-2097152:].decode())
+
+    def test_collects_typed_relevance_gate_markers_without_raw_text(self):
+        malicious = 'sql="SELECT secret FROM private_table", address="0xdeadbeef"'
+        content = RELEVANCE_OUTER[:-1] + ", " + malicious + ")\n" + RELEVANCE_SELECT + "\n"
+        (self.root / "log/seekdb.log").write_text(content, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual("complete", result["coverage"])
+        self.assertEqual(
+            ["DBCOMP_FTS_RELEVANCE_GATE_OUTER", "DBCOMP_FTS_RELEVANCE_GATE_SELECT"],
+            [item["tag"] for item in result["records"]])
+        outer, select = result["records"]
+        self.assertEqual(1, outer["scan_match_filter_cnt"])
+        self.assertTrue(outer["same_match_child"])
+        self.assertFalse(select["is_top_level_where_condition"])
+        self.assertTrue(select["select_expr_is_count"])
+        serialized = json.dumps(result)
+        self.assertNotIn("private_table", serialized)
+        self.assertNotIn("0xdeadbeef", serialized)
+        self.assertNotIn("section", serialized)
+
+    def test_relevance_gate_missing_required_field_is_partial(self):
+        malformed = RELEVANCE_SELECT.replace(", count_has_no_match=true", "")
+        (self.root / "log/seekdb.log").write_text(malformed + "\n", encoding="utf-8")
+        result = self.run_tool(max_chunks=4)
+        self.assertEqual("partial", result["coverage"])
+        self.assertEqual([], result["records"])
+        self.assertIn("marker_parse_error", {item["reason"] for item in result["skips"]})
+
+    def test_existing_marker_types_are_unchanged_with_relevance_markers(self):
+        content = "\n".join((PENDING, DOMAIN, RELEVANCE_OUTER, RELEVANCE_SELECT)) + "\n"
+        (self.root / "log/seekdb.log").write_text(content, encoding="utf-8")
+        result = self.run_tool()
+        self.assertEqual(
+            ["PENDING_DDL_SCHEMA_RETRY", "DBCOMP_DOMAIN_ID_MERGE_INVARIANT",
+             "DBCOMP_FTS_RELEVANCE_GATE_OUTER", "DBCOMP_FTS_RELEVANCE_GATE_SELECT"],
+            [item["tag"] for item in result["records"]])
+        self.assertEqual(21, result["records"][0]["requested_schema_version"])
+        self.assertEqual(15, result["records"][1]["domain_id_count"])
 
     def test_offsets_separate_probe_records_and_ignore_symlinks(self):
         log = self.root / "log/seekdb.log"

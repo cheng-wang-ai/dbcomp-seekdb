@@ -18,6 +18,25 @@ class ScanTimeout(Exception):
 
 
 MARKERS = {
+    "DBCOMP_FTS_RELEVANCE_GATE_OUTER": (
+        "ob_log_plan.cpp", "can_skip_text_retrieval_relevance",
+        {"can_skip": "bool", "stmt_not_null": "bool", "is_select_stmt": "bool",
+         "match_pred_not_null": "bool", "match_expr_not_null": "bool",
+         "natural_language": "bool", "non_shared_match": "bool",
+         "scan_match_filter_cnt": "int", "all_match_filter_cnt": "int",
+         "one_scan_match_filter": "bool", "one_all_match_filter": "bool",
+         "match_pred_type": "int", "bool_match_pred": "bool",
+         "one_match_pred_param": "bool", "same_match_child": "bool"}),
+    "DBCOMP_FTS_RELEVANCE_GATE_SELECT": (
+        "ob_log_plan.cpp", "can_skip_text_retrieval_relevance",
+        {"can_skip": "bool", "is_top_level_where_condition": "bool",
+         "is_single_table_stmt": "bool", "is_scalar_group_by": "bool",
+         "one_select_item": "bool", "one_aggr_item": "bool",
+         "no_order_by": "bool", "no_having": "bool", "no_distinct": "bool",
+         "no_window_function": "bool", "no_set_stmt": "bool",
+         "no_select_into": "bool", "select_expr_not_null": "bool",
+         "select_expr_same_aggr": "bool", "select_expr_type": "int",
+         "select_expr_is_count": "bool", "count_has_no_match": "bool"}),
     "PENDING_DDL_SCHEMA_RETRY": (
         "ob_tablet.cpp", "check_schema_version_with_cache",
         {"requested_schema_version": "int", "pending_schema_version": "int",
