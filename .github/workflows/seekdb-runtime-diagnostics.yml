@@ -463,12 +463,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Run original FTS mysqltests on candidate
+      - name: Run original FTS mysqltests on built revision
         id: original_fts_mysqltests
         if: >-
-          ${{ !cancelled() && inputs.candidate_ref != '' &&
+          ${{ !cancelled() && ((inputs.candidate_ref != '' &&
           steps.paired_fts.outcome == 'success' &&
-          steps.paired_fts.outputs.candidate_ready == 'true' }}
+          steps.paired_fts.outputs.candidate_ready == 'true') ||
+          (inputs.candidate_ref == '' && inputs.run_fts && !inputs.profile_fts &&
+          inputs.fts_diagnostics == 'normal' &&
+          steps.build_seekdb.outcome == 'success' &&
+          steps.diagnostics_fts.outcome == 'success')) }}
         continue-on-error: true
         shell: bash
         run: |
@@ -523,11 +527,12 @@ jobs:
 
       - name: Upload original FTS mysqltest diagnostics
         if: >-
-          ${{ always() && inputs.candidate_ref != '' &&
-          steps.paired_fts.outputs.candidate_ready == 'true' }}
+          ${{ always() &&
+          (steps.original_fts_mysqltests.outcome == 'success' ||
+          steps.original_fts_mysqltests.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
-          name: seekdb-original-fts-mysqltests-${{ inputs.candidate_ref }}
+          name: seekdb-original-fts-mysqltests-${{ inputs.candidate_ref || inputs.source_ref }}
           path: ${{ env.DIAGNOSTIC_DIR }}/original-fts-mysqltests
           retention-days: 1
           if-no-files-found: error
