@@ -141,7 +141,65 @@ grep -Fq "id: original_fts_mysqltests" "$workflow"
 grep -Fq "steps.paired_fts.outputs.candidate_ready == 'true'" "$workflow"
 grep -Fq -- "--case fts_index/simple_query" "$workflow"
 grep -Fq -- "--case fts_index/partitioned_simple_query" "$workflow"
+grep -Fq -- "--case fts_index/tokenize_function" "$workflow"
+test "$(sed -n '/id: original_fts_mysqltests/,/- name: Upload original FTS mysqltest diagnostics/p' \
+  "$workflow" | grep -c -- '--case fts_index/')" -eq 3
 grep -Fq -- "--port 10103" "$workflow"
-grep -Fq 'result.get("case_count") != 2' "$workflow"
+grep -Fq 'result.get("case_count") != 3' "$workflow"
+grep -Fq 'if (( runner_status != 0 ))' "$workflow"
 grep -Fq "steps.original_fts_mysqltests.outcome == 'failure'" "$workflow"
+
+python3 - "$source_dir/run-selected-mysqltests.py" "$workflow" <<'PY'
+import importlib.util
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+workflow_text = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+spec = importlib.util.spec_from_file_location("selected_wrapper", path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+original_step = workflow_text.split("id: original_fts_mysqltests", 1)[1].split(
+    "- name: Upload original FTS mysqltest diagnostics", 1
+)[0]
+assert original_step.count("--case fts_index/") == 3
+assert '''expected = [
+              "fts_index.partitioned_simple_query",
+              "fts_index.simple_query",
+              "fts_index.tokenize_function",
+          ]''' in original_step
+final_failure_step = workflow_text.split(
+    "- name: Preserve diagnostic failure status", 1
+)[1]
+assert "steps.original_fts_mysqltests.outcome == 'failure'" in final_failure_step
+
+class Case:
+    def __init__(self, name):
+        self.name = name
+
+cases = [Case(name) for name in (
+    "fts_index.partitioned_simple_query",
+    "fts_index.simple_query",
+    "fts_index.tokenize_function",
+    "fts_index.unselected_control",
+)]
+requested = [
+    "fts_index/simple_query",
+    "fts_index/partitioned_simple_query",
+    "fts_index/tokenize_function",
+]
+selected = module.select_cases(cases, ["fts_index"], requested, ValueError)
+assert sorted(case.name for case in selected) == [
+    "fts_index.partitioned_simple_query",
+    "fts_index.simple_query",
+    "fts_index.tokenize_function",
+]
+try:
+    module.select_cases(cases, ["fts_index"], requested + ["fts_index/missing"], ValueError)
+except ValueError as exc:
+    assert "fts_index/missing" in str(exc)
+else:
+    raise AssertionError("missing selected case must fail closed")
+PY
 echo 'fts diagnostics mode fixture: PASS'

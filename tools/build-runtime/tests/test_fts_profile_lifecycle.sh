@@ -209,7 +209,7 @@ run_case empty_script unusable script_export_failed
 run_case evlist_fail unusable perf_data_validation_failed
 run_case zstd_fail unusable full_report_export_failed
 
-# Signal cleanup is scoped to the owned recorder process group.
+# Signal cleanup reaps only the owned recorder child.
 run_signal_case() {
   local signal="$1" code="$2" scenario
   scenario="signal-${signal,,}"

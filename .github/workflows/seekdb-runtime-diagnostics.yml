@@ -487,7 +487,8 @@ jobs:
             --runner "$GITHUB_WORKSPACE/.github/script/seekdb/mysqltest_for_seekdb.py" \
             --suite fts_index \
             --case fts_index/simple_query \
-            --case fts_index/partitioned_simple_query -- \
+            --case fts_index/partitioned_simple_query \
+            --case fts_index/tokenize_function -- \
             run \
             --seekdb "$GITHUB_WORKSPACE/build_release/src/observer/seekdb" \
             --obclient "$GITHUB_WORKSPACE/deps/3rd/u01/obclient/bin/obclient" \
@@ -514,11 +515,12 @@ jobs:
           expected = [
               "fts_index.partitioned_simple_query",
               "fts_index.simple_query",
+              "fts_index.tokenize_function",
           ]
           if result.get("success") is not True:
               raise SystemExit("original FTS mysqltest result is not successful")
-          if result.get("case_count") != 2:
-              raise SystemExit("original FTS mysqltest result must contain exactly 2 cases")
+          if result.get("case_count") != 3:
+              raise SystemExit("original FTS mysqltest result must contain exactly 3 cases")
           if result.get("cases") != expected:
               raise SystemExit(
                   "unexpected original FTS mysqltest cases: {!r}".format(
