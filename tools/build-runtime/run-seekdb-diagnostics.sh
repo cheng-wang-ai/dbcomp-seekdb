@@ -309,7 +309,7 @@ if [[ "$diagnostic_phase" == "all" || "$diagnostic_phase" == "ai-function" ]]; t
   fi
 
   set +e
-  python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_function -- \
+  python3 "$selected_runner" --runner "$mysqltest_runner" --suite ai_function --suite file_sql -- \
     run --seekdb "$binary" --obclient "$client" --mysqltest "$mysqltest_bin" \
     --base-dir "$direct_root/ai-function-instance" \
     --work-dir "$output_dir/ai-function" --port 10101 \

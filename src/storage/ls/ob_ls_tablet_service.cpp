@@ -2992,12 +2992,24 @@ int ObLSTabletService::insert_tablet_rows(
   ObRelativeTable &table = run_ctx.relative_table_;
   const int64_t row_count = rows_info.get_rowkey_cnt();
   if (run_ctx.dml_param_.table_param_->get_data_table().is_vector_delta_buffer()) {
-    // The plugin has consumed the I/D operation. Store its keyed state with
-    // put semantics so another operation on the same VID can replace it.
-    for (int64_t i = 0; i < row_count; ++i) {
-      rows_info.rows_[i].row_flag_.set_flag(ObDmlFlag::DF_UPDATE);
+    // Preserve INSERT for new delta keys so MVCC accounts for their rows.
+    // Existing (VID, I/D) keys replace their state after the plugin consumed
+    // the operation. Each attempt uses native conflict/snapshot checking.
+    if (config::_enable_defensive_check() > 0) {
+      ret = check_new_row_legitimacy(run_ctx, row_count, rows_info.rows_);
     }
-    return put_tablet_rows(tablet_handle, run_ctx, rows_info);
+    for (int64_t i = 0; OB_SUCC(ret) && i < row_count; ++i) {
+      ObDatumRow &row = rows_info.rows_[i];
+      row.row_flag_.set_flag(ObDmlFlag::DF_INSERT);
+      ret = insert_row_wrap(tablet_handle, table, run_ctx.store_ctx_,
+                            true /* check_exists */, *run_ctx.col_descs_, row);
+      if (OB_ERR_PRIMARY_KEY_DUPLICATE == ret) {
+        row.row_flag_.set_flag(ObDmlFlag::DF_UPDATE);
+        ret = insert_row_wrap(tablet_handle, table, run_ctx.store_ctx_,
+                              false /* check_exists */, *run_ctx.col_descs_, row);
+      }
+    }
+    return ret;
   }
   const bool check_exists = !table.is_storage_index_table() || table.is_unique_index() ||
       run_ctx.store_ctx_.mvcc_acc_ctx_.write_flag_.is_update_pk_dop();
