@@ -387,7 +387,20 @@ struct ObDatumStrCmp : public ObDefined<SupportedCollection<CS_TYPE>::defined_>
 {
   inline static int cmp(const ObDatum &l, const ObDatum &r, int &cmp_ret)
   {
-    return ObDatumStrCmpImpl::cmp(l, r, cmp_ret, CS_TYPE, WITH_END_SPACE);
+    static const ObCharsetInfo *const charset = ObCharset::get_charset(CS_TYPE);
+    if (OB_LIKELY(nullptr != charset && nullptr != charset->coll &&
+                  nullptr != charset->coll->strnncollsp && l.len_ >= 0 && r.len_ >= 0 &&
+                  (nullptr != l.ptr_ || 0 == l.len_) && (nullptr != r.ptr_ || 0 == r.len_))) {
+      cmp_ret = charset->coll->strnncollsp(
+          charset,
+          reinterpret_cast<const unsigned char *>(l.ptr_), l.len_,
+          reinterpret_cast<const unsigned char *>(r.ptr_), r.len_,
+          WITH_END_SPACE);
+      cmp_ret = cmp_ret > 0 ? 1 : (cmp_ret < 0 ? -1 : 0);
+      return OB_SUCCESS;
+    } else {
+      return ObDatumStrCmpImpl::cmp(l, r, cmp_ret, CS_TYPE, WITH_END_SPACE);
+    }
   }
 };
 
