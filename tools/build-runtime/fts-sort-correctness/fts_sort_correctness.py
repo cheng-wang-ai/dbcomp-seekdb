@@ -528,6 +528,7 @@ def ddl_visible(client: Client, table: str) -> bool:
 def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any]:
     create_concurrent_fts_seed(client, db)
     base_table_identity = read_base_table_identity(client, db)
+    ddl_started_epoch_us = time.time_ns() // 1000
     ddl = client.start(
         f"ALTER TABLE `{db}`.concurrent_docs ADD FULLTEXT INDEX fti_concurrent(body) WITH PARSER ik")
     reaped = False
@@ -558,6 +559,7 @@ def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any
             action_reports.append({"name": name, "running_before": running_before,
                                    "running_after": running_after, "outcome": outcome})
         ddl_result = comparable_outcome(process_result(ddl, timeout))
+        ddl_finished_epoch_us = time.time_ns() // 1000
         reaped = True
         child_cleanup = {"reaped": True, "terminated": False, "killed": False,
                          "reason": "normal process_result"}
@@ -573,6 +575,8 @@ def concurrent_fts_probe(client: Client, db: str, timeout: int) -> dict[str, Any
         final_ids_match = actual == expected
         overlap = visible and completed_while_ddl_running
         return {"base_table_identity": base_table_identity,
+                "ddl_started_epoch_us": ddl_started_epoch_us,
+                "ddl_finished_epoch_us": ddl_finished_epoch_us,
                 "ddl_processlist_observed": visible,
                 "dml_completed_while_ddl_running": completed_while_ddl_running,
                 "overlap_observed": overlap, "ddl": ddl_result, "actions": action_reports,
