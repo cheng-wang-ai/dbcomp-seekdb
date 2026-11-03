@@ -85,14 +85,16 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
         stage: {name: {**count_query, "raw_rows": (
             [["2"], ["1"]] if name == "prepared_terms" else [["2"]])} for name in (
             "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
-            "null_search", "stopword", "ordinary_and", "prepared_terms")}
+            "null_search", "stopword", "ordinary_and", "scalar_subquery",
+            "any_subquery", "prepared_terms")}
         for stage in ("initial", "post_update", "post_delete")
     }
     eligible_explains = {
         "eligible_single", "eligible_multi", "eligible_ordinary_and"}
     ineligible_explains = {
         "ineligible_or", "ineligible_not", "ineligible_boolean",
-        "ineligible_score_observing", "ineligible_nested_limit"}
+        "ineligible_score_observing", "ineligible_nested_limit",
+        "ineligible_scalar_subquery", "ineligible_any_subquery"}
     return {
         "schema_version": 2,
         "label": label,
@@ -269,6 +271,29 @@ class ComparatorTest(unittest.TestCase):
             candidate_probe=changed, strategy="boolean_count_taat")
         self.assertEqual(result.returncode, 2)
         self.assertIn("calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_false_subquery_controls(self):
+        for query in ("ineligible_scalar_subquery", "ineligible_any_subquery"):
+            with self.subTest(query=query):
+                changed = probe("candidate")
+                evidence = changed["count_explain"][query]
+                evidence["activation"] = "false"
+                evidence["calc_relevance_values"] = ["false"]
+                result, comparison = self.run_comparator(
+                    candidate_probe=changed, strategy="boolean_count_taat")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(
+                    "calc_relevance activation mismatch", comparison["errors"][0])
+
+    def test_boolean_count_taat_rejects_subquery_count_drift(self):
+        for query in ("scalar_subquery", "any_subquery"):
+            with self.subTest(query=query):
+                changed = probe("candidate")
+                changed["count_queries"]["post_update"][query]["raw_rows"] = [["999"]]
+                result, comparison = self.run_comparator(
+                    candidate_probe=changed, strategy="boolean_count_taat")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("COUNT outcomes mismatch", comparison["errors"][0])
 
     def test_legacy_strategy_accepts_reports_without_count_evidence(self):
         probes = [probe("base-before"), probe("candidate"), probe("base-after")]

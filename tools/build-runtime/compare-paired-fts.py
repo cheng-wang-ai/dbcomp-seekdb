@@ -39,11 +39,12 @@ EXPECTED_ORDERING_MODES = {
 EXPECTED_COUNT_STAGES = {"initial", "post_update", "post_delete"}
 EXPECTED_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
-    "null_search", "stopword", "ordinary_and", "prepared_terms",
+    "null_search", "stopword", "ordinary_and", "scalar_subquery", "any_subquery",
+    "prepared_terms",
 }
 POSITIVE_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
-    "prepared_terms",
+    "scalar_subquery", "any_subquery", "prepared_terms",
 }
 ELIGIBLE_COUNT_EXPLAINS = {
     "eligible_single", "eligible_multi", "eligible_ordinary_and",
@@ -51,6 +52,7 @@ ELIGIBLE_COUNT_EXPLAINS = {
 INELIGIBLE_COUNT_EXPLAINS = {
     "ineligible_or", "ineligible_not", "ineligible_boolean",
     "ineligible_score_observing", "ineligible_nested_limit",
+    "ineligible_scalar_subquery", "ineligible_any_subquery",
 }
 EXPECTED_COUNT_EXPLAINS = ELIGIBLE_COUNT_EXPLAINS | INELIGIBLE_COUNT_EXPLAINS
 

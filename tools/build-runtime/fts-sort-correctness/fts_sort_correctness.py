@@ -299,11 +299,12 @@ def fts_query(client: Client, db: str, term: str,
 
 COUNT_QUERY_NAMES = (
     "single_token", "two_token_overlap", "repeated_token", "empty", "no_hit",
-    "null_search", "stopword", "ordinary_and", "prepared_terms",
+    "null_search", "stopword", "ordinary_and", "scalar_subquery", "any_subquery",
+    "prepared_terms",
 )
 POSITIVE_COUNT_QUERIES = {
     "single_token", "two_token_overlap", "repeated_token", "ordinary_and",
-    "prepared_terms",
+    "scalar_subquery", "any_subquery", "prepared_terms",
 }
 
 
@@ -326,6 +327,17 @@ def count_match_sql(db: str, term: str, ordinary_and: bool = False,
 
 def count_query(client: Client, sql: str) -> dict[str, Any]:
     return count_outcome(client.run(sql, check=False))
+
+
+def count_subquery_sql(db: str, quantified: bool = False) -> str:
+    match = "MATCH(d.body) AGAINST(CONVERT(UNHEX('%s') USING utf8mb4))" % sql_hex(
+        "database")
+    threshold = (
+        f"ANY (SELECT c.cutoff FROM `{db}`.count_cutoffs c WHERE c.id=d.id)"
+        if quantified else
+        f"(SELECT MAX(c.cutoff) FROM `{db}`.count_cutoffs c WHERE c.id<=d.id)"
+    )
+    return f"SELECT COUNT(*) FROM `{db}`.docs d WHERE {match} AND {match} > {threshold}"
 
 
 def prepared_count_query(client: Client, db: str) -> dict[str, Any]:
@@ -355,6 +367,8 @@ def count_stage(client: Client, db: str) -> dict[str, Any]:
         "stopword": count_query(client, count_match_sql(db, "the")),
         "ordinary_and": count_query(
             client, count_match_sql(db, "database", ordinary_and=True)),
+        "scalar_subquery": count_query(client, count_subquery_sql(db)),
+        "any_subquery": count_query(client, count_subquery_sql(db, quantified=True)),
         "prepared_terms": prepared_count_query(client, db),
     }
     return queries
@@ -406,6 +420,10 @@ def count_explain_matrix(client: Client, db: str) -> dict[str, Any]:
         "ineligible_nested_limit": explain_evidence(
             client, f"SELECT COUNT(*) FROM (SELECT id FROM `{db}`.docs "
                     f"WHERE {database} LIMIT 2) counted_docs"),
+        "ineligible_scalar_subquery": explain_evidence(
+            client, count_subquery_sql(db)),
+        "ineligible_any_subquery": explain_evidence(
+            client, count_subquery_sql(db, quantified=True)),
     }
 
 
@@ -464,6 +482,10 @@ def positive_counts_are_valid(stages: dict[str, Any]) -> bool:
 def fts_probe(client: Client, db: str) -> dict[str, Any]:
     client.run(fts_insert_sql(db))
     client.run(f"ALTER TABLE `{db}`.docs ADD FULLTEXT INDEX fti_body(body) WITH PARSER ik")
+    client.run(f"CREATE TABLE `{db}`.count_cutoffs(id INT PRIMARY KEY,cutoff DOUBLE)")
+    client.run(
+        f"INSERT INTO `{db}`.count_cutoffs VALUES "
+        "(1,0.10),(2,0.20),(3,0.30),(4,0.40),(5,0.50),(6,0.60),(7,0.70),(8,0.80)")
     stages: dict[str, Any] = {
         "initial": {term: fts_query(client, db, term)
                     for term in ("database", "全文索引", "repeated", "café")}

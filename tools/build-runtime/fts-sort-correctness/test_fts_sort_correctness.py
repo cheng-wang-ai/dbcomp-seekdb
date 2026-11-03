@@ -192,6 +192,16 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("PREPARE fts_count_stmt", client.sql[0])
         self.assertIn("DEALLOCATE PREPARE fts_count_stmt", client.sql[0])
 
+    def test_subquery_counts_repeat_match_and_depend_on_outer_row(self):
+        scalar = probe.count_subquery_sql("safe")
+        quantified = probe.count_subquery_sql("safe", quantified=True)
+        self.assertEqual(scalar.count("MATCH(d.body)"), 2)
+        self.assertIn("MAX(c.cutoff)", scalar)
+        self.assertIn("c.id<=d.id", scalar)
+        self.assertEqual(quantified.count("MATCH(d.body)"), 2)
+        self.assertIn("> ANY (SELECT c.cutoff", quantified)
+        self.assertIn("c.id=d.id", quantified)
+
     def test_count_explain_parses_actual_calc_relevance_marker(self):
         plan = {"ok": True, "returncode": 0,
                 "rows": [["TABLE SCAN", "calc_relevance=false, match_expr(...)"]]}
@@ -204,12 +214,13 @@ class ProbeTests(unittest.TestCase):
     def test_count_explain_matrix_contains_eligible_and_exclusion_controls(self):
         plan = {"ok": True, "returncode": 0,
                 "rows": [["calc_relevance=true"]]}
-        client = FakeClient([plan] * 8)
+        client = FakeClient([plan] * 10)
         matrix = probe.count_explain_matrix(client, "safe")
         self.assertEqual(set(matrix), {
             "eligible_single", "eligible_multi", "eligible_ordinary_and",
             "ineligible_or", "ineligible_not", "ineligible_boolean",
             "ineligible_score_observing", "ineligible_nested_limit",
+            "ineligible_scalar_subquery", "ineligible_any_subquery",
         })
 
     def test_positive_count_validation_rejects_error_and_negative(self):
