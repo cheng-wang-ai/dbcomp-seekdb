@@ -63,3 +63,20 @@ default-off, source-only and incompatible with profiling and paired runs.
 An unobserved required window is a coverage boundary and fails the optional
 runtime gate. Production runtime evidence remains required before claiming any
 of these scenarios passed.
+
+One old interface limitation has a separate scoped result: user direct SELECT
+on partitioned hidden aux tables resolves the inherited partition expression
+`id` although the physical aux has only the four FTS fields. The probe records
+all SQL, catalog/schema facts and errors. It may classify only the explicitly
+allowed legacy-base partition case when both aux sides have complete catalog
+partition names, all four required fields but no `id`, and direct/global COUNT/
+explicit-partition COUNT/projection all fail with the exact unknown-`id` 1054.
+That result leaves physical tuple equality unverified (`passed=null`).
+
+`SCOPED_PASS` means the ordinary physical comparisons and every required public
+mutation/routing/EXPLAIN and lifecycle check passed, while this known legacy
+physical-introspection boundary remains. It never means full physical tuple
+coverage. Ordinary optimized-path boundaries, other error codes or columns,
+incomplete schema evidence, failed public queries or failed cleanup cannot
+produce `SCOPED_PASS`. The production benchmark, scorer and paired gate are
+unchanged.

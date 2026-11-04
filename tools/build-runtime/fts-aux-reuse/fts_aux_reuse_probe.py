@@ -52,7 +52,25 @@ reap_owned_process = _shared.reap_owned_process
 
 
 class CoverageBoundary(RuntimeError):
-    pass
+    def __init__(self, message: str, evidence: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.evidence = evidence
+
+
+class LegacyPartitionBoundary(CoverageBoundary):
+    """Strictly typed legacy resolver boundary; never physical tuple success."""
+
+
+def _unknown_id_1054(error: Any) -> bool:
+    if not isinstance(error, dict) or error.get("code") != 1054:
+        return False
+    text = str(error.get("message_excerpt", ""))
+    return bool(re.search(r"unknown\s+column\s+(['`\"])id\1(?:\s|$)",
+                          text, re.IGNORECASE))
+
+
+def _normalize_part_expr(value: str) -> str:
+    return re.sub(r"[\s`]", "", value).lower()
 
 
 def ident(value: str) -> str:
@@ -145,8 +163,37 @@ def locate_generated_columns(client: Any, pair: AuxPair) -> dict[str, str]:
 Tuple4 = tuple[str, str, int, int]
 
 
+def _tuple_counter(result: dict[str, Any], table: str) -> Counter[Tuple4]:
+    counter: Counter[Tuple4] = Counter()
+    try:
+        rows = result.get("rows", [])
+        if not isinstance(rows, list):
+            raise ValueError("rows are not a list")
+        for row in rows:
+            if len(row) != 4:
+                raise ValueError("wrong row width")
+            counter[(row[0], row[1], int(row[2]), int(row[3]))] += 1
+    except (TypeError, ValueError) as exc:
+        raise CoverageBoundary(f"malformed aux tuple from {table}") from exc
+    return counter
+
+
+def _scalar_count(result: dict[str, Any]) -> int | None:
+    rows = result.get("rows")
+    if result.get("ok") is not True or not isinstance(rows, list) or len(rows) != 1 \
+            or len(rows[0]) != 1:
+        return None
+    try:
+        value = int(rows[0][0])
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
 def read_aux_multiset(client: Any, db: str, table: str,
-                      columns: dict[str, str]) -> Counter[Tuple4]:
+                      columns: dict[str, str], *, table_id: str | None = None,
+                      evidence_out: dict[str, Any] | None = None,
+                      allow_legacy_partition_boundary: bool = False) -> Counter[Tuple4]:
     qtable = f"{ident(db)}.{ident(table)}"
     sql = (
         "SET ob_enable_index_direct_select=ON; "
@@ -155,17 +202,190 @@ def read_aux_multiset(client: Any, db: str, table: str,
         f"{ident(columns['word_count'])},{ident(columns['doc_length'])} FROM {qtable}"
     )
     result = client.run(sql, check=False)
-    if result.get("ok") is not True:
-        raise CoverageBoundary(f"hidden aux direct select denied for {table}")
-    counter: Counter[Tuple4] = Counter()
+    if result.get("ok") is True:
+        counter = _tuple_counter(result, table)
+        if evidence_out is not None:
+            evidence_out.update(mode="direct", row_count=sum(counter.values()), partitions=[])
+        return counter
+
+    direct_error = result.get("error")
+    if not isinstance(direct_error, dict) or direct_error.get("code") != 1054 \
+            or table_id is None:
+        detail = json.dumps(direct_error, ensure_ascii=False)[:600]
+        raise CoverageBoundary(f"aux direct select failed for {table}: {detail}",
+                               {"mode": "direct_failed", "direct_error": direct_error,
+                                "sql": {"direct": sql}})
+
+    evidence: dict[str, Any] = {"mode": "partition_physical_fallback_failed",
+                                "direct_error": direct_error, "table_id": table_id,
+                                "partition_catalog": {}, "physical_schema": {},
+                                "count_control": {},
+                                "partitions": [], "sql": {"direct": sql}}
+    catalog_sql = (
+        "SELECT p.part_id,p.part_name,t.part_num,t.part_func_expr "
+        "FROM oceanbase.__all_part p "
+        "JOIN oceanbase.__all_table t ON t.table_id=p.table_id "
+        f"WHERE p.table_id={table_id} ORDER BY p.part_id")
+    evidence["sql"]["partition_catalog"] = catalog_sql
+    catalog = client.run(catalog_sql, check=False)
+    if catalog.get("ok") is not True:
+        evidence["partition_catalog"] = {"ok": False, "error": catalog.get("error")}
+        raise CoverageBoundary(f"partition metadata query failed for {table}", evidence)
+    catalog_rows = catalog.get("rows")
+    if not isinstance(catalog_rows, list) or not catalog_rows:
+        evidence["partition_catalog"] = {"ok": True, "rows": catalog_rows,
+                                         "reason": "no partitions returned"}
+        raise CoverageBoundary(f"partition metadata missing for {table}", evidence)
+    partitions: list[tuple[str, str]] = []
     try:
-        for row in result.get("rows", []):
+        expected_counts: set[int] = set()
+        normalized_exprs: set[str] = set()
+        for row in catalog_rows:
             if len(row) != 4:
-                raise ValueError("wrong row width")
-            counter[(row[0], row[1], int(row[2]), int(row[3]))] += 1
+                raise ValueError("wrong metadata width")
+            ident(row[1])
+            expected_counts.add(int(row[2]))
+            normalized_exprs.add(_normalize_part_expr(row[3]))
+            partitions.append((row[0], row[1]))
+        if len({part_id for part_id, _ in partitions}) != len(partitions) \
+                or len({name for _, name in partitions}) != len(partitions):
+            raise ValueError("duplicate partition metadata")
+        if len(expected_counts) != 1 or next(iter(expected_counts)) <= 0:
+            raise ValueError("invalid expected partition count")
+        expected_part_count = next(iter(expected_counts))
+        if len(partitions) != expected_part_count:
+            raise ValueError(f"partition catalog count {len(partitions)} != {expected_part_count}")
+        if len(normalized_exprs) != 1:
+            raise ValueError("inconsistent partition expressions")
+        normalized_part_expr = next(iter(normalized_exprs))
     except (TypeError, ValueError) as exc:
-        raise CoverageBoundary(f"malformed aux tuple from {table}") from exc
-    return counter
+        evidence["partition_catalog"] = {"ok": True, "rows": catalog_rows,
+                                         "reason": str(exc)}
+        raise CoverageBoundary(f"invalid partition metadata for {table}", evidence) from exc
+    evidence["partition_catalog"] = {"ok": True, "partitions":
+                                     [{"part_id": item[0], "part_name": item[1]}
+                                      for item in partitions],
+                                     "expected_part_count": expected_part_count,
+                                     "part_func_expr": catalog_rows[0][3],
+                                     "normalized_part_func_expr": normalized_part_expr}
+
+    physical_schema_sql = (
+        "SELECT column_name FROM oceanbase.__all_column "
+        f"WHERE table_id={table_id} ORDER BY column_id")
+    evidence["sql"]["physical_schema"] = physical_schema_sql
+    physical_schema = client.run(physical_schema_sql, check=False)
+    schema_rows = physical_schema.get("rows")
+    if physical_schema.get("ok") is not True or not isinstance(schema_rows, list) \
+            or any(len(row) != 1 for row in schema_rows):
+        evidence["physical_schema"] = {"ok": False,
+                                       "error": physical_schema.get("error"),
+                                       "rows": schema_rows}
+        raise CoverageBoundary(f"physical aux schema query failed for {table}", evidence)
+    physical_columns = [row[0] for row in schema_rows]
+    evidence["physical_schema"] = {"ok": True, "columns": physical_columns,
+                                   "contains_required_fields":
+                                   set(columns.values()).issubset(physical_columns),
+                                   "contains_id": any(
+                                       _normalize_part_expr(name) == "id"
+                                       for name in physical_columns)}
+
+    projection = (f"SELECT HEX(CAST({ident(columns['word'])} AS BINARY)),"
+                  f"HEX(CAST({ident(columns['doc_id'])} AS BINARY)),"
+                  f"{ident(columns['word_count'])},{ident(columns['doc_length'])}")
+
+    total_sql = f"SET ob_enable_index_direct_select=ON; SELECT COUNT(*) FROM {qtable}"
+    evidence["sql"]["total_count"] = total_sql
+    total_result = client.run(total_sql, check=False)
+    total_count = _scalar_count(total_result)
+    evidence["count_control"]["total"] = ({"ok": True, "count": total_count}
+                                            if total_count is not None else
+                                            {"ok": False, "error": total_result.get("error"),
+                                             "rows": total_result.get("rows")})
+    if total_count is None:
+        first_id, first_name = partitions[0]
+        qpart = ident(first_name)
+        first_count_sql = (
+            f"SET ob_enable_index_direct_select=ON; SELECT COUNT(*) FROM {qtable} "
+            f"PARTITION ({qpart})")
+        first_projection_sql = (
+            f"SET ob_enable_index_direct_select=ON; {projection} FROM {qtable} "
+            f"PARTITION ({qpart})")
+        first_count = client.run(first_count_sql, check=False)
+        first_projection = client.run(first_projection_sql, check=False)
+        negative = {"part_id": first_id, "part_name": first_name,
+                    "count_sql": first_count_sql,
+                    "projection_sql": first_projection_sql,
+                    "count_error": first_count.get("error"),
+                    "projection_error": first_projection.get("error"),
+                    "count_ok": first_count.get("ok") is True,
+                    "projection_ok": first_projection.get("ok") is True}
+        evidence["legacy_negative_control"] = negative
+        legacy_valid = (normalized_part_expr == "id"
+                        and not evidence["physical_schema"]["contains_id"]
+                        and evidence["physical_schema"]["contains_required_fields"]
+                        and _unknown_id_1054(direct_error)
+                        and _unknown_id_1054(total_result.get("error"))
+                        and _unknown_id_1054(first_count.get("error"))
+                        and _unknown_id_1054(first_projection.get("error")))
+        evidence["legacy_boundary_candidate"] = {"validated": legacy_valid,
+                                                  "opted_in": allow_legacy_partition_boundary}
+        if allow_legacy_partition_boundary and legacy_valid:
+            evidence["mode"] = "legacy_partition_resolver_boundary"
+            raise LegacyPartitionBoundary(
+                f"legacy partition physical tuple is unobservable for {table}", evidence)
+        raise CoverageBoundary(f"aux total COUNT control failed for {table}", evidence)
+
+    merged: Counter[Tuple4] = Counter()
+    partition_count_sum = 0
+    for part_id, part_name in partitions:
+        qpart = ident(part_name)
+        count_sql = (
+            f"SET ob_enable_index_direct_select=ON; SELECT COUNT(*) FROM {qtable} "
+            f"PARTITION ({qpart})")
+        count_result = client.run(count_sql, check=False)
+        part_count = _scalar_count(count_result)
+        part_evidence: dict[str, Any] = {"part_id": part_id, "part_name": part_name,
+                                         "count": part_count, "count_sql": count_sql}
+        if part_count is None:
+            part_evidence.update(ok=False, stage="count", error=count_result.get("error"),
+                                 rows=count_result.get("rows"))
+            evidence["partitions"].append(part_evidence)
+            raise CoverageBoundary(f"partition COUNT control failed for {table}.{part_name}",
+                                   evidence)
+        projection_sql = (
+            f"SET ob_enable_index_direct_select=ON; {projection} FROM {qtable} "
+            f"PARTITION ({qpart})")
+        part_evidence["projection_sql"] = projection_sql
+        selected = client.run(projection_sql, check=False)
+        if selected.get("ok") is not True:
+            part_evidence.update(ok=False, stage="projection", error=selected.get("error"))
+            evidence["partitions"].append(part_evidence)
+            raise CoverageBoundary(f"partition physical projection failed for "
+                                   f"{table}.{part_name}", evidence)
+        try:
+            part_counter = _tuple_counter(selected, f"{table}.{part_name}")
+        except CoverageBoundary as exc:
+            part_evidence.update(ok=False, stage="projection_shape", rows=selected.get("rows"))
+            evidence["partitions"].append(part_evidence)
+            raise CoverageBoundary(str(exc), evidence) from exc
+        projected_count = sum(part_counter.values())
+        part_evidence.update(ok=projected_count == part_count,
+                             projected_count=projected_count)
+        evidence["partitions"].append(part_evidence)
+        if projected_count != part_count:
+            raise CoverageBoundary(f"partition projection count mismatch for "
+                                   f"{table}.{part_name}", evidence)
+        merged.update(part_counter)
+        partition_count_sum += part_count
+
+    evidence["count_control"].update(partition_sum=partition_count_sum,
+                                     projected_total=sum(merged.values()))
+    if partition_count_sum != total_count or sum(merged.values()) != total_count:
+        raise CoverageBoundary(f"partition/total count mismatch for {table}", evidence)
+    evidence["mode"] = "partition_physical"
+    if evidence_out is not None:
+        evidence_out.update(evidence)
+    return merged
 
 
 def counter_digest(counter: Counter[Tuple4]) -> str:
@@ -208,22 +428,84 @@ def validate_seed_multiset(counter: Counter[Tuple4]) -> dict[str, Any]:
     }
 
 
-def compare_pair(client: Any, db: str, table: str) -> dict[str, Any]:
+def compare_pair(client: Any, db: str, table: str, *,
+                 allow_legacy_partition_boundary: bool = False) -> dict[str, Any]:
     pair = locate_aux_pair(client, db, table)
     if pair.domain_status != AVAILABLE or pair.docword_status != AVAILABLE:
         raise CoverageBoundary(f"{table}: aux pair is not AVAILABLE")
     columns = locate_generated_columns(client, pair)
-    domain = read_aux_multiset(client, db, pair.domain_name, columns)
-    docword = read_aux_multiset(client, db, pair.docword_name, columns)
+    domain_read: dict[str, Any] = {}
+    docword_read: dict[str, Any] = {}
+    domain_boundary: dict[str, Any] | None = None
+    docword_boundary: dict[str, Any] | None = None
+    try:
+        domain = read_aux_multiset(client, db, pair.domain_name, columns,
+                                   table_id=pair.domain_id, evidence_out=domain_read,
+                                   allow_legacy_partition_boundary=
+                                   allow_legacy_partition_boundary)
+    except LegacyPartitionBoundary as exc:
+        domain = None
+        domain_boundary = exc.evidence
+    except CoverageBoundary as exc:
+        raise CoverageBoundary(str(exc), {"pair": pair.__dict__,
+                                          "failed_side": "domain",
+                                          "domain": exc.evidence}) from exc
+    try:
+        docword = read_aux_multiset(client, db, pair.docword_name, columns,
+                                    table_id=pair.docword_id, evidence_out=docword_read,
+                                    allow_legacy_partition_boundary=
+                                    allow_legacy_partition_boundary)
+    except LegacyPartitionBoundary as exc:
+        docword = None
+        docword_boundary = exc.evidence
+    except CoverageBoundary as exc:
+        raise CoverageBoundary(str(exc), {"pair": pair.__dict__,
+                                          "failed_side": "docword",
+                                          "domain": domain_read,
+                                          "docword": exc.evidence}) from exc
+    if domain_boundary is not None or docword_boundary is not None:
+        validated = domain_boundary is not None and docword_boundary is not None
+        if not validated:
+            raise CoverageBoundary(
+                f"only one aux side matched the legacy partition boundary for {table}",
+                {"pair": pair.__dict__, "domain": domain_boundary or domain_read,
+                 "docword": docword_boundary or docword_read})
+        return {
+            "pair": pair.__dict__, "columns": columns,
+            "read_evidence": {"domain": domain_boundary, "docword": docword_boundary},
+            "domain_content_gate": {"passed": None, "reason": "physical tuples unobservable"},
+            "docword_content_gate": {"passed": None, "reason": "physical tuples unobservable"},
+            "difference": {"passed": None,
+                           "reason": "partition physical tuple COVERAGE_BOUNDARY"},
+            "legacy_partition_boundary": {
+                "validated": True,
+                "classification": "COVERAGE_BOUNDARY",
+                "scope": "legacy partition resolver only; not physical tuple PASS",
+                "resolver": "partition expression id is absent from physical aux columns",
+                "domain": domain_boundary,
+                "docword": docword_boundary,
+            },
+        }
+    assert domain is not None and docword is not None
     difference = compare_counters(domain, docword)
     domain_content = validate_seed_multiset(domain)
     docword_content = validate_seed_multiset(docword)
     difference["passed"] = (difference["passed"] and domain_content["passed"]
                             and docword_content["passed"])
     return {"pair": pair.__dict__, "columns": columns,
+            "read_evidence": {"domain": domain_read, "docword": docword_read},
             "domain_content_gate": domain_content,
             "docword_content_gate": docword_content,
             "difference": difference}
+
+
+def comparison_passes_for_scope(result: dict[str, Any], *,
+                                allow_legacy_partition_boundary: bool = False) -> bool:
+    if result.get("difference", {}).get("passed") is True:
+        return True
+    return bool(allow_legacy_partition_boundary
+                and result.get("difference", {}).get("passed") is None
+                and result.get("legacy_partition_boundary", {}).get("validated") is True)
 
 
 CORPUS = (
@@ -325,7 +607,8 @@ def run_phase_dml(client: Any, db: str, table: str, phase: str) -> dict[str, Any
             "actions": reports}
 
 
-def verify_phase_mutations(client: Any, db: str, table: str, phase: str) -> dict[str, Any]:
+def verify_phase_mutations(client: Any, db: str, table: str, phase: str, *,
+                           require_partition_routing: bool = False) -> dict[str, Any]:
     """Independent base-row plus MATCH oracle; aux-to-aux equality is insufficient."""
     spec = phase_mutation_spec(phase)
     ids = sorted((spec["insert_id"], spec["update_id"], spec["delete_id"]))
@@ -338,6 +621,7 @@ def verify_phase_mutations(client: Any, db: str, table: str, phase: str) -> dict
     ], key=lambda row: int(row[0]))
     base_ok = base.get("ok") is True and base.get("rows") == expected_base
     matches: dict[str, Any] = {}
+    partition_routing: dict[str, Any] = {}
     expected_ids = {"insert": [str(spec["insert_id"])],
                     "update": [str(spec["update_id"])], "delete": []}
     for action in ("insert", "update", "delete"):
@@ -353,12 +637,38 @@ def verify_phase_mutations(client: Any, db: str, table: str, phase: str) -> dict
                            "passed": result.get("ok") is True
                            and shape_ok and actual_ids == expected_ids[action],
                            **({} if result.get("ok") is True else {"error": result.get("error")})}
+        if require_partition_routing:
+            row_id = {"insert": spec["insert_id"], "update": spec["update_id"],
+                      "delete": spec["delete_id"]}[action]
+            routed_sql = (
+                f"SELECT id FROM {ident(db)}.{ident(table)} WHERE MATCH(body) "
+                f"AGAINST({utf8(token)} IN BOOLEAN MODE) AND id={row_id} ORDER BY id")
+            explained = client.run("EXPLAIN " + routed_sql, check=False)
+            routed = client.run(routed_sql, check=False)
+            routed_rows = routed.get("rows", [])
+            shape_ok = isinstance(routed_rows, list) and all(len(row) == 1
+                                                             for row in routed_rows)
+            actual_routed = [row[0] for row in routed_rows] if shape_ok else []
+            partition_routing[action] = {
+                "row_id": str(row_id), "expected_ids": expected_ids[action],
+                "actual_ids": actual_routed, "explain_ok": explained.get("ok") is True,
+                "query_ok": routed.get("ok") is True,
+                "passed": explained.get("ok") is True and routed.get("ok") is True
+                and shape_ok and actual_routed == expected_ids[action],
+                **({} if explained.get("ok") is True else
+                   {"explain_error": explained.get("error")}),
+                **({} if routed.get("ok") is True else {"query_error": routed.get("error")}),
+            }
     match_ok = all(item["passed"] for item in matches.values())
+    routing_ok = (not require_partition_routing
+                  or all(item["passed"] for item in partition_routing.values()))
     return {"phase": phase, "base_rows": {"passed": base_ok,
                                             "expected": expected_base,
                                             "actual": base.get("rows"),
                                             "sql_ok": base.get("ok") is True},
-            "match": matches, "passed": base_ok and match_ok}
+            "match": matches, "partition_routing_required": require_partition_routing,
+            "partition_routing": partition_routing,
+            "passed": base_ok and match_ok and routing_ok}
 
 
 def half_ready_gate_probe(client: Any, db: str, table: str, parser: str,
@@ -486,24 +796,50 @@ def run_probe(client: Any, timeout: int) -> dict[str, Any]:
             create_seed_table(client, db, table, partitioned)
             client.run(f"CREATE FULLTEXT INDEX fti ON {ident(db)}.{ident(table)}(body) "
                        f"WITH PARSER {parser} {properties}")
-        report["initial"] = {table: compare_pair(client, db, table) for table, *_ in TABLES}
+        report["initial"] = {}
+        for table, _, _, partitioned in TABLES:
+            report["initial"][table] = compare_pair(
+                client, db, table,
+                allow_legacy_partition_boundary=partitioned)
         report["concurrent_dml"] = {table: concurrent_dml(client, db, table)
                                     for table, *_ in TABLES}
         report["post_build_mutation_oracle"] = {
-            table: verify_phase_mutations(client, db, table, "post_build")
-            for table, *_ in TABLES}
-        report["post_dml"] = {table: compare_pair(client, db, table) for table, *_ in TABLES}
-        tuple_ok = all(stage[table]["difference"]["passed"]
+            table: verify_phase_mutations(
+                client, db, table, "post_build",
+                require_partition_routing=partitioned)
+            for table, _, _, partitioned in TABLES}
+        report["post_dml"] = {}
+        for table, _, _, partitioned in TABLES:
+            report["post_dml"][table] = compare_pair(
+                client, db, table,
+                allow_legacy_partition_boundary=partitioned)
+        tuple_ok = all(comparison_passes_for_scope(
+                           stage[table], allow_legacy_partition_boundary=partitioned)
                        for stage in (report["initial"], report["post_dml"])
-                       for table, *_ in TABLES)
+                       for table, _, _, partitioned in TABLES)
+        scoped_boundary_used = any(
+            stage[table].get("legacy_partition_boundary", {}).get("validated") is True
+            for stage in (report["initial"], report["post_dml"])
+            for table, _, _, _ in TABLES)
         dml_ok = all(value["passed"] for value in report["concurrent_dml"].values())
         mutation_oracles_ok = (report["during_build_mutation_oracle"]["passed"]
                                and all(item["passed"] for item in
                                        report["post_build_mutation_oracle"].values()))
         report["status"] = determine_status(tuple_ok, dml_ok, mutation_oracles_ok, gate)
+        if report["status"] == "PASS" and scoped_boundary_used:
+            report["status"] = "SCOPED_PASS"
+            report["scope"] = {
+                "full_tuple_pass": False,
+                "legacy_partition_boundary": True,
+                "description": ("ordinary physical tuple and mutation gates passed; "
+                                "legacy partition physical tuples remain unobservable due "
+                                "to the validated id resolver boundary"),
+            }
         return report
     except CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", coverage_boundary=str(exc))
+        if exc.evidence is not None:
+            report["coverage_evidence"] = exc.evidence
         return report
     except Exception as exc:
         report.update(error_type=type(exc).__name__, error=str(exc)[:500])
@@ -530,7 +866,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"status": report["status"], "output": str(args.output)}))
-    return {"PASS": 0, "FAIL": 2, "COVERAGE_BOUNDARY": 3}[report["status"]]
+    return {"PASS": 0, "SCOPED_PASS": 0, "FAIL": 2,
+            "COVERAGE_BOUNDARY": 3}[report["status"]]
 
 
 if __name__ == "__main__":

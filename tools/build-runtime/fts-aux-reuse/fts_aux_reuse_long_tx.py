@@ -290,7 +290,8 @@ def wait_for_blocking(client: Any, ddl: Any, table_id: str,
     return last
 
 
-def verify_mutations(client: Any, db: str, table: str) -> dict[str, Any]:
+def verify_mutations(client: Any, db: str, table: str, *,
+                     require_partition_routing: bool = False) -> dict[str, Any]:
     base = state_rows(client, db, table)
     expected = expected_uncommitted_inside()
     base_ok = base.get("ok") is True and base.get("rows") == expected
@@ -304,9 +305,24 @@ def verify_mutations(client: Any, db: str, table: str) -> dict[str, Any]:
         matches[action] = {"passed": result.get("ok") is True
                            and actual == expected_ids[action],
                            "expected": expected_ids[action], "actual": actual}
-    return {"passed": base_ok and all(item["passed"] for item in matches.values()),
+    routing = {}
+    if require_partition_routing:
+        for action, token in MUTATION["tokens"].items():
+            query = (f"SELECT id FROM {ident(db)}.{ident(table)} "
+                     f"WHERE id={MUTATION[action + '_id']} AND MATCH(body) "
+                     f"AGAINST({utf8(token)} IN BOOLEAN MODE) ORDER BY id")
+            result = client.run(query, check=False)
+            plan = client.run("EXPLAIN " + query, check=False)
+            expected_rows = [[value] for value in expected_ids[action]]
+            routing[action] = {"passed": result.get("ok") is True
+                               and result.get("rows") == expected_rows
+                               and plan.get("ok") is True and bool(plan.get("rows")),
+                               "query": result, "explain": plan,
+                               "expected": expected_rows}
+    return {"passed": base_ok and all(item["passed"] for item in matches.values())
+            and all(item["passed"] for item in routing.values()),
             "base": {"passed": base_ok, "expected": expected, "actual": base.get("rows")},
-            "match": matches}
+            "match": matches, "partition_routing": routing}
 
 
 def wait_task_cleanup(client: Any, captured_ids: list[str], table_id: str,
@@ -366,10 +382,13 @@ def run_table(client: Any, db: str, table: str, partitioned: bool,
         if ddl_result.get("ok") is not True:
             return {"passed": False, "tx_effective": True, "blocking": blocking,
                     "ddl": ddl_result}
-        tuple_result = probe.compare_pair(client, db, table)
-        mutation = verify_mutations(client, db, table)
+        tuple_result = probe.compare_pair(
+            client, db, table, allow_legacy_partition_boundary=partitioned)
+        mutation = verify_mutations(client, db, table, require_partition_routing=partitioned)
         cleanup = wait_task_cleanup(client, captured_ids, table_id, min(timeout, 30))
-        passed = tuple_result["difference"]["passed"] and mutation["passed"] and cleanup["passed"]
+        passed = (probe.comparison_passes_for_scope(
+            tuple_result, allow_legacy_partition_boundary=partitioned)
+            and mutation["passed"] and cleanup["passed"])
         return {"passed": passed, "tx_effective": True, "blocking": blocking,
                 "ddl": {"ok": True}, "tuple": tuple_result, "mutation": mutation,
                 "task_snapshot_cleanup": cleanup}
@@ -389,12 +408,16 @@ def run_probe(client: Any, timeout: int) -> dict[str, Any]:
     try:
         create_owned_database(client, db, marker)
         owned = True
-        report["tables"] = {
-            "normal_docs": run_table(client, db, "normal_docs", False, timeout),
-            "partition_docs": run_table(client, db, "partition_docs", True, timeout),
-        }
+        report["tables"] = {}
+        for table, partitioned in (("normal_docs", False), ("partition_docs", True)):
+            report["tables"][table] = run_table(client, db, table, partitioned, timeout)
         report["status"] = ("PASS" if all(item["passed"] for item in report["tables"].values())
                             else "FAIL")
+        boundaries = [name for name, item in report["tables"].items()
+                      if item.get("tuple", {}).get("legacy_partition_boundary")]
+        if report["status"] == "PASS" and boundaries:
+            report["status"] = "SCOPED_PASS"
+            report["legacy_partition_physical_tuple_boundaries"] = boundaries
     except CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", coverage_boundary=str(exc))
     except Exception as exc:
@@ -430,7 +453,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"status": report["status"], "output": str(args.output)}))
-    return {"PASS": 0, "FAIL": 2, "COVERAGE_BOUNDARY": 3}[report["status"]]
+    return {"PASS": 0, "SCOPED_PASS": 0, "FAIL": 2,
+            "COVERAGE_BOUNDARY": 3}[report["status"]]
 
 
 if __name__ == "__main__":

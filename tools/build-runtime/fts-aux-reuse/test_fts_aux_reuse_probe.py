@@ -70,6 +70,35 @@ class CounterComparisonTest(unittest.TestCase):
 
 
 class CatalogAndReadGateTest(unittest.TestCase):
+    COLUMNS = {"word": "__word_segment_1", "doc_id": "__doc_id_1",
+               "word_count": "__word_count_1", "doc_length": "__doc_length_1"}
+
+    @staticmethod
+    def unknown_id_error() -> dict[str, Any]:
+        return {"code": 1054, "message_sha256": "id",
+                "message_excerpt": "Unknown column 'id' in 'field list'"}
+
+    @classmethod
+    def legacy_side_results(cls, *, physical_id: bool = False,
+                            error_column: str = "id",
+                            missing_field: bool = False) -> list[dict[str, Any]]:
+        error = {"code": 1054, "message_sha256": error_column,
+                 "message_excerpt": f"Unknown column '{error_column}' in 'field list'"}
+        physical = [["__word_segment_1"], ["__doc_id_1"],
+                    ["__word_count_1"], ["__doc_length_1"]]
+        if physical_id:
+            physical.append(["id"])
+        if missing_field:
+            physical.pop()
+        return [
+            {"ok": False, "error": error},
+            {"ok": True, "rows": [["1", "p0", "1", "`id`"]]},
+            {"ok": True, "rows": physical},
+            {"ok": False, "error": error},
+            {"ok": False, "error": error},
+            {"ok": False, "error": error},
+        ]
+
     def test_pair_is_resolved_from_base_and_sibling_identity(self) -> None:
         client = FakeClient([{"ok": True, "rows": [["100", "101", "fti_fts_index", "2",
                                                       "102", "fti_fts_index_fts_doc_word", "2"]]}])
@@ -119,6 +148,141 @@ class CatalogAndReadGateTest(unittest.TestCase):
         self.assertFalse(result["difference"]["passed"])
         self.assertTrue(result["domain_content_gate"]["empty_unexpected"])
         self.assertTrue(result["docword_content_gate"]["empty_unexpected"])
+
+    def test_1054_fallback_merges_partition_multiplicity_and_reports_mode(self) -> None:
+        client = FakeClient([
+            {"ok": False, "error": {"code": 1054, "message_sha256": "direct"}},
+            {"ok": True, "rows": [["1", "p0", "2", "id"],
+                                     ["2", "p1", "2", "id"]]},
+            {"ok": True, "rows": [["__word_segment_1"], ["__doc_id_1"],
+                                     ["__word_count_1"], ["__doc_length_1"]]},
+            {"ok": True, "rows": [["3"]]},
+            {"ok": True, "rows": [["2"]]},
+            {"ok": True, "rows": [["AA", "01", "2", "4"],
+                                     ["AA", "01", "2", "4"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": True, "rows": [["BB", "02", "1", "4"]]},
+        ])
+        evidence: dict[str, Any] = {}
+        result = probe.read_aux_multiset(
+            client, "fts_aux_reuse_probe_0123456789abcdef", "domain",
+            self.COLUMNS, table_id="101", evidence_out=evidence)
+        self.assertEqual(2, result[("AA", "01", 2, 4)])
+        self.assertEqual(1, result[("BB", "02", 1, 4)])
+        self.assertEqual("partition_physical", evidence["mode"])
+        self.assertEqual(["p0", "p1"],
+                         [item["part_name"] for item in evidence["partitions"]])
+        self.assertTrue(all("PARTITION (`p" in sql for sql in client.sql[4:]))
+
+    def test_1054_fallback_missing_partition_cannot_pass_total_count_control(self) -> None:
+        client = FakeClient([
+            {"ok": False, "error": {"code": 1054}},
+            {"ok": True, "rows": [["1", "p0", "2", "id"]]},
+        ])
+        with self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(client, "fts_aux_reuse_probe_0123456789abcdef",
+                                    "domain", self.COLUMNS, table_id="101")
+        self.assertIn("invalid partition metadata", str(raised.exception))
+        self.assertIn("catalog count", raised.exception.evidence["partition_catalog"]["reason"])
+
+    def test_1054_fallback_any_partition_projection_failure_preserves_errors(self) -> None:
+        direct_error = {"code": 1054, "message_sha256": "direct"}
+        projection_error = {"code": 1054, "message_sha256": "partition"}
+        client = FakeClient([
+            {"ok": False, "error": direct_error},
+            {"ok": True, "rows": [["1", "p0", "1", "id"]]},
+            {"ok": True, "rows": [["__word_segment_1"], ["__doc_id_1"],
+                                     ["__word_count_1"], ["__doc_length_1"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": False, "error": projection_error},
+        ])
+        with self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(client, "fts_aux_reuse_probe_0123456789abcdef",
+                                    "domain", self.COLUMNS, table_id="101")
+        evidence = raised.exception.evidence
+        self.assertEqual(direct_error, evidence["direct_error"])
+        self.assertEqual(projection_error, evidence["partitions"][0]["error"])
+
+    def test_1054_fallback_projection_count_mismatch_cannot_pass(self) -> None:
+        client = FakeClient([
+            {"ok": False, "error": {"code": 1054}},
+            {"ok": True, "rows": [["1", "p0", "1", "id"]]},
+            {"ok": True, "rows": [["__word_segment_1"], ["__doc_id_1"],
+                                     ["__word_count_1"], ["__doc_length_1"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": True, "rows": [["AA", "01", "2", "4"],
+                                     ["AA", "01", "2", "4"]]},
+        ])
+        with self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(client, "fts_aux_reuse_probe_0123456789abcdef",
+                                    "domain", self.COLUMNS, table_id="101")
+        self.assertIn("projection count mismatch", str(raised.exception))
+        self.assertFalse(raised.exception.evidence["partitions"][0]["ok"])
+
+    def test_1054_fallback_metadata_error_is_retained(self) -> None:
+        direct_error = {"code": 1054, "message_sha256": "direct"}
+        catalog_error = {"code": 1142, "message_sha256": "catalog"}
+        client = FakeClient([{"ok": False, "error": direct_error},
+                             {"ok": False, "error": catalog_error}])
+        with self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(client, "fts_aux_reuse_probe_0123456789abcdef",
+                                    "domain", self.COLUMNS, table_id="101")
+        evidence = raised.exception.evidence
+        self.assertEqual(direct_error, evidence["direct_error"])
+        self.assertEqual(catalog_error, evidence["partition_catalog"]["error"])
+
+    def test_strict_two_sided_legacy_boundary_is_scoped_not_tuple_pass(self) -> None:
+        pair = {"ok": True, "rows": [["100", "101", "domain", "2",
+                                       "102", "domain_fts_doc_word", "2"]]}
+        columns = {"ok": True, "rows": [["__doc_id_1"], ["__doc_length_1"],
+                                          ["__word_count_1"], ["__word_segment_1"]]}
+        client = FakeClient([pair, columns, *self.legacy_side_results(),
+                             *self.legacy_side_results()])
+        result = probe.compare_pair(
+            client, "fts_aux_reuse_probe_0123456789abcdef", "docs",
+            allow_legacy_partition_boundary=True)
+        self.assertIsNone(result["difference"]["passed"])
+        self.assertTrue(result["legacy_partition_boundary"]["validated"])
+        self.assertFalse(probe.comparison_passes_for_scope(result))
+        self.assertTrue(probe.comparison_passes_for_scope(
+            result, allow_legacy_partition_boundary=True))
+
+    def test_legacy_boundary_without_explicit_opt_in_is_not_accepted(self) -> None:
+        client = FakeClient(self.legacy_side_results())
+        with self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(
+                client, "fts_aux_reuse_probe_0123456789abcdef", "domain",
+                self.COLUMNS, table_id="101", allow_legacy_partition_boundary=False)
+        self.assertNotIsInstance(raised.exception, probe.LegacyPartitionBoundary)
+        self.assertTrue(raised.exception.evidence["legacy_boundary_candidate"]["validated"])
+        self.assertFalse(raised.exception.evidence["legacy_boundary_candidate"]["opted_in"])
+
+    def test_wrong_error_column_or_physical_id_cannot_validate_legacy_boundary(self) -> None:
+        for scripted in (self.legacy_side_results(error_column="word"),
+                         self.legacy_side_results(error_column="identity"),
+                         self.legacy_side_results(error_column="id_suffix"),
+                         self.legacy_side_results(missing_field=True),
+                         self.legacy_side_results(physical_id=True)):
+            with self.subTest(scripted=scripted):
+                with self.assertRaises(probe.CoverageBoundary) as raised:
+                    probe.read_aux_multiset(
+                        FakeClient(scripted), "fts_aux_reuse_probe_0123456789abcdef",
+                        "domain", self.COLUMNS, table_id="101",
+                        allow_legacy_partition_boundary=True)
+                self.assertNotIsInstance(raised.exception, probe.LegacyPartitionBoundary)
+                self.assertFalse(
+                    raised.exception.evidence["legacy_boundary_candidate"]["validated"])
+
+    def test_non_1054_never_enters_legacy_boundary(self) -> None:
+        error = {"code": 1142, "message_excerpt": "permission denied"}
+        with self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(
+                FakeClient([{"ok": False, "error": error}]),
+                "fts_aux_reuse_probe_0123456789abcdef", "domain", self.COLUMNS,
+                table_id="101", allow_legacy_partition_boundary=True)
+        self.assertEqual(error, raised.exception.evidence["direct_error"])
 
 
 class HalfReadyGateTest(unittest.TestCase):
@@ -271,6 +435,52 @@ class PhaseDmlTest(unittest.TestCase):
                         "build_dml_overlap": {"observed_overlap": True}}
         self.assertEqual("FAIL", probe.determine_status(True, True, oracle["passed"],
                                                         passing_gate))
+
+    def test_partition_mutation_oracle_requires_id_routed_match_and_explain(self) -> None:
+        spec = probe.phase_mutation_spec("post_build")
+        expected_base = sorted([
+            [str(spec["insert_id"]), probe.sql_hex(spec["insert_body"])],
+            [str(spec["update_id"]), probe.sql_hex(spec["update_body"])],
+        ], key=lambda row: int(row[0]))
+        client = FakeClient([
+            {"ok": True, "rows": expected_base},
+            {"ok": True, "rows": [["201"]]}, {"ok": True, "rows": []},
+            {"ok": True, "rows": [["201"]]},
+            {"ok": True, "rows": [["7"]]}, {"ok": True, "rows": []},
+            {"ok": True, "rows": [["7"]]},
+            {"ok": True, "rows": []}, {"ok": True, "rows": []},
+            {"ok": True, "rows": []},
+        ])
+        result = probe.verify_phase_mutations(
+            client, self.DB, "docs", "post_build", require_partition_routing=True)
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["partition_routing_required"])
+        self.assertTrue(all(item["passed"]
+                            for item in result["partition_routing"].values()))
+        routed_sql = [sql for sql in client.sql if " AND id=" in sql]
+        self.assertEqual(6, len(routed_sql))
+        self.assertEqual(3, len([sql for sql in routed_sql if sql.startswith("EXPLAIN")]))
+
+    def test_partition_routing_explain_failure_fails_public_oracle(self) -> None:
+        spec = probe.phase_mutation_spec("post_build")
+        expected_base = sorted([
+            [str(spec["insert_id"]), probe.sql_hex(spec["insert_body"])],
+            [str(spec["update_id"]), probe.sql_hex(spec["update_body"])],
+        ], key=lambda row: int(row[0]))
+        client = FakeClient([
+            {"ok": True, "rows": expected_base},
+            {"ok": True, "rows": [["201"]]},
+            {"ok": False, "error": {"code": 1054}},
+            {"ok": True, "rows": [["201"]]},
+            {"ok": True, "rows": [["7"]]}, {"ok": True, "rows": []},
+            {"ok": True, "rows": [["7"]]},
+            {"ok": True, "rows": []}, {"ok": True, "rows": []},
+            {"ok": True, "rows": []},
+        ])
+        result = probe.verify_phase_mutations(
+            client, self.DB, "docs", "post_build", require_partition_routing=True)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["partition_routing"]["insert"]["passed"])
 
 
 class OwnershipCleanupTest(unittest.TestCase):

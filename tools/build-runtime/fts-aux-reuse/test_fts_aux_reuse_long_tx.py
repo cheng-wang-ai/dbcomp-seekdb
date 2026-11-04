@@ -143,6 +143,25 @@ class MutationOracleTest(unittest.TestCase):
         self.assertEqual(3, len(set(tokens)))
         self.assertIn(long_tx.MUTATION["tokens"]["delete"], long_tx.SEED[1][1])
 
+    def test_partition_routing_failure_is_not_hidden_by_global_match(self) -> None:
+        client = FakeClient([
+            {"ok": True, "rows": long_tx.expected_uncommitted_inside()},
+            {"ok": True, "rows": [["101"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": True, "rows": []},
+            {"ok": True, "rows": []},  # The inserted row is missing under id pruning.
+            {"ok": True, "rows": [["TEXT RETRIEVAL SCAN"]]},
+            {"ok": True, "rows": [["1"]]},
+            {"ok": True, "rows": [["TEXT RETRIEVAL SCAN"]]},
+            {"ok": True, "rows": []},
+            {"ok": True, "rows": [["TEXT RETRIEVAL SCAN"]]},
+        ])
+        result = long_tx.verify_mutations(
+            client, self.DB, "docs", require_partition_routing=True)
+        self.assertTrue(all(item["passed"] for item in result["match"].values()))
+        self.assertFalse(result["partition_routing"]["insert"]["passed"])
+        self.assertFalse(result["passed"])
+
 
 class OwnershipTest(unittest.TestCase):
     DB = "fts_aux_longtx_0123456789abcdef"

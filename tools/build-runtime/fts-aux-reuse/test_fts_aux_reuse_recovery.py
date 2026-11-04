@@ -45,6 +45,63 @@ def make_proc_fixture(root: Path, *, pid: int = 42, port: int = 2881):
 
 
 class RecoveryProbeTests(unittest.TestCase):
+    def test_partition_routing_oracle_requires_filtered_match_and_explain(self):
+        class Client:
+            def __init__(self, fail_delete=False):
+                self.sql = []
+                self.fail_delete = fail_delete
+            def run(self, sql, check=False):
+                self.sql.append(sql)
+                if sql.startswith("EXPLAIN "):
+                    return {"ok": True, "rows": [["plan"]]}
+                if "id=900001" in sql:
+                    return {"ok": True, "rows": [["900001"]]}
+                if "id=1 " in sql:
+                    return {"ok": True, "rows": [["1"]]}
+                if "id=2 " in sql:
+                    return {"ok": True, "rows": [["2"]] if self.fail_delete else []}
+                raise AssertionError(sql)
+        good = Client()
+        report = recovery.verify_partition_routing(good, "`db`.`docs`")
+        self.assertTrue(report["passed"])
+        self.assertEqual(6, len(good.sql))
+        self.assertTrue(all("WHERE id=" in sql for sql in good.sql))
+        self.assertFalse(recovery.verify_partition_routing(
+            Client(fail_delete=True), "`db`.`docs`")["passed"])
+
+    def test_scoped_comparison_only_accepts_validated_partition_boundary(self):
+        boundary = {"difference": {"passed": None},
+                    "legacy_partition_boundary": {"validated": True}}
+        with mock.patch.object(recovery.probe, "compare_pair", return_value=boundary) as compare, \
+             mock.patch.object(recovery.probe, "comparison_passes_for_scope",
+                               return_value=True, create=True) as scoped:
+            self.assertIs(boundary, recovery.compare_for_scenario(
+                object(), "db", "partitioned", False))
+        compare.assert_called_once_with(
+            mock.ANY, "db", "partitioned", allow_legacy_partition_boundary=True)
+        scoped.assert_called_once_with(boundary, allow_legacy_partition_boundary=True)
+
+        with mock.patch.object(recovery.probe, "compare_pair", return_value=boundary), \
+             mock.patch.object(recovery.probe, "comparison_passes_for_scope",
+                               return_value=True, create=True):
+            with self.assertRaisesRegex(RuntimeError, "normal domain-reuse"):
+                recovery.compare_for_scenario(object(), "db", "normal", True)
+
+    def test_scoped_comparison_rejects_unvalidated_or_public_oracle_failure(self):
+        unvalidated = {"difference": {"passed": None},
+                       "legacy_partition_boundary": {"validated": False}}
+        with mock.patch.object(recovery.probe, "compare_pair", return_value=unvalidated), \
+             mock.patch.object(recovery.probe, "comparison_passes_for_scope",
+                               return_value=True, create=True):
+            with self.assertRaisesRegex(RuntimeError, "unvalidated"):
+                recovery.compare_for_scenario(object(), "db", "partitioned", False)
+        failed = {"difference": {"passed": False}}
+        with mock.patch.object(recovery.probe, "compare_pair", return_value=failed), \
+             mock.patch.object(recovery.probe, "comparison_passes_for_scope",
+                               return_value=False, create=True):
+            with self.assertRaisesRegex(RuntimeError, "did not pass"):
+                recovery.compare_for_scenario(object(), "db", "partitioned", False)
+
     def test_snapshot_evidence_requires_exact_child_scn_and_both_tablet_sets(self):
         tasks = [["7", "100", "202", "9000", "3", "6"]]
         mappings = [["11", "201"], ["12", "201"], ["21", "202"]]

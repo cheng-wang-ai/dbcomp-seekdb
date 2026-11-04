@@ -378,6 +378,52 @@ def validate_activation(expect_reuse: bool, before: dict[str, list[str]],
             "contract": "partitioned build uses base source; no domain direct reorder"}
 
 
+def compare_for_scenario(client: Any, db: str, table: str,
+                         expect_reuse: bool) -> dict[str, Any]:
+    allow_boundary = not expect_reuse
+    result = probe.compare_pair(
+        client, db, table, allow_legacy_partition_boundary=allow_boundary)
+    if not probe.comparison_passes_for_scope(
+            result, allow_legacy_partition_boundary=allow_boundary):
+        raise RuntimeError("aux physical tuple comparison did not pass for scenario scope")
+    difference = result.get("difference", {}).get("passed")
+    boundary = result.get("legacy_partition_boundary")
+    if expect_reuse and difference is not True:
+        raise RuntimeError("normal domain-reuse scenario requires a complete tuple comparison")
+    if difference is None:
+        if expect_reuse or not isinstance(boundary, dict) or boundary.get("validated") is not True:
+            raise RuntimeError("unvalidated physical tuple boundary cannot satisfy recovery scope")
+    elif difference is not True:
+        raise RuntimeError("physical tuple comparison failed")
+    return result
+
+
+def verify_partition_routing(client: Any, table_ref: str) -> dict[str, Any]:
+    cases = (("insert", 900001, "restartmutationq", [["900001"]]),
+             ("update", 1, "restartupdateq", [["1"]]),
+             ("delete", 2, "restartdeleteq", []))
+    evidence: dict[str, Any] = {}
+    for name, row_id, token, expected in cases:
+        sql = (f"SELECT id FROM {table_ref} WHERE id={row_id} AND MATCH(body) "
+               f"AGAINST({probe.utf8(token)} IN BOOLEAN MODE) ORDER BY id")
+        explain = client.run("EXPLAIN " + sql, check=False)
+        matched = client.run(sql, check=False)
+        evidence[name] = {
+            "id": row_id, "token": token, "expected_ids": expected,
+            "explain_ok": explain.get("ok") is True,
+            "match_ok": matched.get("ok") is True,
+            "actual_ids": matched.get("rows"),
+            "passed": (explain.get("ok") is True and matched.get("ok") is True
+                       and matched.get("rows") == expected),
+            **({} if explain.get("ok") is True else
+               {"explain_error": explain.get("error")}),
+            **({} if matched.get("ok") is True else
+               {"match_error": matched.get("error")}),
+        }
+    return {"passed": all(item["passed"] for item in evidence.values()),
+            "cases": evidence}
+
+
 def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any],
                       before_logs: dict[str, list[str]], base: Path,
                       timeout: int) -> dict[str, Any]:
@@ -402,9 +448,8 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
         time.sleep(0.1)
     else:
         raise RuntimeError(f"DDL did not recover to AVAILABLE: {last_pair}")
-    comparison = probe.compare_pair(client, db, table)
-    if not comparison["difference"]["passed"]:
-        raise RuntimeError("recovered aux four-column multisets differ")
+    comparison = compare_for_scenario(
+        client, db, table, inflight["expected_reuse"])
     token = "restartmutationq"
     updated_body = "restartupdateq"
     table_ref = f"{probe.ident(db)}.{probe.ident(table)}"
@@ -428,9 +473,13 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
                    and base_rows.get("ok") is True and base_rows.get("rows") == expected_base)
     if not mutation_ok:
         raise RuntimeError("post-restart MATCH/DML oracle failed")
-    after_dml = probe.compare_pair(client, db, table)
-    if not after_dml["difference"]["passed"]:
-        raise RuntimeError("post-restart DML left aux multisets inconsistent")
+    partition_routing = None
+    if not inflight["expected_reuse"]:
+        partition_routing = verify_partition_routing(client, table_ref)
+        if not partition_routing["passed"]:
+            raise RuntimeError("partitioned primary-key MATCH/EXPLAIN routing oracle failed")
+    after_dml = compare_for_scenario(
+        client, db, table, inflight["expected_reuse"])
     task_count = query_rows(client,
         "SELECT COUNT(*) FROM oceanbase.__all_ddl_task_status WHERE "
         + inflight["task_cleanup_where"], "DDL task cleanup")
@@ -444,8 +493,16 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
         raise RuntimeError("recovered DDL task or acquired snapshot was not cleaned")
     after_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
     activation = validate_activation(inflight["expected_reuse"], before_logs, after_logs)
+    boundaries = [item.get("legacy_partition_boundary") for item in
+                  (comparison, after_dml) if item.get("difference", {}).get("passed") is None]
     return {"comparison": comparison, "post_dml": after_dml,
+            "physical_tuple_boundary": {"present": bool(boundaries),
+                                         "validated": bool(boundaries)
+                                         and all(item.get("validated") is True
+                                                 for item in boundaries),
+                                         "stages": boundaries},
             "matches": matches, "base_rows": base_rows.get("rows"),
+            "partition_routing_oracle": partition_routing,
             "task_count": task_count, "snapshot_count": snapshot_count,
             "activation_before": {key: len(value) for key, value in before_logs.items()},
             "activation_after": {key: len(value) for key, value in after_logs.items()},
@@ -471,10 +528,16 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
         restarted = restart_same_instance(args, base, binary, killed, binary_pin)
         recovered = wait_for_recovery(client, db, table, inflight, before_logs,
                                       base, args.timeout)
-        return {"status": "PASS", "partitioned": partitioned,
+        scenario_status = ("SCOPED_PASS" if
+                           recovered["physical_tuple_boundary"]["present"] else "PASS")
+        return {"status": scenario_status, "partitioned": partitioned,
                 "expected_reuse": expect_reuse,
                 "physical_source": "domain" if expect_reuse else "base",
-                "optimized": expect_reuse, "inflight": inflight,
+                "optimized": expect_reuse,
+                "physical_tuple_status": ("COVERAGE_BOUNDARY" if
+                    recovered["physical_tuple_boundary"]["present"] else "PASS"),
+                "physical_tuple_boundary": recovered["physical_tuple_boundary"],
+                "inflight": inflight,
                 "killed_process": asdict(killed), "restarted_process": asdict(restarted),
                 "recovered": recovered}
     finally:
@@ -586,7 +649,13 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
                              partitioned, expect_reuse))
         report["source_drop"] = run_source_drop_scenario(
             args, client, db, "recovery_source_drop")
-        report["status"] = "PASS"
+        scoped = any(item["status"] == "SCOPED_PASS" for item in report["scenarios"])
+        report["scope_summary"] = {
+            "full_physical_tuple_pass": not scoped,
+            "legacy_partition_boundary": scoped,
+            "public_match_dml_restart_and_cleanup_required": True,
+        }
+        report["status"] = "SCOPED_PASS" if scoped else "PASS"
     except CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", coverage_boundary=str(exc))
     except Exception as exc:
@@ -632,7 +701,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"status": report["status"], "output": str(args.output)}))
-    return {"PASS": 0, "FAIL": 2, "COVERAGE_BOUNDARY": 3}[report["status"]]
+    return {"PASS": 0, "SCOPED_PASS": 0,
+            "FAIL": 2, "COVERAGE_BOUNDARY": 3}[report["status"]]
 
 
 if __name__ == "__main__":
