@@ -16,6 +16,7 @@ import secrets
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -54,6 +55,53 @@ def rows(stdout: str) -> list[list[str]]:
     if not stdout:
         return []
     return [line.split("\t") for line in stdout.rstrip("\n").splitlines()]
+
+
+def tokenize_concurrency_sql() -> list[str]:
+    # Include input beyond the IK parser's 1000-character batch boundary.
+    texts = ["", "数", "中华人民共和国自然语言处理", "南京市长江大桥研究生命起源",
+             "OceanBase 数据库 123.45% Café café 🙂 日本語 한글",
+             "全文检索 分词器 tokenizer 索引稳定性 " * 90]
+    statements = []
+    for mode in ("smart", "max_word"):
+        for output in ("default", "all"):
+            options = json.dumps([{"output": output},
+                                  {"additional_args": [{"ik_mode": mode}]}])
+            for text in texts:
+                statements.append(
+                    "SET NAMES utf8mb4; SELECT TOKENIZE("
+                    f"CONVERT(UNHEX('{sql_hex(text)}') USING utf8mb4), 'ik', '{options}');")
+    return statements
+
+
+def tokenize_concurrency_probe(client: Client) -> dict[str, Any]:
+    statements = tokenize_concurrency_sql()
+    expected = [client.run(sql, check=False) for sql in statements]
+    # Serial results are an isolation oracle. Original frozen mysqltests provide
+    # the independent semantic oracle; candidate self-consistency cannot replace it.
+    if not all(result.get("ok") is True and len(result.get("rows", [])) == 1
+               and len(result["rows"][0]) == 1 for result in expected):
+        return {"passed": False, "reason": "serial TOKENIZE failed or returned an invalid shape"}
+
+    def run_session(worker: int) -> dict[str, Any]:
+        checked = 0
+        for repeat in range(2):
+            for offset in range(len(statements)):
+                index = (offset + worker) % len(statements)
+                actual = client.run(statements[index], check=False)
+                if actual.get("ok") is not True or actual.get("rows") != expected[index]["rows"]:
+                    return {"passed": False, "worker": worker, "case": index,
+                            "repeat": repeat, "checked": checked,
+                            "reason": "concurrent TOKENIZE differs from serial output"}
+                checked += 1
+        return {"passed": True, "worker": worker, "checked": checked}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        sessions = list(pool.map(run_session, range(4)))
+    return {"passed": all(session["passed"] for session in sessions),
+            "serial_cases": len(statements), "workers": 4, "repeats": 2,
+            "oracle": "serial isolation plus separate frozen semantic mysqltests",
+            "sessions": sessions}
 
 
 class Client:
@@ -1103,6 +1151,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         report["long_query_tokenization"] = fts_report["long_query_tokenization"]
         extended_ok = True
         if args.extended:
+            report["tokenize_concurrency"] = tokenize_concurrency_probe(client)
+            report["coverage"].append("concurrent_independent_ik_tokenizers")
             saved = read_parameters(client)
             report["extended_parameters_before"] = saved
             if saved.get("ok"):
@@ -1122,7 +1172,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                 report["spill"] = {"passed": False, "spill_observed": False,
                                    "reason": "original parameters could not be saved uniquely"}
             report["concurrent_fts"] = concurrent_fts_probe(client, db, args.timeout)
-            extended_ok = report["spill"]["passed"] and report["concurrent_fts"]["passed"]
+            extended_ok = report["spill"]["passed"] and report["concurrent_fts"]["passed"] \
+                and report["tokenize_concurrency"]["passed"]
             if report["spill"].get("spill_observed"):
                 report["gaps"].remove("low_memory_spill_not_forced")
             else:
