@@ -25,6 +25,10 @@ int   seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
 void  seekdb_cuvs_free(void* handle);
 int seekdb_cuvs_serialize(void* handle, const char* filename);
 void* seekdb_cuvs_deserialize(const char* filename, long n, long dim);
+/* OBCUVS03 graph-only snapshots are fixed to the bridge's L2Expanded metric. */
+int seekdb_cuvs_serialize_graph(void* handle, const char* filename);
+void* seekdb_cuvs_deserialize_graph(const char* filename, const float* base,
+                                    long n, long dim);
 #ifdef __cplusplus
 }
 #endif
