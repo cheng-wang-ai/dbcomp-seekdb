@@ -95,7 +95,8 @@ public:
       const uint64_t data_format_version,
       const int64_t task_status = share::ObDDLTaskStatus::PREPARE,
       const int64_t snapshot_version = 0,
-      const bool is_retryable_ddl = true);
+      const bool is_retryable_ddl = true,
+      const uint64_t build_source_table_id = OB_INVALID_ID);
   int init(const ObDDLTaskRecord &task_record);
   int update_column_checksum_calc_status(
       const common::ObTabletID &tablet_id,
@@ -152,13 +153,14 @@ private:
   bool is_create_partitioned_local_index();
   int serialize_and_update_message();
 private:
-  static const int64_t OB_INDEX_BUILD_TASK_VERSION = 1;
+  static const int64_t OB_INDEX_BUILD_TASK_VERSION = 2;
   using ObDDLTask::is_inited_;
   using ObDDLTask::task_status_;
   using ObDDLTask::object_id_;
   using ObDDLTask::schema_version_;
   using ObDDLTask::snapshot_version_;
   uint64_t &index_table_id_;
+  uint64_t build_source_table_id_;
   ObLocalManagementService *local_management_service_;
   bool is_sstable_complete_task_submitted_;
   int64_t sstable_complete_request_time_;

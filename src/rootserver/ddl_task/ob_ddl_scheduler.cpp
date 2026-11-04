@@ -17,6 +17,8 @@
 #define USING_LOG_PREFIX RS
 
 #include "ob_ddl_scheduler.h"
+#include "rootserver/ob_local_management_service.h"
+#include "rootserver/ddl_task/ob_ddl_task_util.h"
 #include "rootserver/ob_local_ddl_serial_call.h"
 #include "rootserver/ddl_task/ob_drop_fts_index_task.h"
 #include "rootserver/ddl_task/ob_drop_vec_index_task.h"
@@ -1030,7 +1032,8 @@ int ObDDLScheduler::create_ddl_task(const ObCreateDDLTaskParam &param,
                                             *param.allocator_,
                                             task_record,
                                             param.new_snapshot_version_,
-                                            param.ddl_need_retry_at_executor_))) {
+                                            param.ddl_need_retry_at_executor_,
+                                            param.build_source_table_id_))) {
         }
         break;
       case DDL_CREATE_FTS_INDEX:
@@ -1707,7 +1710,8 @@ int ObDDLScheduler::create_build_index_task(
     ObIAllocator &allocator,
     ObDDLTaskRecord &task_record,
     const int64_t snapshot_version,
-    const bool ddl_need_retry_at_executor)
+    const bool ddl_need_retry_at_executor,
+    const uint64_t build_source_table_id)
 {
   int ret = OB_SUCCESS;
   int64_t task_id = 0;
@@ -1736,7 +1740,8 @@ int ObDDLScheduler::create_build_index_task(
                                       data_format_version,
                                       task_status,
                                       snapshot_version,
-                                      !ddl_need_retry_at_executor))) {
+                                      !ddl_need_retry_at_executor,
+                                      build_source_table_id))) {
     } else if (OB_FAIL(index_task.set_trace_id(*ObCurTraceId::get_trace_id()))) {
     } else if (OB_FAIL(insert_task_record(proxy, index_task, allocator, task_record))) {
     }

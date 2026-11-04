@@ -3675,9 +3675,22 @@ int ObStaticEngineCG::generate_normal_tsc(ObLogTableScan &op, ObTableScanSpec &s
     } else {
       const uint64_t ddl_table_id = insert_table_item->ddl_table_id_;
       const schema::ObTableSchema *ddl_table_schema = nullptr;
+      const schema::ObTableSchema *source_table_schema = nullptr;
       if (OB_FAIL(schema_guard->get_table_schema(ddl_table_id, ddl_table_schema))) {
       } else if (OB_ISNULL(ddl_table_schema)) {
         ret = OB_ERR_UNEXPECTED;
+      } else if (ddl_table_schema->is_fts_doc_word_aux() && OB_FAIL(schema_guard->get_table_schema(
+                     op.get_table_id(), op.get_ref_table_id(), op.get_stmt(), source_table_schema))) {
+      } else if (ddl_table_schema->is_fts_doc_word_aux() && OB_ISNULL(source_table_schema)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (ddl_table_schema->is_fts_doc_word_aux() && source_table_schema->is_fts_index_aux()
+                 && ddl_table_schema->get_data_table_id() == source_table_schema->get_data_table_id()) {
+        // The source already stores word/frequency/length. Re-segmentation would
+        // treat each word as a document and corrupt those values.
+        spec.is_fts_ddl_ = false;
+        LOG_INFO("use FTS aux physical direct reorder",
+                 "source_table_id", source_table_schema->get_table_id(),
+                 "target_table_id", ddl_table_schema->get_table_id());
       } else if (ddl_table_schema->is_fts_index_aux() || ddl_table_schema->is_fts_doc_word_aux()) {
         spec.is_fts_ddl_ = true;
         spec.is_fts_index_aux_ = ddl_table_schema->is_fts_index_aux();

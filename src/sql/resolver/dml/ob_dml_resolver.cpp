@@ -61,6 +61,20 @@ namespace sql
 {
 namespace
 {
+bool is_fts_aux_reorder_source(const ObTableSchema &source, const ObTableSchema &target)
+{
+  static const char suffix[] = "_fts_doc_word";
+  const ObString &source_name = source.get_table_name_str();
+  const ObString &target_name = target.get_table_name_str();
+  const int64_t suffix_length = sizeof(suffix) - 1;
+  return source.is_fts_index_aux() && target.is_fts_doc_word_aux()
+      && source.get_data_table_id() == target.get_data_table_id()
+      && source.get_database_id() == target.get_database_id()
+      && target_name.length() == source_name.length() + suffix_length
+      && 0 == MEMCMP(target_name.ptr(), source_name.ptr(), source_name.length())
+      && 0 == MEMCMP(target_name.ptr() + source_name.length(), suffix, suffix_length);
+}
+
 FileTableFormat get_file_table_format(const ParseNode &table_node)
 {
   const ParseNode *function = table_node.num_child_ > 0 ? table_node.children_[0] : NULL;
@@ -4497,8 +4511,28 @@ int ObDMLResolver::resolve_base_or_alias_table_item_normal(const uint64_t databa
     }
 
     if (OB_SUCC(ret)) {
-      if (session_info_->get_ddl_info().is_ddl()) {
-        if (!tschema->is_storage_local_index_table()) {
+      bool physical_fts_source = false;
+      if (session_info_->get_ddl_info().is_ddl() && tschema->is_fts_index_aux()
+          && stmt->is_select_stmt() && nullptr != upper_insert_resolver_) {
+        ObDMLStmt *insert_stmt = upper_insert_resolver_->get_stmt();
+        const ObTableSchema *target_schema = nullptr;
+        if (OB_ISNULL(insert_stmt) || insert_stmt->get_table_items().empty()) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_FAIL(schema_checker_->get_table_schema(
+                       insert_stmt->get_table_item(0)->ddl_table_id_, target_schema))) {
+        } else if (OB_ISNULL(target_schema)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (is_fts_aux_reorder_source(*tschema, *target_schema)) {
+          if (!tschema->can_read_index()) {
+            ret = OB_SCHEMA_EAGAIN;
+          } else {
+            physical_fts_source = true;
+          }
+        }
+      }
+      if (OB_FAIL(ret)) {
+      } else if (session_info_->get_ddl_info().is_ddl()) {
+        if (!tschema->is_storage_local_index_table() || physical_fts_source) {
           item->ref_id_ = tschema->get_table_id();
           item->table_id_ = generate_table_id();
           item->is_system_table_ = tschema->is_sys_table();
@@ -13157,12 +13191,23 @@ int ObDMLResolver::check_domain_id_need_column_ref_expr(ObDMLStmt &stmt, ObSchem
     } else if (session_info_->get_ddl_info().is_ddl()) {
       ObDMLStmt *insert_stmt = upper_insert_resolver_->get_stmt();
       const share::schema::ObTableSchema *ddl_table_schema = nullptr;
+      const share::schema::ObTableSchema *source_table_schema = nullptr;
       if (OB_ISNULL(insert_stmt) || OB_UNLIKELY(insert_stmt->get_table_items().count() <= 0)) {
         ret = OB_ERR_UNEXPECTED;
       } else if (OB_FAIL(schema_checker_->get_table_schema(
               insert_stmt->get_table_item(0)->ddl_table_id_, ddl_table_schema))) {
       } else if (OB_ISNULL(ddl_table_schema)) {
         ret = OB_ERR_UNEXPECTED;
+      } else if (ddl_table_schema->is_fts_doc_word_aux()
+                 && col_schema->get_table_id() != ddl_table_schema->get_data_table_id()
+                 && OB_FAIL(schema_checker_->get_table_schema(col_schema->get_table_id(), source_table_schema))) {
+      } else if (ddl_table_schema->is_fts_doc_word_aux()
+                 && col_schema->get_table_id() != ddl_table_schema->get_data_table_id()
+                 && OB_ISNULL(source_table_schema)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (nullptr != source_table_schema && is_fts_aux_reorder_source(*source_table_schema, *ddl_table_schema)) {
+        // Domain aux fields are already physical values, despite their FTS flags.
+        need_column_ref_expr = true;
       } else if (ObDomainIdUtils::check_table_need_column_ref_in_ddl(ddl_table_schema, col_schema)) {
         need_column_ref_expr = false;
       }

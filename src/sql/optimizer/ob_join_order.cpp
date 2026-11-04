@@ -46,6 +46,36 @@ class QueryRangeInfo;
 
 ERRSIM_POINT_DEF(EN_FORCE_INDEX_MERGE_PLAN, "Force to use index merge if it is possible");
 
+static int check_fts_readable_pair_for_match(ObSqlSchemaGuard &schema_guard,
+                                            const ObTableSchema &base_schema,
+                                            const ObTableSchema &domain_schema,
+                                            bool &ready)
+{
+  int ret = OB_SUCCESS;
+  ready = false;
+  ObSEArray<ObAuxTableMetaInfo, 4> index_infos;
+  ObSqlString expected_name;
+  if (!domain_schema.can_read_index() || !domain_schema.is_index_visible()) {
+  } else if (OB_FAIL(expected_name.append(domain_schema.get_table_name_str()))) {
+  } else if (OB_FAIL(expected_name.append("_fts_doc_word"))) {
+  } else if (OB_FAIL(base_schema.get_simple_index_infos(index_infos))) {
+  } else {
+    for (int64_t i = 0; OB_SUCC(ret) && !ready && i < index_infos.count(); ++i) {
+      const ObTableSchema *docword_schema = nullptr;
+      if (!share::schema::is_fts_doc_word_aux(index_infos.at(i).index_type_)) {
+      } else if (OB_FAIL(schema_guard.get_table_schema(index_infos.at(i).table_id_, docword_schema))) {
+      } else if (OB_ISNULL(docword_schema)) {
+        ret = OB_SCHEMA_EAGAIN;
+      } else if (docword_schema->get_table_name_str() == expected_name.string()
+                 && docword_schema->get_data_table_id() == base_schema.get_table_id()
+                 && docword_schema->get_database_id() == domain_schema.get_database_id()) {
+        ready = docword_schema->can_read_index() && docword_schema->is_index_visible();
+      }
+    }
+  }
+  return ret;
+}
+
 ObJoinOrder::~ObJoinOrder()
 {
 
@@ -16255,6 +16285,7 @@ int ObJoinOrder::get_matched_inv_index_tid(ObMatchFunRawExpr *match_expr,
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count() && !found_matched_index; ++i) {
       const ObTableSchema *inv_idx_schema = nullptr;
+        bool pair_ready = false;
       const ObAuxTableMetaInfo &index_info = index_infos.at(i);
       if (!share::schema::is_fts_index_aux(index_info.index_type_)) {
         // skip
@@ -16265,7 +16296,9 @@ int ObJoinOrder::get_matched_inv_index_tid(ObMatchFunRawExpr *match_expr,
                                                                              table_schema,
                                                                              inv_idx_schema,
                                                                              found_matched_index))) {
-      } else if (found_matched_index && inv_idx_schema->can_read_index() && inv_idx_schema->is_index_visible()) {
+      } else if (found_matched_index && OB_FAIL(check_fts_readable_pair_for_match(
+                       *schema_guard, *table_schema, *inv_idx_schema, pair_ready))) {
+        } else if (found_matched_index && pair_ready) {
         inv_idx_tid = index_info.table_id_;
       } else {
         found_matched_index = false;
@@ -16308,6 +16341,7 @@ int ObJoinOrder::get_matched_inv_index_tids(ObMatchFunRawExpr *match_expr,
       }
       for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count() && !found_matched_index; ++i) {
         const ObTableSchema *inv_idx_schema = nullptr;
+        bool pair_ready = false;
         const ObAuxTableMetaInfo &index_info = index_infos.at(i);
         if (!share::schema::is_fts_index_aux(index_info.index_type_)) {
           // skip
@@ -16318,7 +16352,9 @@ int ObJoinOrder::get_matched_inv_index_tids(ObMatchFunRawExpr *match_expr,
                                                                                table_schema,
                                                                                inv_idx_schema,
                                                                                found_matched_index))) {
-        } else if (found_matched_index && inv_idx_schema->can_read_index() && inv_idx_schema->is_index_visible()) {
+        } else if (found_matched_index && OB_FAIL(check_fts_readable_pair_for_match(
+                       *schema_guard, *table_schema, *inv_idx_schema, pair_ready))) {
+        } else if (found_matched_index && pair_ready) {
           if (OB_FAIL(inv_idx_tids.push_back(index_info.table_id_))) {
           }
         } else {

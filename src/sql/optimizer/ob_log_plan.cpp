@@ -12297,7 +12297,7 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
   } else {
     bool found_fwd_idx = false;
     const ObString &inv_idx_name = inv_idx_schema->get_table_name_str();
-    for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count(); ++i) {
+    for (int64_t i = 0; OB_SUCC(ret) && !found_fwd_idx && i < index_infos.count(); ++i) {
       const ObAuxTableMetaInfo &index_info = index_infos.at(i);
       if (!share::schema::is_fts_doc_word_aux(index_info.index_type_)) {
         // skip
@@ -12318,6 +12318,13 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
           fwd_idx_tid = fwd_idx_schema->get_table_id();
         }
       }
+    }
+    if (OB_SUCC(ret) && (!found_fwd_idx || nullptr == fwd_idx_schema
+                        || !inv_idx_schema->can_read_index() || !inv_idx_schema->is_index_visible()
+                        || !fwd_idx_schema->can_read_index() || !fwd_idx_schema->is_index_visible()
+                        || fwd_idx_schema->get_data_table_id() != ref_table_id
+                        || fwd_idx_schema->get_database_id() != inv_idx_schema->get_database_id())) {
+      ret = OB_SCHEMA_EAGAIN;
     }
   }
   if (OB_SUCC(ret)) {

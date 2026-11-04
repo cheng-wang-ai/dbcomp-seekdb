@@ -299,6 +299,8 @@ public:
   bool ddl_need_retry_at_executor_;
   bool is_pre_split_;
   int64_t new_snapshot_version_;  // fts rowkey doc or vec rowkey vid index build snapshot version or fork_snapshot_version
+  // Physical backfill source; logical schema/transaction ownership stays with src_table_schema_.
+  uint64_t build_source_table_id_;
 };
 
 class ObDDLTaskRecordOperator final
