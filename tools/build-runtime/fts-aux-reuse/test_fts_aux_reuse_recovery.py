@@ -55,7 +55,7 @@ class RecoveryProbeTests(unittest.TestCase):
 
         client = Client()
         recovery.create_recovery_table(client, "owned_db", "docs", False)
-        self.assertEqual(81, len(client.sql))
+        self.assertEqual(321, len(client.sql))
         first_insert = client.sql[1]
         self.assertIn(recovery.probe.utf8(
             "recovery repeat repeat database OceanBase restartupdateseedq row 1 sentinel"),
@@ -64,7 +64,7 @@ class RecoveryProbeTests(unittest.TestCase):
             "recovery repeat repeat database OceanBase restartdeleteq row 2 sentinel"),
             first_insert)
         self.assertIn("(250,", first_insert)
-        self.assertIn("(20000,", client.sql[-1])
+        self.assertIn("(80000,", client.sql[-1])
 
     def test_partition_routing_oracle_requires_filtered_match_and_explain(self):
         class Client:
@@ -207,13 +207,20 @@ class RecoveryProbeTests(unittest.TestCase):
         inflight = {"pair": {"domain_id": "10", "docword_id": "11"}}
         progress = {}
         args = SimpleNamespace(timeout=5, port=2881)
+        events = []
+        def killed(*_args):
+            events.append("kill")
+            return proof
+        def stopped_logs(*_args):
+            self.assertEqual(["kill"], events)
+            events.append("read_logs")
+            return {"source": [], "reorder": []}
         with mock.patch.object(recovery, "create_recovery_table"), \
              mock.patch.object(recovery, "wait_for_inflight", return_value=inflight), \
-             mock.patch.object(recovery, "activation_lines",
-                               return_value={"source": [], "reorder": []}), \
+             mock.patch.object(recovery, "activation_lines", side_effect=stopped_logs), \
              mock.patch.object(recovery, "assert_copy_window"), \
              mock.patch.object(recovery, "inspect_owned_process", return_value=proof), \
-             mock.patch.object(recovery, "kill_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "kill_owned_process", side_effect=killed), \
              mock.patch.object(recovery, "capture_recovery_log_cursor",
                                return_value={"inode": 1, "offset": 0}), \
              mock.patch.object(recovery, "restart_same_instance",
@@ -224,6 +231,7 @@ class RecoveryProbeTests(unittest.TestCase):
                     args, Client(), Path("/tmp/instance"), Path("/bin/seekdb"), pin,
                     "db", "docs", False, True, out=progress)
         self.assertEqual("FAIL", progress["status"])
+        self.assertEqual(["kill", "read_logs"], events)
         self.assertEqual("restart", progress["failed_stage"])
         self.assertEqual(inflight, progress["inflight"])
         self.assertEqual(42, progress["killed_process"]["pid"])

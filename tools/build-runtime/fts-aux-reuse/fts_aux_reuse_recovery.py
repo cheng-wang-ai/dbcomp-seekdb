@@ -366,7 +366,8 @@ def create_recovery_table(client: Any, db: str, table: str, partitioned: bool) -
     suffix = " PARTITION BY HASH(id) PARTITIONS 4" if partitioned else ""
     client.run(f"CREATE TABLE {probe.ident(db)}.{probe.ident(table)}"
                f"(id BIGINT PRIMARY KEY,body LONGTEXT){suffix}")
-    for start in range(1, 20001, 250):
+    # This owned diagnostic corpus keeps the persisted copy window observable.
+    for start in range(1, 80001, 250):
         rows = []
         for row_id in range(start, start + 250):
             body = ("recovery repeat repeat database OceanBase "
@@ -779,8 +780,6 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
         inflight = wait_for_inflight(client, db, table, ddl, args.timeout, expect_reuse)
         result["inflight"] = inflight
         pair = inflight["pair"]
-        before_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
-        result["activation_before"] = {key: len(value) for key, value in before_logs.items()}
         def reprove() -> ProcessProof:
             assert_copy_window(client, inflight)
             return inspect_owned_process(base, binary, args.port, binary_pin=binary_pin)
@@ -791,6 +790,10 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
         killed = kill_owned_process(first,
             reprove)
         result["killed_process"] = asdict(killed)
+        # Inspect the stopped process's immutable logs outside the kill window.
+        result["stage"] = "read_pre_crash_activation"
+        before_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
+        result["activation_before"] = {key: len(value) for key, value in before_logs.items()}
         result["stage"] = "capture_restart_log_cursor"
         restart_log_cursor = capture_recovery_log_cursor(base)
         result["restart_log_cursor"] = restart_log_cursor
