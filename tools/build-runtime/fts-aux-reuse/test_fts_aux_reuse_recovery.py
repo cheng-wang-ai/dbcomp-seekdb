@@ -45,6 +45,27 @@ def make_proc_fixture(root: Path, *, pid: int = 42, port: int = 2881):
 
 
 class RecoveryProbeTests(unittest.TestCase):
+    def test_recovery_seed_sql_preserves_special_rows_and_batch_extent(self):
+        class Client:
+            def __init__(self):
+                self.sql = []
+            def run(self, sql, check=True):
+                self.sql.append(sql)
+                return {"ok": True, "rows": []}
+
+        client = Client()
+        recovery.create_recovery_table(client, "owned_db", "docs", False)
+        self.assertEqual(81, len(client.sql))
+        first_insert = client.sql[1]
+        self.assertIn(recovery.probe.utf8(
+            "recovery repeat database OceanBase restartupdateseedq row 1 sentinel"),
+            first_insert)
+        self.assertIn(recovery.probe.utf8(
+            "recovery repeat database OceanBase restartdeleteq row 2 sentinel"),
+            first_insert)
+        self.assertIn("(250,", first_insert)
+        self.assertIn("(20000,", client.sql[-1])
+
     def test_partition_routing_oracle_requires_filtered_match_and_explain(self):
         class Client:
             def __init__(self, fail_delete=False):

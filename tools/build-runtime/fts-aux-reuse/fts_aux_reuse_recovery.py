@@ -336,12 +336,14 @@ def create_recovery_table(client: Any, db: str, table: str, partitioned: bool) -
     client.run(f"CREATE TABLE {probe.ident(db)}.{probe.ident(table)}"
                f"(id BIGINT PRIMARY KEY,body LONGTEXT){suffix}")
     for start in range(1, 20001, 250):
-        values = ",".join(
-            f"({row_id},{probe.utf8('recovery repeat database OceanBase '
-                + ('restartupdateseedq ' if row_id == 1 else '')
-                + ('restartdeleteq ' if row_id == 2 else '')
-                + f'row {row_id} sentinel')})"
-            for row_id in range(start, start + 250))
+        rows = []
+        for row_id in range(start, start + 250):
+            body = ("recovery repeat database OceanBase "
+                    + ("restartupdateseedq " if row_id == 1 else "")
+                    + ("restartdeleteq " if row_id == 2 else "")
+                    + f"row {row_id} sentinel")
+            rows.append(f"({row_id},{probe.utf8(body)})")
+        values = ",".join(rows)
         client.run(f"INSERT INTO {probe.ident(db)}.{probe.ident(table)} VALUES {values}")
 
 
