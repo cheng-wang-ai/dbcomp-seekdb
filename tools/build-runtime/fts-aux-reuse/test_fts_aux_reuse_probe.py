@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+import unittest
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+
+MODULE_PATH = Path(__file__).with_name("fts_aux_reuse_probe.py")
+SPEC = importlib.util.spec_from_file_location("fts_aux_reuse_probe", MODULE_PATH)
+assert SPEC is not None and SPEC.loader is not None
+probe = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = probe
+SPEC.loader.exec_module(probe)
+
+
+class FakeClient:
+    def __init__(self, scripted: list[dict[str, Any]]) -> None:
+        self.scripted = list(scripted)
+        self.sql: list[str] = []
+
+    def run(self, sql: str, *, check: bool = True) -> dict[str, Any]:
+        self.sql.append(sql)
+        if not self.scripted:
+            raise AssertionError(f"unexpected SQL: {sql}")
+        return self.scripted.pop(0)
+
+
+class CounterComparisonTest(unittest.TestCase):
+    def test_exact_equal_multiset_passes(self) -> None:
+        left = Counter({("AA", "01", 2, 4): 2, ("BB", "02", 1, 4): 1})
+        result = probe.compare_counters(left, left.copy())
+        self.assertTrue(result["passed"])
+        self.assertEqual(3, result["domain_rows"])
+
+    def test_duplicate_multiplicity_is_not_lost_like_a_set(self) -> None:
+        row = ("AA", "01", 2, 4)
+        result = probe.compare_counters(Counter({row: 2}), Counter({row: 1}))
+        self.assertFalse(result["passed"])
+        self.assertEqual(1, result["domain_minus_docword_count"])
+        self.assertEqual(1, result["domain_minus_docword_sample"][0]["multiplicity"])
+
+    def test_bidirectional_difference(self) -> None:
+        a = ("AA", "01", 1, 1)
+        b = ("BB", "02", 1, 1)
+        result = probe.compare_counters(Counter({a: 1}), Counter({b: 1}))
+        self.assertEqual(1, result["domain_minus_docword_count"])
+        self.assertEqual(1, result["docword_minus_domain_count"])
+
+    def test_probe_content_gate_rejects_vacuous_empty_equality(self) -> None:
+        result = probe.validate_seed_multiset(Counter())
+        self.assertFalse(result["passed"])
+        self.assertTrue(result["empty_unexpected"])
+
+    def test_probe_content_gate_requires_positive_counts_and_repeat(self) -> None:
+        degenerate = Counter({("AA", "01", 1, 4): 1, ("BB", "02", 0, 0): 1})
+        result = probe.validate_seed_multiset(degenerate)
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["repeated_frequency_observed"])
+        self.assertEqual(1, len(result["nonpositive_count_or_length"]))
+
+    def test_probe_content_gate_accepts_nonempty_repeated_seed_shape(self) -> None:
+        result = probe.validate_seed_multiset(Counter({("AA", "01", 2, 4): 1}))
+        self.assertTrue(result["passed"])
+
+
+class CatalogAndReadGateTest(unittest.TestCase):
+    def test_pair_is_resolved_from_base_and_sibling_identity(self) -> None:
+        client = FakeClient([{"ok": True, "rows": [["100", "101", "fti_fts_index", "2",
+                                                      "102", "fti_fts_index_fts_doc_word", "2"]]}])
+        pair = probe.locate_aux_pair(client, "fts_aux_reuse_probe_0123456789abcdef", "docs")
+        self.assertEqual("101", pair.domain_id)
+        self.assertIn("d.data_table_id=b.table_id", client.sql[0])
+        self.assertNotIn("table_id=101", client.sql[0])
+
+    def test_wrong_sibling_name_fails_closed(self) -> None:
+        client = FakeClient([{"ok": True, "rows": [["100", "101", "domain", "2",
+                                                      "102", "unrelated", "2"]]}])
+        with self.assertRaises(probe.CoverageBoundary):
+            probe.locate_aux_pair(client, "fts_aux_reuse_probe_0123456789abcdef", "docs")
+
+    def test_ambiguous_generated_columns_fail_closed(self) -> None:
+        pair = probe.AuxPair("100", "101", "domain", "2", "102", "domain_fts_doc_word", "2")
+        rows = [["__doc_id_1"], ["__doc_id_2"], ["__word_segment_1"],
+                ["__word_count_1"], ["__doc_length_1"]]
+        with self.assertRaises(probe.CoverageBoundary):
+            probe.locate_generated_columns(FakeClient([{"ok": True, "rows": rows}]), pair)
+
+    def test_hidden_aux_permission_failure_is_coverage_boundary(self) -> None:
+        columns = {"word": "__word_segment_1", "doc_id": "__doc_id_1",
+                   "word_count": "__word_count_1", "doc_length": "__doc_length_1"}
+        with self.assertRaises(probe.CoverageBoundary):
+            probe.read_aux_multiset(FakeClient([{"ok": False, "error": {"code": 1142}}]),
+                                    "fts_aux_reuse_probe_0123456789abcdef", "domain", columns)
+
+    def test_aux_rows_preserve_duplicate_multiplicity(self) -> None:
+        columns = {"word": "__word_segment_1", "doc_id": "__doc_id_1",
+                   "word_count": "__word_count_1", "doc_length": "__doc_length_1"}
+        rows = [["AA", "01", "2", "4"], ["AA", "01", "2", "4"]]
+        client = FakeClient([{"ok": True, "rows": rows}])
+        result = probe.read_aux_multiset(client, "fts_aux_reuse_probe_0123456789abcdef",
+                                         "domain", columns)
+        self.assertEqual(2, result[("AA", "01", 2, 4)])
+        self.assertIn("ob_enable_index_direct_select=ON", client.sql[0])
+
+    def test_compare_pair_rejects_two_equal_empty_aux_tables(self) -> None:
+        pair = {"ok": True, "rows": [["100", "101", "domain", "2",
+                                       "102", "domain_fts_doc_word", "2"]]}
+        columns = {"ok": True, "rows": [["__doc_id_1"], ["__doc_length_1"],
+                                          ["__word_count_1"], ["__word_segment_1"]]}
+        client = FakeClient([pair, columns, {"ok": True, "rows": []},
+                             {"ok": True, "rows": []}])
+        result = probe.compare_pair(client, "fts_aux_reuse_probe_0123456789abcdef", "docs")
+        self.assertFalse(result["difference"]["passed"])
+        self.assertTrue(result["domain_content_gate"]["empty_unexpected"])
+        self.assertTrue(result["docword_content_gate"]["empty_unexpected"])
+
+
+class HalfReadyGateTest(unittest.TestCase):
+    class Process:
+        def __init__(self) -> None:
+            self.done = False
+            self.returncode = 0
+
+        def poll(self) -> int | None:
+            return 0 if self.done else None
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            self.done = True
+            return "", ""
+
+    class Client:
+        def __init__(self, explain_ok: bool, match_ok: bool,
+                     after_docword_status: str = "1",
+                     fail_dml_prefix: str | None = None) -> None:
+            self.process = HalfReadyGateTest.Process()
+            self.explain_ok = explain_ok
+            self.match_ok = match_ok
+            self.after_docword_status = after_docword_status
+            self.fail_dml_prefix = fail_dml_prefix
+            self.catalog_reads = 0
+
+        def start(self, sql: str) -> Any:
+            return self.process
+
+        def run(self, sql: str, *, check: bool = True) -> dict[str, Any]:
+            if "SELECT i.index_type" in sql:
+                self.catalog_reads += 1
+                if self.catalog_reads == 2:
+                    self.process.done = True
+                docword_status = ("1" if self.catalog_reads == 1
+                                  else self.after_docword_status)
+                return {"ok": True, "rows": [["13", "2", "domain"],
+                                               ["14", docword_status,
+                                                "domain_fts_doc_word"]]}
+            if sql.startswith("EXPLAIN"):
+                return {"ok": self.explain_ok, "rows": []}
+            if sql.startswith(("INSERT", "UPDATE", "DELETE")):
+                return {"ok": not (self.fail_dml_prefix
+                                    and sql.startswith(self.fail_dml_prefix)), "rows": []}
+            return {"ok": self.match_ok, "rows": []}
+
+    def test_rejected_explain_and_match_pass_stable_half_ready_gate(self) -> None:
+        gate, ddl = probe.half_ready_gate_probe(self.Client(False, False),
+                                                "fts_aux_reuse_probe_0123456789abcdef",
+                                                "docs", "ik", "", 1)
+        self.assertTrue(ddl["ok"])
+        self.assertTrue(gate["observed"])
+        self.assertTrue(gate["passed"])
+        self.assertTrue(gate["build_dml_overlap"]["observed_overlap"])
+        self.assertEqual(2, len(gate["build_dml_overlap"]["before_catalog_rows"]))
+        self.assertEqual(2, len(gate["build_dml_overlap"]["after_catalog_rows"]))
+
+    def test_successful_match_fails_stable_half_ready_gate(self) -> None:
+        gate, _ = probe.half_ready_gate_probe(self.Client(False, True),
+                                              "fts_aux_reuse_probe_0123456789abcdef",
+                                              "docs", "ik", "", 1)
+        self.assertTrue(gate["observed"])
+        self.assertFalse(gate["passed"])
+
+    def test_dml_finishing_after_window_is_coverage_boundary(self) -> None:
+        gate, _ = probe.half_ready_gate_probe(self.Client(False, False, "2"),
+                                              "fts_aux_reuse_probe_0123456789abcdef",
+                                              "docs", "ik", "", 1)
+        self.assertFalse(gate["build_dml_overlap"]["observed_overlap"])
+        self.assertIn("stable half-ready", gate["coverage_boundary"])
+        self.assertEqual("COVERAGE_BOUNDARY",
+                         probe.determine_status(True, True, True, gate))
+
+    def test_dml_failure_in_observed_window_is_fail_not_coverage(self) -> None:
+        gate, _ = probe.half_ready_gate_probe(
+            self.Client(False, False, fail_dml_prefix="UPDATE"),
+            "fts_aux_reuse_probe_0123456789abcdef", "docs", "ik", "", 1)
+        self.assertTrue(gate["observed"])
+        self.assertTrue(gate["build_dml_failed"])
+        status = probe.determine_status(True, True, True, gate)
+        self.assertEqual("FAIL", status)
+
+
+class PhaseDmlTest(unittest.TestCase):
+    DB = "fts_aux_reuse_probe_0123456789abcdef"
+
+    class RecordingClient:
+        def __init__(self) -> None:
+            self.sql: list[str] = []
+
+        def run(self, sql: str, *, check: bool = True) -> dict[str, Any]:
+            self.sql.append(sql)
+            return {"ok": True, "rows": []}
+
+    def test_two_phases_use_distinct_owned_insert_and_existing_seed_delete_ids(self) -> None:
+        client = self.RecordingClient()
+        during = probe.run_phase_dml(client, self.DB, "docs", "during_build")
+        post = probe.run_phase_dml(client, self.DB, "docs", "post_build")
+        self.assertTrue(during["all_ok"])
+        self.assertTrue(post["all_ok"])
+        self.assertEqual("during_build", during["phase"])
+        self.assertEqual("post_build", post["phase"])
+
+        inserts = [sql for sql in client.sql if sql.startswith("INSERT")]
+        deletes = [sql for sql in client.sql if sql.startswith("DELETE")]
+        updates = [sql for sql in client.sql if sql.startswith("UPDATE")]
+        insert_ids = [int(re.search(r"VALUES \(([0-9]+),", sql).group(1)) for sql in inserts]
+        delete_ids = [int(re.search(r"WHERE id=([0-9]+)$", sql).group(1)) for sql in deletes]
+        update_ids = [int(re.search(r"WHERE id=([0-9]+)$", sql).group(1)) for sql in updates]
+        update_bodies = [sql.split(" SET body=", 1)[1].split(" WHERE id=", 1)[0]
+                         for sql in updates]
+
+        self.assertEqual({101, 201}, set(insert_ids))
+        self.assertEqual(2, len(set(insert_ids)))
+        self.assertEqual({2, 5}, set(delete_ids))
+        self.assertTrue(set(delete_ids).issubset({row_id for row_id, _ in probe.CORPUS}))
+        self.assertEqual({1, 7}, set(update_ids))
+        self.assertEqual(2, len(set(update_bodies)), "phase-specific UPDATE bodies must differ")
+
+    def test_unknown_phase_is_rejected_before_sql(self) -> None:
+        with self.assertRaises(ValueError):
+            probe.phase_dml_sql(self.DB, "docs", "again")
+
+    def test_all_six_phase_action_sentinels_are_distinct_ascii_tokens(self) -> None:
+        tokens = [token for phase in ("during_build", "post_build")
+                  for token in probe.phase_mutation_spec(phase)["tokens"].values()]
+        self.assertEqual(6, len(set(tokens)))
+        self.assertTrue(all(re.fullmatch(r"[a-z]+", token) for token in tokens))
+
+    def test_equal_but_stale_aux_is_rejected_by_independent_mutation_oracle(self) -> None:
+        equal_aux = Counter({("AA", "01", 2, 4): 1})
+        self.assertTrue(probe.compare_counters(equal_aux, equal_aux.copy())["passed"])
+        spec = probe.phase_mutation_spec("post_build")
+        expected_base = sorted([
+            [str(spec["insert_id"]), probe.sql_hex(spec["insert_body"])],
+            [str(spec["update_id"]), probe.sql_hex(spec["update_body"])],
+        ], key=lambda row: int(row[0]))
+        # Base DML is correct, but both equal aux tables are stale: MATCH cannot
+        # see insert/update sentinels. Delete's expected empty result still passes.
+        client = FakeClient([{"ok": True, "rows": expected_base},
+                             {"ok": True, "rows": []},
+                             {"ok": True, "rows": []},
+                             {"ok": True, "rows": []}])
+        oracle = probe.verify_phase_mutations(client, self.DB, "docs", "post_build")
+        self.assertTrue(oracle["base_rows"]["passed"])
+        self.assertFalse(oracle["match"]["insert"]["passed"])
+        self.assertFalse(oracle["match"]["update"]["passed"])
+        self.assertFalse(oracle["passed"])
+        passing_gate = {"observed": True, "passed": True, "build_dml_failed": False,
+                        "build_dml_overlap": {"observed_overlap": True}}
+        self.assertEqual("FAIL", probe.determine_status(True, True, oracle["passed"],
+                                                        passing_gate))
+
+
+class OwnershipCleanupTest(unittest.TestCase):
+    DB = "fts_aux_reuse_probe_0123456789abcdef"
+
+    def test_marker_mismatch_never_drops_database(self) -> None:
+        client = FakeClient([{"ok": True, "rows": [["someone-else"]]}])
+        result = probe.cleanup_owned(client, self.DB, "ours")
+        self.assertFalse(result["dropped"])
+        self.assertEqual(1, len(client.sql))
+        self.assertNotIn("DROP DATABASE", client.sql[0])
+
+    def test_matching_marker_allows_exact_owned_drop(self) -> None:
+        client = FakeClient([{"ok": True, "rows": [["ours"]]}, {"ok": True, "rows": []}])
+        result = probe.cleanup_owned(client, self.DB, "ours")
+        self.assertTrue(result["dropped"])
+        self.assertEqual(f"DROP DATABASE `{self.DB}`", client.sql[1])
+
+    def test_unsafe_database_name_never_queries_or_drops(self) -> None:
+        client = FakeClient([])
+        result = probe.cleanup_owned(client, "production", "ours")
+        self.assertFalse(result["dropped"])
+        self.assertEqual([], client.sql)
+
+    def test_cleanup_exception_is_recorded_and_forces_fail(self) -> None:
+        class RaisingClient:
+            def run(self, sql: str, *, check: bool = True) -> dict[str, Any]:
+                raise RuntimeError("catalog unavailable")
+
+        report = {"status": "PASS"}
+        probe.finalize_cleanup(report, RaisingClient(), self.DB, "ours", True)
+        self.assertEqual("FAIL", report["status"])
+        self.assertEqual("PASS", report["prior_status"])
+        self.assertFalse(report["cleanup"]["dropped"])
+        self.assertEqual("cleanup raised", report["cleanup"]["reason"])
+
+    def test_cleanup_false_forces_fail_from_pass_or_coverage_and_preserves_status(self) -> None:
+        for status in ("PASS", "COVERAGE_BOUNDARY"):
+            with self.subTest(status=status):
+                client = FakeClient([{"ok": True, "rows": [["someone-else"]]}])
+                report = {"status": status}
+                probe.finalize_cleanup(report, client, self.DB, "ours", True)
+                self.assertEqual("FAIL", report["status"])
+                self.assertEqual(status, report["prior_status"])
+                self.assertFalse(report["cleanup"]["dropped"])
+
+
+if __name__ == "__main__":
+    unittest.main()

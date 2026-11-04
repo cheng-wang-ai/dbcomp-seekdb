@@ -35,6 +35,11 @@ on:
         required: true
         default: false
         type: boolean
+      check_fts_aux_reuse:
+        description: Run strict physical FTS aux reuse correctness probes after timing
+        required: false
+        default: false
+        type: boolean
       fts_diagnostics:
         description: FTS diagnostic protocol
         required: true
@@ -66,6 +71,7 @@ jobs:
           PROFILE_FTS: ${{ inputs.profile_fts && '1' || '0' }}
           FTS_PROFILE_PHASE: ${{ inputs.fts_profile_phase }}
           FTS_DIAGNOSTICS: ${{ inputs.fts_diagnostics }}
+          CHECK_FTS_AUX_REUSE: ${{ inputs.check_fts_aux_reuse && '1' || '0' }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
@@ -76,6 +82,10 @@ jobs:
           echo "CCACHE_COMPRESSLEVEL=1" >> "$GITHUB_ENV"
           if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
             echo "source_ref must be an exact 40-character commit" >&2
+            exit 2
+          fi
+          if [[ "$CHECK_FTS_AUX_REUSE" == "1" && ( "$RUN_FTS" != "1" || "$PROFILE_FTS" != "0" || -n "$CANDIDATE_REF" || "$FTS_DIAGNOSTICS" != "normal" ) ]]; then
+            echo "aux reuse probes require source-only normal FTS correctness without profiling" >&2
             exit 2
           fi
           if [[ -n "$CANDIDATE_REF" && ! "$CANDIDATE_REF" =~ ^[0-9a-f]{40}$ ]]; then
@@ -420,6 +430,7 @@ jobs:
           RUN_FTS_CORRECTNESS: ${{ inputs.run_fts && !inputs.profile_fts && '1' || '0' }}
           FTS_DIAGNOSTICS_MODE: ${{ inputs.fts_diagnostics }}
           FTS_CORRECTNESS_LABEL: base-before
+          CHECK_FTS_AUX_REUSE: ${{ inputs.check_fts_aux_reuse && '1' || '0' }}
           DIAGNOSTIC_PHASE: fts
         run: >-
           bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"

@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("fts_aux_reuse_recovery", HERE / "fts_aux_reuse_recovery.py")
+assert SPEC is not None and SPEC.loader is not None
+recovery = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = recovery
+SPEC.loader.exec_module(recovery)
+
+
+def make_proc_fixture(root: Path, *, pid: int = 42, port: int = 2881):
+    runner = root / "runner"
+    base = runner / "seekdb-direct-runtime" / "fts-instance"
+    base.mkdir(parents=True)
+    binary = root / "seekdb"
+    binary.write_bytes(b"fixture-binary")
+    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
+    (base / ".sdb-instance").write_text(
+        f"seekdb-instance-v1\n{binary.resolve()}\n", encoding="utf-8")
+    (base / "run").mkdir()
+    (base / "run" / "seekdb.pid").write_text(str(pid), encoding="utf-8")
+    proc_root = root / "proc"
+    proc = proc_root / str(pid)
+    proc.mkdir(parents=True)
+    (proc / "exe").symlink_to(binary)
+    (proc / "cwd").symlink_to(base)
+    (proc / "cmdline").write_bytes(
+        f"{binary}\0--base-dir={base.resolve()}\0--port={port}\0".encode())
+    fields = ["S"] + ["0"] * 18 + ["777"] + ["0"] * 20
+    (proc / "stat").write_text(f"{pid} (seekdb fixture) {' '.join(fields)}\n", encoding="utf-8")
+    return runner, base, binary, proc_root
+
+
+class RecoveryProbeTests(unittest.TestCase):
+    def test_snapshot_evidence_requires_exact_child_scn_and_both_tablet_sets(self):
+        tasks = [["7", "100", "202", "9000", "3", "6"]]
+        mappings = [["11", "201"], ["12", "201"], ["21", "202"]]
+        complete = [["1", "9000", "88", "11"], ["1", "9000", "88", "12"],
+                    ["1", "9000", "88", "21"]]
+        self.assertEqual(complete, recovery.validate_snapshot_evidence(
+            tasks, mappings, complete, "201", "202"))
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "every domain and docword"):
+            recovery.validate_snapshot_evidence(tasks, mappings, complete[:2], "201", "202")
+        wrong_scn = [["1", "8999", "88", row[3]] for row in complete]
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "every domain and docword"):
+            recovery.validate_snapshot_evidence(tasks, mappings, wrong_scn, "201", "202")
+
+    def test_task_cleanup_predicate_includes_child_parent_and_all_siblings(self):
+        where = recovery.task_cleanup_where(
+            [["7", "100", "202", "9000", "3", "6"]])
+        self.assertEqual("task_id IN (6,7) OR parent_task_id IN (6)", where)
+
+    def test_source_drop_requires_overlap_and_cancelled_create(self):
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "not concurrently active"):
+            recovery.require_source_drop_outcome(False, {"ok": True}, {"ok": False})
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "completed successfully"):
+            recovery.require_source_drop_outcome(True, {"ok": True}, {"ok": True})
+        with self.assertRaisesRegex(RuntimeError, "DROP TABLE failed"):
+            recovery.require_source_drop_outcome(True, {"ok": False, "error": "locked"},
+                                                 {"ok": False})
+        recovery.require_source_drop_outcome(True, {"ok": True}, {"ok": False})
+
+    def test_source_family_rejects_missing_rowkey_aux_schema(self):
+        pair = {"base_id": "100", "domain_id": "103", "docword_id": "104"}
+        class Client:
+            def run(self, _sql, check=False):
+                return {"ok": True, "rows": [["100", "0", "base"],
+                    ["102", "12", "doc_rowkey"], ["103", "13", "domain"],
+                    ["104", "14", "docword"]]}
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "rowkey-doc"):
+            recovery.all_source_family_ids(Client(), pair)
+
+    def test_process_proof_checks_uid_exe_cwd_cmdline_start_and_hashes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner, base, binary, proc_root = make_proc_fixture(Path(directory))
+            validated = recovery.validate_instance_paths(base, binary, runner)
+            self.assertEqual((base.resolve(), binary.resolve()), validated)
+            proof = recovery.inspect_owned_process(base.resolve(), binary.resolve(), 2881, proc_root)
+            self.assertEqual(42, proof.pid)
+            self.assertEqual(777, proof.start_ticks)
+            self.assertEqual(str(binary.resolve()), proof.executable)
+            self.assertEqual(str(base.resolve()), proof.cwd)
+            self.assertEqual(recovery.sha256_file(binary), proof.executable_sha256)
+
+    def test_process_proof_rejects_wrong_cwd_and_cmdline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, base, binary, proc_root = make_proc_fixture(root)
+            (proc_root / "42" / "cwd").unlink()
+            (proc_root / "42" / "cwd").symlink_to(root)
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                recovery.inspect_owned_process(base.resolve(), binary.resolve(), 2881, proc_root)
+
+    def test_process_proof_rejects_marker_or_base_outside_runner_temp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runner, base, binary, _ = make_proc_fixture(Path(directory))
+            with self.assertRaisesRegex(RuntimeError, "exact RUNNER_TEMP"):
+                recovery.validate_instance_paths(base, binary, runner / "other")
+            (base / ".sdb-instance").write_text(
+                f"seekdb-instance-v1\n{base / 'other'}\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "does not pin"):
+                recovery.validate_instance_paths(base, binary, runner)
+
+    def test_kill_reproofs_identity_before_sigkill(self):
+        proof = recovery.ProcessProof(42, os.getuid(), "/bin/x", "a", "/tmp/x",
+                                      ("x",), 7, "b")
+        calls = []
+        exists = iter((True, False, False))
+        result = recovery.kill_owned_process(
+            proof, lambda: proof, lambda pid, sig: calls.append((pid, sig)),
+            lambda _pid: next(exists), timeout=1)
+        self.assertEqual(proof, result)
+        self.assertEqual([(42, signal.SIGKILL)], calls)
+
+    def test_kill_refuses_pid_reuse_or_changed_identity(self):
+        proof = recovery.ProcessProof(42, os.getuid(), "/bin/x", "a", "/tmp/x",
+                                      ("x",), 7, "b")
+        reused = recovery.ProcessProof(42, os.getuid(), "/bin/x", "a", "/tmp/x",
+                                       ("x",), 8, "b")
+        calls = []
+        with self.assertRaisesRegex(RuntimeError, "identity changed"):
+            recovery.kill_owned_process(proof, lambda: reused,
+                                        lambda *args: calls.append(args))
+        self.assertEqual([], calls)
+
+    def test_restart_uses_same_binary_base_flags_and_never_destroy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner, base, binary, _ = make_proc_fixture(root)
+            sdb = root / "sdb.py"
+            client = root / "obclient"
+            sdb.write_text("fixture", encoding="utf-8")
+            client.write_text("fixture", encoding="utf-8")
+            args = SimpleNamespace(sdb=sdb, obclient=client, host="127.0.0.1",
+                                   port=2881, user="root", timeout=90, runner_temp=runner)
+            old = recovery.ProcessProof(42, os.getuid(), str(binary.resolve()),
+                recovery.sha256_file(binary), str(base.resolve()), ("x",), 7,
+                recovery.sha256_file(base / ".sdb-instance"))
+            new = recovery.ProcessProof(43, os.getuid(), str(binary.resolve()),
+                old.executable_sha256, str(base.resolve()), ("x",), 8,
+                old.marker_sha256)
+            commands = []
+            def run(command, timeout):
+                commands.append(command)
+            with mock.patch.object(recovery, "run_checked", side_effect=run), \
+                 mock.patch.object(recovery, "inspect_owned_process", return_value=new):
+                result = recovery.restart_same_instance(args, base.resolve(), binary.resolve(), old)
+            self.assertEqual(new, result)
+            self.assertEqual(["start", "wait-ready"], [command[2] for command in commands])
+            self.assertFalse(any("destroy" in command for command in commands))
+            start = commands[0]
+            self.assertEqual(str(binary.resolve()), start[start.index("--binary") + 1])
+            self.assertEqual(str(base.resolve()), start[start.index("--base-dir") + 1])
+            for parameter in recovery.START_PARAMETERS:
+                self.assertIn(parameter, start)
+
+    def test_missing_inflight_window_is_coverage_boundary(self):
+        class DDL:
+            def poll(self):
+                return 0
+        with self.assertRaises(recovery.CoverageBoundary):
+            recovery.wait_for_inflight(object(), "db", "table", DDL(), 1)
+
+    def test_activation_requires_source_and_target_on_same_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+            log.mkdir()
+            (log / "seekdb.log").write_text(
+                "use FTS domain source for docword build build_source_table_id_=10 index_table_id_=11\n"
+                "use FTS aux physical direct reorder source_table_id=10 target_table_id=99\n",
+                encoding="utf-8")
+            found = recovery.activation_lines(Path(directory), "10", "11")
+            self.assertEqual(1, len(found["source"]))
+            self.assertEqual([], found["reorder"])
+
+
+if __name__ == "__main__":
+    unittest.main()

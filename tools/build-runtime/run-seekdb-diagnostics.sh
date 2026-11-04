@@ -8,6 +8,7 @@ run_fts="${RUN_FTS:-0}"
 profile_fts="${PROFILE_FTS:-0}"
 fts_profile_phase="${FTS_PROFILE_PHASE:-warm}"
 run_fts_correctness="${RUN_FTS_CORRECTNESS:-0}"
+check_fts_aux_reuse="${CHECK_FTS_AUX_REUSE:-0}"
 fts_diagnostics_mode="${FTS_DIAGNOSTICS_MODE:-normal}"
 diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +22,14 @@ client="$repo_root/deps/3rd/u01/obclient/bin/obclient"
 mysqltest_bin="$repo_root/deps/3rd/u01/obclient/bin/mysqltest"
 mysql_port=10100
 
+if [[ "$check_fts_aux_reuse" != "0" && "$check_fts_aux_reuse" != "1" ]]; then
+  echo "CHECK_FTS_AUX_REUSE must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$check_fts_aux_reuse" == "1" && ( "$run_fts" != "1" || "$profile_fts" != "0" || "$run_fts_correctness" != "1" || "$fts_diagnostics_mode" != "normal" || "$diagnostic_phase" != "fts" ) ]]; then
+  echo "aux reuse probes require source-only normal FTS correctness without profiling" >&2
+  exit 2
+fi
 if [[ "$run_fts" != "0" && "$run_fts" != "1" ]]; then
   echo "RUN_FTS must be 0 or 1" >&2
   exit 2
@@ -165,6 +174,14 @@ collect_fts_doc_id_binary_activation() {
   LC_ALL=C grep -ahFm 128 'use FTS DOC_ID binary sort comparator' \
     "$fts_base_dir"/log/seekdb.log* 2>/dev/null \
     | head -n 128 > "$output_dir/fts-docid-binary-activation.log" || true
+}
+
+collect_fts_aux_activation() {
+  [[ "$check_fts_aux_reuse" == "1" && -d "$fts_base_dir/log" ]] || return 0
+  LC_ALL=C grep -ahF 'use FTS domain source for docword build' "$fts_base_dir"/log/seekdb.log* 2>/dev/null \
+    | tail -n 256 > "$output_dir/fts-aux-source-activation.log" || true
+  LC_ALL=C grep -ahF 'use FTS aux physical direct reorder' "$fts_base_dir"/log/seekdb.log* 2>/dev/null \
+    | tail -n 256 > "$output_dir/fts-aux-reorder-activation.log" || true
 }
 
 # FTS_PROFILE_PHASE_HELPERS_BEGIN
@@ -689,6 +706,7 @@ cleanup() {
     collect_fts_markers final "$output_dir/fts-marker-coverage-final.json"
   fi
   collect_fts_doc_id_binary_activation
+  collect_fts_aux_activation
   collect_logs
   if [[ -n "$mock_pid" ]]; then
     kill "$mock_pid" 2>/dev/null || true
@@ -856,6 +874,22 @@ PY
         --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
         --label "${FTS_CORRECTNESS_LABEL:-$(git rev-parse --short=12 HEAD)}" \
         --output "$output_dir/fts-correctness.json" --timeout 180 --extended
+      if [[ "$check_fts_aux_reuse" == "1" ]]; then
+        python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_probe.py" \
+          --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+          --output "$output_dir/fts-aux-reuse.json" --timeout 180
+        python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_long_tx.py" \
+          --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+          --output "$output_dir/fts-aux-reuse-long-tx.json" --timeout 180
+        python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_recovery.py" \
+          --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+          --binary "$binary" --sdb "$sdb_script" --base-dir "$fts_base_dir" \
+          --runner-temp "$RUNNER_TEMP" \
+          --output "$output_dir/fts-aux-reuse-recovery.json" --timeout 240
+        collect_fts_aux_activation
+        test -s "$output_dir/fts-aux-source-activation.log"
+        test -s "$output_dir/fts-aux-reorder-activation.log"
+      fi
       collect_fts_markers correctness "$output_dir/fts-marker-coverage.json"
     fi
   fi

@@ -1,0 +1,61 @@
+# FTS aux reuse SQL probe
+
+This developer/CI diagnostic checks the proposed domain-to-docword physical
+reuse contract without modifying the benchmark, scorer, server configuration,
+or server lifecycle.
+
+It creates a randomly named owned database on a localhost seekdb, builds normal
+and partitioned IK (`smart` and `max_word`) plus BENG full-text indexes, resolves
+each base table's domain/docword siblings through `oceanbase.__all_table`, and
+directly compares the complete `(word, doc_id, word_count, doc_length)`
+multisets.  It repeats the comparison after concurrent insert/update/delete.
+Words and document IDs are compared as binary hex, and Python `Counter` preserves
+duplicate multiplicity in both difference directions.
+
+The probe also attempts to observe the transient domain-AVAILABLE / docword-not-
+AVAILABLE state while the first index is built.  It issues insert/update/delete
+in that window and only records overlap when the catalog remains half-ready after
+the DML completes.  Both `EXPLAIN MATCH` and `MATCH` must also be rejected while
+that state remains stable.  If either window is not observed, or catalog/hidden-
+index direct-select privileges are missing, the result is
+`COVERAGE_BOUNDARY` (exit 3), never PASS. This SQL-only probe does not restart
+the server. The separate `fts_aux_reuse_long_tx.py` checks a real persistent
+transaction and the first same-base create-index child barrier for normal and
+partitioned tables. It does not claim to isolate the docword-specific barrier.
+
+The separate CI-only `fts_aux_reuse_recovery.py` checks normal and partitioned
+recovery during a persisted docword-copy snapshot, using the same binary, data
+directory and runtime parameters. It also checks owned table-drop cleanup. It
+requires exact instance marker, process identity and binary hash checks before
+signalling an owned process. Recovery requires new source/target-bound physical
+scan evidence, tuple equality, mutation oracles, and task/snapshot cleanup.
+Build-window and post-build DML use explicit phases with distinct owned insert IDs,
+seed-row deletes, update targets, and update bodies so the second phase cannot
+accidentally replay or conflict with the first.
+Each insert, update, and delete also has a globally distinct ASCII sentinel.  After
+the applicable build finishes, the probe checks exact base rows and independent
+`MATCH` expected IDs; therefore two mutually equal but stale aux tables cannot pass.
+Any issued DML failure is `FAIL`, while an unobserved timing window alone is a
+`COVERAGE_BOUNDARY`.  Cleanup failure always changes the final result to `FAIL`
+and retains the pre-cleanup status as `prior_status`.
+
+Example:
+
+```sh
+python3 tools/build-runtime/fts-aux-reuse/fts_aux_reuse_probe.py \
+  --obclient /path/to/obclient --port 2881 \
+  --output /tmp/fts-aux-reuse.json
+```
+
+Unit tests do not claim server correctness:
+
+```sh
+python3 -m unittest discover -s tools/build-runtime/fts-aux-reuse -p 'test_*.py' -v
+```
+
+The diagnostic workflow's `check_fts_aux_reuse` option runs all three probes in
+sequence after the unchanged benchmark and ordinary correctness suite. It is
+default-off, source-only and incompatible with profiling and paired runs.
+An unobserved required window is a coverage boundary and fails the optional
+runtime gate. Production runtime evidence remains required before claiming any
+of these scenarios passed.
