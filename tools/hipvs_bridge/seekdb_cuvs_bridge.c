@@ -16,6 +16,7 @@ typedef struct {
   cuvsResources_t        res;
   cuvsCagraIndexParams_t ip;
   cuvsCagraIndex_t       idx;
+  cuvsCagraIndex_t       graph_owner;
   cuvsCagraSearchParams_t sp;
   size_t                 default_itopk_size;
   float*                 query_device;
@@ -173,6 +174,7 @@ void seekdb_cuvs_free(void* handle)
   if (!h) return;
   seekdb_cuvs_free_workspace(h);
   cuvsCagraIndexDestroy(h->idx);
+  if (h->graph_owner) cuvsCagraIndexDestroy(h->graph_owner);
   cuvsCagraIndexParamsDestroy(h->ip);
   cuvsResourcesDestroy(h->res);
   free(h);
@@ -184,6 +186,17 @@ int seekdb_cuvs_serialize(void* handle, const char* filename)
   if (!index || !filename) return 1;
   if (cuvsCagraSerialize(index->res, filename, index->idx, true) != CUVS_SUCCESS) {
     fprintf(stderr, "[seekdb_cuvs] serialize failed: %s\n", cuvsGetLastErrorText());
+    return 1;
+  }
+  return 0;
+}
+
+int seekdb_cuvs_serialize_graph(void* handle, const char* filename)
+{
+  sk_cuvs_index* index = (sk_cuvs_index*)handle;
+  if (!index || !filename) return 1;
+  if (cuvsCagraSerialize(index->res, filename, index->idx, false) != CUVS_SUCCESS) {
+    fprintf(stderr, "[seekdb_cuvs] graph serialize failed: %s\n", cuvsGetLastErrorText());
     return 1;
   }
   return 0;
@@ -220,6 +233,117 @@ fail_res:
   cuvsResourcesDestroy(index->res);
 fail:
   fprintf(stderr, "[seekdb_cuvs] deserialize failed: %s\n", cuvsGetLastErrorText());
+  free(index);
+  return NULL;
+}
+
+void* seekdb_cuvs_deserialize_graph(const char* filename, const float* base,
+                                    long n, long dim)
+{
+  sk_cuvs_index* index = NULL;
+  DLManagedTensor graph;
+  DLManagedTensor stored_dataset;
+  DLManagedTensor dataset;
+  long dataset_shape[2];
+  size_t dataset_count = 0;
+  size_t dataset_bytes = 0;
+  int graph_view_created = 0;
+
+  if (!filename || !base || n <= 0 || dim <= 0 ||
+      seekdb_cuvs_mul_size((size_t)n, (size_t)dim, &dataset_count) ||
+      seekdb_cuvs_mul_size(dataset_count, sizeof(float), &dataset_bytes)) {
+    return NULL;
+  }
+  (void)dataset_bytes;
+  index = (sk_cuvs_index*)calloc(1, sizeof(*index));
+  if (!index) return NULL;
+  if (cuvsResourcesCreate(&index->res) != CUVS_SUCCESS) goto fail;
+  if (cuvsCagraIndexParamsCreate(&index->ip) != CUVS_SUCCESS) goto fail_res;
+  if (cuvsCagraIndexCreate(&index->graph_owner) != CUVS_SUCCESS) goto fail_ip;
+  if (cuvsCagraDeserialize(index->res, filename, index->graph_owner) != CUVS_SUCCESS) {
+    goto fail_graph_owner;
+  }
+
+  /* Reject a legacy/full snapshot: OBCUVS03 must not restore a duplicate GPU dataset. */
+  stored_dataset = (DLManagedTensor){0};
+  if (cuvsCagraIndexGetDataset(index->graph_owner, &stored_dataset) != CUVS_SUCCESS) {
+    goto fail_graph_owner;
+  }
+  if (!stored_dataset.dl_tensor.shape || stored_dataset.dl_tensor.ndim != 2 ||
+      stored_dataset.dl_tensor.shape[0] != 0) {
+    fprintf(stderr, "[seekdb_cuvs] graph snapshot unexpectedly contains a dataset\n");
+    if (stored_dataset.deleter) stored_dataset.deleter(&stored_dataset);
+    goto fail_graph_owner;
+  }
+  if (stored_dataset.deleter) stored_dataset.deleter(&stored_dataset);
+
+  graph = (DLManagedTensor){0};
+  if (cuvsCagraIndexGetGraph(index->graph_owner, &graph) != CUVS_SUCCESS) {
+    goto fail_graph_owner;
+  }
+  graph_view_created = 1;
+  if (!graph.dl_tensor.data || !graph.dl_tensor.shape || graph.dl_tensor.ndim != 2 ||
+      !graph.deleter || graph.dl_tensor.byte_offset != 0 ||
+      graph.dl_tensor.dtype.code != kDLUInt || graph.dl_tensor.dtype.bits != 32 ||
+      graph.dl_tensor.dtype.lanes != 1 ||
+      graph.dl_tensor.device.device_type != kDLCUDA ||
+      graph.dl_tensor.shape[0] != (int64_t)n || graph.dl_tensor.shape[1] <= 0 ||
+      (graph.dl_tensor.strides &&
+       (graph.dl_tensor.strides[1] != 1 ||
+        graph.dl_tensor.strides[0] != graph.dl_tensor.shape[1]))) {
+    fprintf(stderr, "[seekdb_cuvs] invalid graph snapshot metadata\n");
+    goto fail_graph_view;
+  }
+
+  dataset = (DLManagedTensor){0};
+  dataset_shape[0] = n;
+  dataset_shape[1] = dim;
+  dataset.dl_tensor.data = (void*)base;
+  dataset.dl_tensor.device.device_type = kDLCPU;
+  dataset.dl_tensor.device.device_id = 0;
+  dataset.dl_tensor.ndim = 2;
+  dataset.dl_tensor.dtype.code = kDLFloat;
+  dataset.dl_tensor.dtype.bits = 32;
+  dataset.dl_tensor.dtype.lanes = 1;
+  dataset.dl_tensor.shape = dataset_shape;
+  dataset.dl_tensor.strides = NULL;
+  dataset.dl_tensor.byte_offset = 0;
+
+  if (cuvsCagraIndexCreate(&index->idx) != CUVS_SUCCESS) goto fail_graph_view;
+  /* This graph-only format is intentionally limited to the bridge's fixed L2 metric. */
+  if (cuvsCagraIndexFromArgs(index->res, L2Expanded, &graph, &dataset,
+                             index->idx) != CUVS_SUCCESS) {
+    goto fail_idx;
+  }
+  {
+    int64_t actual_n = 0;
+    int64_t actual_dim = 0;
+    if (cuvsCagraIndexGetSize(index->idx, &actual_n) != CUVS_SUCCESS ||
+        cuvsCagraIndexGetDims(index->idx, &actual_dim) != CUVS_SUCCESS ||
+        actual_n != (int64_t)n || actual_dim != (int64_t)dim) {
+      fprintf(stderr, "[seekdb_cuvs] reconstructed shape mismatch: %ld x %ld, expected %ld x %ld\n",
+              (long)actual_n, (long)actual_dim, n, dim);
+      goto fail_idx;
+    }
+  }
+  if (graph.deleter) graph.deleter(&graph);
+  index->n = n;
+  index->dim = dim;
+  return index;
+
+fail_idx:
+  cuvsCagraIndexDestroy(index->idx);
+  index->idx = NULL;
+fail_graph_view:
+  if (graph_view_created && graph.deleter) graph.deleter(&graph);
+fail_graph_owner:
+  cuvsCagraIndexDestroy(index->graph_owner);
+fail_ip:
+  cuvsCagraIndexParamsDestroy(index->ip);
+fail_res:
+  cuvsResourcesDestroy(index->res);
+fail:
+  fprintf(stderr, "[seekdb_cuvs] graph deserialize failed: %s\n", cuvsGetLastErrorText());
   free(index);
   return NULL;
 }
