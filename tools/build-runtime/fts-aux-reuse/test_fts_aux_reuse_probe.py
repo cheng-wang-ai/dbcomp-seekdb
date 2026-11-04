@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import re
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -97,6 +100,26 @@ class CatalogAndReadGateTest(unittest.TestCase):
             {"ok": False, "error": error},
             {"ok": False, "error": error},
             {"ok": False, "error": error},
+        ]
+
+    @classmethod
+    def generic_side_results(cls, *, errors: list[dict[str, Any]] | None = None,
+                             expr: str = "id",
+                             physical: list[list[str]] | None = None) -> list[dict[str, Any]]:
+        digest = "45ddc2c23a3a41c09e94dff54c7a553c775a96ba99b84645d529621f0a6e7cad"
+        generic = {"code": 1054, "message_sha256": digest,
+                   "message_excerpt": "at line 1: Unknown column"}
+        controls = errors or [dict(generic) for _ in range(4)]
+        physical_rows = physical if physical is not None else [
+            ["__word_segment_1"], ["__doc_id_1"],
+            ["__word_count_1"], ["__doc_length_1"]]
+        return [
+            {"ok": False, "error": controls[0]},
+            {"ok": True, "rows": [["1", "p0", "1", expr]]},
+            {"ok": True, "rows": physical_rows},
+            {"ok": False, "error": controls[1]},
+            {"ok": False, "error": controls[2]},
+            {"ok": False, "error": controls[3]},
         ]
 
     def test_pair_is_resolved_from_base_and_sibling_identity(self) -> None:
@@ -283,6 +306,119 @@ class CatalogAndReadGateTest(unittest.TestCase):
                 "fts_aux_reuse_probe_0123456789abcdef", "domain", self.COLUMNS,
                 table_id="101", allow_legacy_partition_boundary=True)
         self.assertEqual(error, raised.exception.evidence["direct_error"])
+
+    def test_real_generic_unknown_column_fixture_validates_with_explicit_inference(self) -> None:
+        pair = {"ok": True, "rows": [["100", "101", "domain", "2",
+                                       "102", "domain_fts_doc_word", "2"]]}
+        columns = {"ok": True, "rows": [["__doc_id_1"], ["__doc_length_1"],
+                                          ["__word_count_1"], ["__word_segment_1"]]}
+        client = FakeClient([pair, columns, *self.generic_side_results(),
+                             *self.generic_side_results()])
+        guard = {"path": "/repo/src/sql/resolver/dml/ob_dml_resolver.cpp",
+                 "expected_sha256": probe.GENERIC_RESOLVER_EXPECTED_SHA256,
+                 "actual_sha256": probe.GENERIC_RESOLVER_EXPECTED_SHA256,
+                 "matched": True}
+        with mock.patch.object(probe, "_resolver_source_guard", return_value=guard):
+            result = probe.compare_pair(
+                client, "fts_aux_reuse_probe_0123456789abcdef", "docs",
+                allow_legacy_partition_boundary=True)
+        candidate = result["read_evidence"]["domain"]["legacy_boundary_candidate"]
+        self.assertTrue(result["legacy_partition_boundary"]["validated"])
+        self.assertEqual("generic_identical_unknown_column", candidate["branch"])
+        self.assertFalse(candidate["error_identifies_column"])
+        self.assertEqual("id", candidate["inferred_missing_partition_column"])
+        self.assertEqual(4, len(candidate["all_four_error_fingerprints"]))
+        self.assertEqual(1, len({item["message_sha256"]
+                                for item in candidate["all_four_error_fingerprints"]}))
+        self.assertTrue(candidate["resolver_source_guard"]["matched"])
+
+    def test_generic_unknown_column_requires_identical_complete_fingerprints_and_schema(self) -> None:
+        digest = hashlib.sha256(b"at line 1: Unknown column").hexdigest()
+        base_error = {"code": 1054, "message_sha256": digest,
+                      "message_excerpt": "at line 1: Unknown column"}
+        variants = []
+        hash_mismatch = [dict(base_error) for _ in range(4)]
+        hash_mismatch[3]["message_sha256"] = "b" * 64
+        variants.append(self.generic_side_results(errors=hash_mismatch))
+        missing_hash = [dict(base_error) for _ in range(4)]
+        missing_hash[2].pop("message_sha256")
+        variants.append(self.generic_side_results(errors=missing_hash))
+        wrong_code = [dict(base_error) for _ in range(4)]
+        wrong_code[1]["code"] = 1142
+        variants.append(self.generic_side_results(errors=wrong_code))
+        wrong_message = [dict(base_error) for _ in range(4)]
+        wrong_message[0]["message_excerpt"] = "at line 1: Unknown column truncated"
+        variants.append(self.generic_side_results(errors=wrong_message))
+        line_two = [dict(base_error) for _ in range(4)]
+        line_two[0]["message_excerpt"] = "at line 2: Unknown column"
+        variants.append(self.generic_side_results(errors=line_two))
+        id_suffix = [dict(base_error) for _ in range(4)]
+        id_suffix[0]["message_excerpt"] = "at line 1: Unknown column id"
+        variants.append(self.generic_side_results(errors=id_suffix))
+        variants.append(self.generic_side_results(expr="other_id"))
+        variants.append(self.generic_side_results(physical=[
+            ["__word_segment_1"], ["__doc_id_1"], ["__word_count_1"],
+            ["__doc_length_1"], ["extra"]]))
+        variants.append(self.generic_side_results(physical=[
+            ["__word_segment_1"], ["__doc_id_1"], ["__word_count_1"]]))
+        for scripted in variants:
+            with self.subTest(scripted=scripted):
+                with self.assertRaises(probe.CoverageBoundary) as raised:
+                    probe.read_aux_multiset(
+                        FakeClient(scripted), "fts_aux_reuse_probe_0123456789abcdef",
+                        "domain", self.COLUMNS, table_id="101",
+                        allow_legacy_partition_boundary=True)
+                self.assertNotIsInstance(raised.exception, probe.LegacyPartitionBoundary)
+                self.assertFalse(
+                    raised.exception.evidence["legacy_boundary_candidate"]["validated"])
+
+    def test_generic_boundary_without_opt_in_remains_coverage_only(self) -> None:
+        guard = {"path": "/repo/src/sql/resolver/dml/ob_dml_resolver.cpp",
+                 "expected_sha256": probe.GENERIC_RESOLVER_EXPECTED_SHA256,
+                 "actual_sha256": probe.GENERIC_RESOLVER_EXPECTED_SHA256,
+                 "matched": True}
+        with mock.patch.object(probe, "_resolver_source_guard", return_value=guard), \
+                self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(
+                FakeClient(self.generic_side_results()),
+                "fts_aux_reuse_probe_0123456789abcdef", "domain", self.COLUMNS,
+                table_id="101", allow_legacy_partition_boundary=False)
+        self.assertNotIsInstance(raised.exception, probe.LegacyPartitionBoundary)
+        self.assertTrue(raised.exception.evidence["legacy_boundary_candidate"]["validated"])
+        self.assertFalse(raised.exception.evidence["legacy_boundary_candidate"]["opted_in"])
+
+    def test_generic_boundary_rejects_source_guard_mismatch(self) -> None:
+        guard = {"path": "/repo/src/sql/resolver/dml/ob_dml_resolver.cpp",
+                 "expected_sha256": probe.GENERIC_RESOLVER_EXPECTED_SHA256,
+                 "actual_sha256": "f" * 64, "matched": False}
+        with mock.patch.object(probe, "_resolver_source_guard", return_value=guard), \
+                self.assertRaises(probe.CoverageBoundary) as raised:
+            probe.read_aux_multiset(
+                FakeClient(self.generic_side_results()),
+                "fts_aux_reuse_probe_0123456789abcdef", "domain", self.COLUMNS,
+                table_id="101", allow_legacy_partition_boundary=True)
+        candidate = raised.exception.evidence["legacy_boundary_candidate"]
+        self.assertTrue(candidate["generic_server_evidence_validated"])
+        self.assertFalse(candidate["resolver_source_guard"]["matched"])
+        self.assertFalse(candidate["validated"])
+
+    def test_generic_source_guard_hash_match_mutation_and_missing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ob_dml_resolver.cpp"
+            original = b"resolver fixture, not a kernel compile\n"
+            expected = hashlib.sha256(original).hexdigest()
+            path.write_bytes(original)
+            with mock.patch.object(probe, "GENERIC_RESOLVER_EXPECTED_SHA256", expected):
+                matched = probe._resolver_source_guard(path)
+                self.assertTrue(matched["matched"])
+                self.assertEqual(expected, matched["actual_sha256"])
+                path.write_bytes(original + b"mutation")
+                mutated = probe._resolver_source_guard(path)
+                self.assertFalse(mutated["matched"])
+                self.assertNotEqual(expected, mutated["actual_sha256"])
+                missing = probe._resolver_source_guard(Path(tmp) / "missing.cpp")
+                self.assertFalse(missing["matched"])
+                self.assertIsNone(missing["actual_sha256"])
 
 
 class HalfReadyGateTest(unittest.TestCase):

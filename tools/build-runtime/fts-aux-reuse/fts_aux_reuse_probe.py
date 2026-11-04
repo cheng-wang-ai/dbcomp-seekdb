@@ -29,6 +29,9 @@ SHARED_HELPER = HERE.parent / "fts-sort-correctness" / "fts_sort_correctness.py"
 DB_PREFIX = "fts_aux_reuse_probe_"
 DB_RE = re.compile(r"^fts_aux_reuse_probe_[0-9a-f]{16}$")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+GENERIC_RESOLVER_SOURCE = Path("src/sql/resolver/dml/ob_dml_resolver.cpp")
+GENERIC_RESOLVER_EXPECTED_SHA256 = "334bc558e4f4c708d20c2c6ea276c5c11f75d3cbcdfb5e8012b4ff8ceaab2dba"
+GENERIC_UNKNOWN_COLUMN_MESSAGES = {"at line 1: Unknown column", "Unknown column"}
 AVAILABLE = "2"  # ObIndexStatus::INDEX_STATUS_AVAILABLE, ob_schema_struct.h.
 DOMAIN_INDEX_TYPE = "13"  # INDEX_TYPE_FTS_INDEX_LOCAL
 DOCWORD_INDEX_TYPE = "14"  # INDEX_TYPE_FTS_DOC_WORD_LOCAL
@@ -67,6 +70,54 @@ def _unknown_id_1054(error: Any) -> bool:
     text = str(error.get("message_excerpt", ""))
     return bool(re.search(r"unknown\s+column\s+(['`\"])id\1(?:\s|$)",
                           text, re.IGNORECASE))
+
+
+def _generic_unknown_column_fingerprint(errors: list[Any]) -> dict[str, Any]:
+    fingerprints = []
+    valid = len(errors) == 4
+    hashes: list[str] = []
+    for error in errors:
+        if not isinstance(error, dict):
+            valid = False
+            fingerprints.append({"code": None, "message_sha256": None,
+                                 "normalized_message": None})
+            continue
+        message = str(error.get("message_excerpt", ""))
+        normalized = ("Unknown column" if message == "at line 1: Unknown column"
+                      else message)
+        digest = error.get("message_sha256")
+        digest_valid = isinstance(digest, str) and bool(re.fullmatch(r"[0-9a-fA-F]{64}", digest))
+        digest_matches_message = (digest_valid
+                                  and hashlib.sha256(message.encode()).hexdigest() == digest)
+        valid = (valid and error.get("code") == 1054 and digest_valid
+                 and digest_matches_message and message in GENERIC_UNKNOWN_COLUMN_MESSAGES)
+        if digest_valid:
+            hashes.append(digest)
+        fingerprints.append({"code": error.get("code"), "message_sha256": digest,
+                             "message_excerpt": message,
+                             "normalized_message": normalized,
+                             "sha256_matches_message": digest_matches_message})
+    valid = valid and len(hashes) == 4 and len(set(hashes)) == 1
+    return {"validated": valid, "error_identifies_column": False,
+            "inferred_missing_partition_column": "id" if valid else None,
+            "all_four_error_fingerprints": fingerprints,
+            "shared_message_sha256": hashes[0] if valid else None}
+
+
+def _resolver_source_guard(path: Path | None = None) -> dict[str, Any]:
+    source_path = path if path is not None else Path.cwd() / GENERIC_RESOLVER_SOURCE
+    result: dict[str, Any] = {"path": str(source_path),
+                              "expected_sha256": GENERIC_RESOLVER_EXPECTED_SHA256,
+                              "actual_sha256": None, "matched": False,
+                              "checked": True}
+    try:
+        actual = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    except OSError as exc:
+        result.update(error_type=type(exc).__name__, error=str(exc)[:300])
+        return result
+    result["actual_sha256"] = actual
+    result["matched"] = actual == GENERIC_RESOLVER_EXPECTED_SHA256
+    return result
 
 
 def _normalize_part_expr(value: str) -> str:
@@ -285,6 +336,9 @@ def read_aux_multiset(client: Any, db: str, table: str,
     evidence["physical_schema"] = {"ok": True, "columns": physical_columns,
                                    "contains_required_fields":
                                    set(columns.values()).issubset(physical_columns),
+                                   "exact_required_fields":
+                                   len(physical_columns) == len(columns)
+                                   and set(physical_columns) == set(columns.values()),
                                    "contains_id": any(
                                        _normalize_part_expr(name) == "id"
                                        for name in physical_columns)}
@@ -320,15 +374,36 @@ def read_aux_multiset(client: Any, db: str, table: str,
                     "count_ok": first_count.get("ok") is True,
                     "projection_ok": first_projection.get("ok") is True}
         evidence["legacy_negative_control"] = negative
-        legacy_valid = (normalized_part_expr == "id"
+        control_errors = [direct_error, total_result.get("error"),
+                          first_count.get("error"), first_projection.get("error")]
+        named_id_valid = all(_unknown_id_1054(error) for error in control_errors)
+        generic = _generic_unknown_column_fingerprint(control_errors)
+        common_valid = (normalized_part_expr == "id"
                         and not evidence["physical_schema"]["contains_id"]
-                        and evidence["physical_schema"]["contains_required_fields"]
-                        and _unknown_id_1054(direct_error)
-                        and _unknown_id_1054(total_result.get("error"))
-                        and _unknown_id_1054(first_count.get("error"))
-                        and _unknown_id_1054(first_projection.get("error")))
-        evidence["legacy_boundary_candidate"] = {"validated": legacy_valid,
-                                                  "opted_in": allow_legacy_partition_boundary}
+                        and evidence["physical_schema"]["contains_required_fields"])
+        generic_server_valid = (common_valid
+                                and evidence["physical_schema"]["exact_required_fields"]
+                                and generic["validated"])
+        source_guard = (_resolver_source_guard() if generic_server_valid else
+                        {"path": str(Path.cwd() / GENERIC_RESOLVER_SOURCE),
+                         "expected_sha256": GENERIC_RESOLVER_EXPECTED_SHA256,
+                         "actual_sha256": None, "matched": False,
+                         "checked": False})
+        generic_valid = generic_server_valid and source_guard["matched"]
+        named_valid = common_valid and named_id_valid
+        legacy_valid = named_valid or generic_valid
+        evidence["legacy_boundary_candidate"] = {
+            "validated": legacy_valid,
+            "opted_in": allow_legacy_partition_boundary,
+            "branch": ("named_quoted_id" if named_valid else
+                       "generic_identical_unknown_column" if generic_valid else None),
+            "error_identifies_column": named_valid,
+            "inferred_missing_partition_column": "id" if generic_valid else None,
+            "all_four_error_fingerprints": generic["all_four_error_fingerprints"],
+            "shared_message_sha256": generic["shared_message_sha256"],
+            "generic_server_evidence_validated": generic_server_valid,
+            "resolver_source_guard": source_guard,
+        }
         if allow_legacy_partition_boundary and legacy_valid:
             evidence["mode"] = "legacy_partition_resolver_boundary"
             raise LegacyPartitionBoundary(

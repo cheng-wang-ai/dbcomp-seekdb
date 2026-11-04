@@ -70,7 +70,14 @@ on partitioned hidden aux tables resolves the inherited partition expression
 all SQL, catalog/schema facts and errors. It may classify only the explicitly
 allowed legacy-base partition case when both aux sides have complete catalog
 partition names, all four required fields but no `id`, and direct/global COUNT/
-explicit-partition COUNT/projection all fail with the exact unknown-`id` 1054.
+explicit-partition COUNT/projection all fail with the same known 1054 boundary.
+An explicit quoted `id` is accepted as named evidence. When the server emits
+only the complete generic `Unknown column` message, the four actual message
+hashes must match and be recomputed successfully, the physical schema must be
+exactly the four fields, and the reviewed resolver source file must match its
+pinned hash. That report states `error_identifies_column=false`: `id` is inferred
+from the live schema and unchanged resolver order, not quoted from the server.
+Any resolver source change invalidates this generic inference until reviewed.
 That result leaves physical tuple equality unverified (`passed=null`).
 
 `SCOPED_PASS` means the ordinary physical comparisons and every required public
