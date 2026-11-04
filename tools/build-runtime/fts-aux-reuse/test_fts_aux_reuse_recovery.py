@@ -530,6 +530,33 @@ class RecoveryProbeTests(unittest.TestCase):
                                                  {"ok": False})
         recovery.require_source_drop_outcome(True, {"ok": True}, {"ok": False})
 
+    def test_source_drop_disables_recyclebin_in_the_drop_session(self):
+        class Client:
+            def __init__(self):
+                self.commands = []
+            def start(self, sql):
+                self.commands.append(sql)
+                return mock.Mock(poll=mock.Mock(return_value=None))
+
+        client = Client()
+        inflight = {"pair": {"base_id": "100", "domain_id": "103",
+                             "docword_id": "104"}}
+        with mock.patch.object(recovery, "create_recovery_table"), \
+             mock.patch.object(recovery, "wait_for_inflight", return_value=inflight), \
+             mock.patch.object(recovery, "all_source_family_ids", return_value={}), \
+             mock.patch.object(recovery, "assert_copy_window"), \
+             mock.patch.object(recovery.probe, "process_result",
+                               side_effect=({"ok": True}, {"ok": False})), \
+             mock.patch.object(recovery, "wait_source_drop_cleanup", return_value={}), \
+             mock.patch.object(recovery.probe, "reap_owned_process",
+                               return_value={"reaped": True}):
+            result = recovery.run_source_drop_scenario(
+                SimpleNamespace(timeout=5), client, "owned_db", "docs")
+        self.assertEqual("PASS", result["status"])
+        self.assertEqual(2, len(client.commands))
+        self.assertEqual("SET SESSION recyclebin=OFF; DROP TABLE `owned_db`.`docs`",
+                         client.commands[1])
+
     def test_source_family_rejects_missing_rowkey_aux_schema(self):
         pair = {"base_id": "100", "domain_id": "103", "docword_id": "104"}
         class Client:

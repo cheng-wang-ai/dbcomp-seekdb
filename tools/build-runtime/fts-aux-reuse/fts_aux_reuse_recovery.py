@@ -917,7 +917,7 @@ def run_source_drop_scenario(args: argparse.Namespace, client: Any, db: str,
         result["source_family"] = family
         assert_copy_window(client, inflight)
         result["stage"] = "drop_overlap"
-        drop_process = client.start(f"DROP TABLE {table_ref}")
+        drop_process = client.start(f"SET SESSION recyclebin=OFF; DROP TABLE {table_ref}")
         overlap = ddl.poll() is None and drop_process.poll() is None
         result["overlap_observed"] = overlap
         if overlap:
