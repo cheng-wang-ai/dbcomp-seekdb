@@ -140,7 +140,8 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
       neighbors_bytes != distances_bytes) { rc=9; goto done; }
   size_t required_itopk = 0;
   if (seekdb_cuvs_mul_size((size_t)topk, 4, &required_itopk)) { rc=9; goto done; }
-  if (required_itopk < 1024) required_itopk = 1024;
+  const size_t minimum_itopk = topk >= 100 ? 2048 : 1024;
+  if (required_itopk < minimum_itopk) required_itopk = minimum_itopk;
   if (!h->sp) {
     if (cuvsCagraSearchParamsCreate(&h->sp) != CUVS_SUCCESS) { rc=14; goto done; }
     h->default_itopk_size = h->sp->itopk_size;
