@@ -537,15 +537,20 @@ class RecoveryProbeTests(unittest.TestCase):
             [["7", "100", "202", "9000", "3", "6"]])
         self.assertEqual("task_id IN (6,7) OR parent_task_id IN (6)", where)
 
-    def test_source_drop_requires_overlap_and_cancelled_create(self):
+    def test_automatic_source_drop_is_observation_not_cancel_proof(self):
         with self.assertRaisesRegex(recovery.CoverageBoundary, "not concurrently active"):
             recovery.require_source_drop_outcome(False, {"ok": True}, {"ok": False})
-        with self.assertRaisesRegex(recovery.CoverageBoundary, "completed successfully"):
-            recovery.require_source_drop_outcome(True, {"ok": True}, {"ok": True})
         with self.assertRaisesRegex(RuntimeError, "DROP TABLE failed"):
             recovery.require_source_drop_outcome(True, {"ok": False, "error": "locked"},
                                                  {"ok": False})
-        recovery.require_source_drop_outcome(True, {"ok": True}, {"ok": False})
+        self.assertFalse(recovery.require_source_drop_outcome(
+            True, {"ok": True}, {"ok": True}))
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "without exact 1317"):
+            recovery.require_source_drop_outcome(
+                True, {"ok": True}, {"ok": False, "error": {"code": 999}})
+        self.assertTrue(recovery.require_source_drop_outcome(
+            True, {"ok": True}, {"ok": False, "error": {"code": 1317}},
+            backend_cancel_validated=True))
 
     def test_source_drop_disables_recyclebin_in_the_drop_session(self):
         class Client:
@@ -563,16 +568,243 @@ class RecoveryProbeTests(unittest.TestCase):
              mock.patch.object(recovery, "all_source_family_ids", return_value={}), \
              mock.patch.object(recovery, "assert_copy_window"), \
              mock.patch.object(recovery.probe, "process_result",
-                               side_effect=({"ok": True}, {"ok": False})), \
+                               side_effect=({"ok": True}, {"ok": True})), \
              mock.patch.object(recovery, "wait_source_drop_cleanup", return_value={}), \
              mock.patch.object(recovery.probe, "reap_owned_process",
                                return_value={"reaped": True}):
             result = recovery.run_source_drop_scenario(
                 SimpleNamespace(timeout=5), client, "owned_db", "docs")
-        self.assertEqual("PASS", result["status"])
+        self.assertEqual("SCOPED_PASS", result["status"])
+        self.assertFalse(result["automatic_cancel_observed"])
         self.assertEqual(2, len(client.commands))
         self.assertEqual("SET SESSION recyclebin=OFF; DROP TABLE `owned_db`.`docs`",
                          client.commands[1])
+
+    def test_processlist_requires_unique_exact_owned_create_and_drop(self):
+        create = ["41", "root", "host", "owned_db", "Query", "1", "running",
+                  'CREATE FULLTEXT INDEX fti ON `owned_db`.`docs`(body) WITH PARSER ik '
+                  'PARSER_PROPERTIES=(ik_mode="smart")']
+        drop = ["42", "root", "host", "owned_db", "Query", "1", "waiting",
+                "DROP TABLE `owned_db`.`docs`"]
+        wrong = ["43", "root", "host", "owned_db", "Query", "1", "running",
+                 'CREATE FULLTEXT INDEX fti ON `owned_db`.`docs_extra`(body) WITH PARSER ik '
+                 'PARSER_PROPERTIES=(ik_mode="smart")']
+        wrong_db = ["44", "root", "host", "other_db", "Query", "1", "running",
+                    'CREATE FULLTEXT INDEX fti ON `other_db`.`docs`(body) WITH PARSER ik '
+                    'PARSER_PROPERTIES=(ik_mode="smart")']
+        select_text = ["45", "root", "host", "owned_db", "Query", "1", "running",
+                       "SELECT 'create fulltext index fti on `owned_db`.`docs`(body) "
+                       "with parser ik parser_properties=(ik_mode=\"smart\")'"]
+        extra_sql = ["46", "root", "host", "owned_db", "Query", "1", "running",
+                     create[-1] + "; SELECT 1"]
+        wrong_index = ["47", "root", "host", "owned_db", "Query", "1", "running",
+                       create[-1].replace("INDEX fti", "INDEX other")]
+        self.assertEqual([41], [item["session_id"] for item in
+            recovery.owned_processlist_sessions(
+                [create, wrong, wrong_db, select_text, extra_sql, wrong_index],
+                "owned_db", "docs", "create")])
+        compound_drop = drop.copy()
+        compound_drop[-1] = "SET SESSION recyclebin=OFF; DROP TABLE `owned_db`.`docs`"
+        self.assertEqual([42], [item["session_id"] for item in
+            recovery.owned_processlist_sessions(
+                [compound_drop], "owned_db", "docs", "drop")])
+
+        class Process:
+            def poll(self):
+                return None
+        class Client:
+            def __init__(self, rows):
+                self.rows = rows
+            def run(self, _sql, check=False):
+                return {"ok": True, "rows": self.rows}
+        proof = recovery.exact_owned_processlist(
+            Client([create, drop, wrong]), "owned_db", "docs", Process(), Process())
+        self.assertEqual(41, proof["create"]["session_id"])
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "missing or ambiguous"):
+            recovery.exact_owned_processlist(
+                Client([create, create, drop]), "owned_db", "docs", Process(), Process())
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "missing or ambiguous"):
+            recovery.exact_owned_processlist(
+                Client([wrong, drop]), "owned_db", "docs", Process(), Process())
+
+    def test_explicit_cancel_requires_1317_and_backend_parent_child_fail(self):
+        trace = "Y100B-ABC"
+        inflight = {"task_metadata": [["12", "10", "100", "104", "999", "3",
+                                        "2", "1", trace]]}
+        lines = [
+            f'[{trace}] finish cancel ddl task ret=0 trace_id={trace}',
+            f'[{trace}] event="switch_state" payload="ret=-4072, trace_id={trace}, '
+            'task_id=10, info=FAIL"',
+            f'[{trace}] event="switch_state" payload="ret=-5065, trace_id={trace}, '
+            'task_id=12, info=FAIL"',
+        ]
+        backend = recovery.cancel_backend_evidence("\n".join(lines), inflight)
+        self.assertTrue(backend["validated"])
+        recovery.require_explicit_cancel_outcome(
+            {"ok": False, "error": {"code": 1317}}, backend)
+        with self.assertRaisesRegex(RuntimeError, "1317"):
+            recovery.require_explicit_cancel_outcome(
+                {"ok": False, "error": {"code": 5065}}, backend)
+        with self.assertRaisesRegex(RuntimeError, "backend cancellation"):
+            recovery.require_explicit_cancel_outcome(
+                {"ok": False, "error": {"code": 1317}}, {"validated": False})
+
+        missing_parent = recovery.cancel_backend_evidence("\n".join(
+            [lines[0], lines[2]]), inflight)
+        self.assertFalse(missing_parent["validated"])
+        missing_child = recovery.cancel_backend_evidence("\n".join(
+            [lines[0], lines[1]]), inflight)
+        self.assertFalse(missing_child["validated"])
+        fail_other = recovery.cancel_backend_evidence("\n".join([
+            lines[0], lines[1].replace("info=FAIL", "info=FAIL_OTHER"), lines[2]]), inflight)
+        self.assertFalse(fail_other["validated"])
+        for invalid_ret in ("-4000", "0"):
+            with self.subTest(invalid_fail_ret=invalid_ret):
+                invalid_failure = recovery.cancel_backend_evidence("\n".join([
+                    lines[0], lines[1].replace("ret=-4072", f"ret={invalid_ret}"), lines[2]
+                ]), inflight)
+                self.assertFalse(invalid_failure["validated"])
+                self.assertEqual(["10"], invalid_failure["invalid_cancel_fail_task_ids"])
+        backend_success = recovery.cancel_backend_evidence(
+            "\n".join(lines + [
+                f'[{trace}] event="switch_state" payload="ret=0, trace_id={trace}, '
+                'task_id=12, info=SUCCESS"']), inflight)
+        self.assertFalse(backend_success["validated"])
+
+    def test_explicit_cancel_kills_exact_create_session_then_requires_cleanup(self):
+        class Process:
+            def poll(self):
+                return None
+        class Client:
+            def __init__(self):
+                self.started = []
+                self.run_sql = []
+            def start(self, sql):
+                self.started.append(sql)
+                return Process()
+            def run(self, sql, check=False):
+                self.run_sql.append(sql)
+                return {"ok": True, "rows": []}
+        client = Client()
+        pair = {"base_id": "100", "domain_id": "103", "docword_id": "104"}
+        inflight = {"pair": pair, "tasks": [["12", "100", "104", "999", "3", "10"]],
+                    "task_metadata": [["12", "10", "100", "104", "999", "3",
+                                       "2", "1", "Y100B-ABC"]],
+                    "task_cleanup_where": "task_id IN (10,12) OR parent_task_id IN (10)",
+                    "acquired_snapshots": [["1", "999", "1", "300"]]}
+        create_only = {"create": {"session_id": 41}, "drop": None}
+        overlap = {"create": {"session_id": 41}, "drop": {"session_id": 42}}
+        backend = {"validated": True}
+        events = []
+        def cleanup(*_args, **_kwargs):
+            events.append("cleanup")
+            return {"schema_count": [["0"]], "task_count": [["0"]],
+                    "snapshot_count": [["0"]]}
+        def final_log(*_args, **_kwargs):
+            self.assertEqual(["cleanup"], events)
+            events.append("final_log")
+            return {"validated": True, "text": "proof", "bytes": 5}
+        with mock.patch.object(recovery, "create_recovery_table"), \
+             mock.patch.object(recovery, "wait_for_inflight", return_value=inflight), \
+             mock.patch.object(recovery, "all_source_family_ids",
+                               return_value={"table_ids": ["100", "101", "102", "103", "104"]}), \
+             mock.patch.object(recovery, "assert_copy_window"), \
+             mock.patch.object(recovery, "wait_exact_owned_processlist",
+                               side_effect=(create_only, overlap)), \
+             mock.patch.object(recovery, "exact_owned_processlist", return_value=overlap), \
+             mock.patch.object(recovery, "task_family_reproof", return_value={"rows": []}), \
+             mock.patch.object(recovery, "capture_recovery_log_cursor",
+                               return_value={"inode": 1, "offset": 2}), \
+             mock.patch.object(recovery, "wait_cancel_backend_evidence", return_value=backend), \
+             mock.patch.object(recovery, "read_log_after_cursor", side_effect=final_log), \
+             mock.patch.object(recovery, "cancel_backend_evidence", return_value=backend), \
+             mock.patch.object(recovery, "query_rows", side_effect=([], [])), \
+             mock.patch.object(recovery.probe, "process_result", side_effect=(
+                 {"ok": False, "error": {"code": 1317}}, {"ok": True})), \
+             mock.patch.object(recovery, "wait_source_drop_cleanup", side_effect=cleanup), \
+             mock.patch.object(recovery.probe, "reap_owned_process",
+                               return_value={"reaped": True}):
+            result = recovery.run_client_cancel_source_drop_scenario(
+                SimpleNamespace(timeout=5), client, Path("/owned/base"),
+                "owned_db", "docs")
+        self.assertEqual("PASS", result["status"])
+        self.assertEqual(["cleanup", "final_log"], events)
+        self.assertIn("KILL QUERY 41", client.run_sql)
+        self.assertEqual("SET SESSION recyclebin=OFF; DROP TABLE `owned_db`.`docs`",
+                         client.started[1])
+
+    def test_source_drop_cleanup_rejects_any_schema_task_or_snapshot_residue(self):
+        class Client:
+            def __init__(self, residue):
+                self.residue = residue
+            def run(self, sql, check=False):
+                kind = ("schema" if "__all_table WHERE table_id IN" in sql else
+                        "task" if "__all_ddl_task_status" in sql else "snapshot")
+                return {"ok": True, "rows": [["1" if kind == self.residue else "0"]]}
+        inflight = {"acquired_snapshots": [["1", "999", "1", "300"]],
+                    "task_cleanup_where": "task_id IN (10,12) OR parent_task_id IN (10)"}
+        family = {"table_ids": ["100", "101", "102", "103", "104"]}
+        for residue in ("schema", "task", "snapshot"):
+            with self.subTest(residue=residue), self.assertRaisesRegex(RuntimeError, "residue"):
+                recovery.wait_source_drop_cleanup(Client(residue), inflight, family, 0.01)
+
+    def test_explicit_cancel_rejects_success_logged_during_cleanup(self):
+        class Process:
+            def poll(self):
+                return None
+        class Client:
+            def start(self, _sql):
+                return Process()
+            def run(self, _sql, check=False):
+                return {"ok": True, "rows": []}
+        client = Client()
+        inflight = {"pair": {"base_id": "100", "domain_id": "103", "docword_id": "104"},
+                    "tasks": [["12", "100", "104", "999", "3", "10"]],
+                    "task_metadata": [["12", "10", "100", "104", "999", "3",
+                                       "2", "1", "Y100B-ABC"]],
+                    "task_cleanup_where": "task_id IN (10,12) OR parent_task_id IN (10)",
+                    "acquired_snapshots": [["1", "999", "1", "300"]]}
+        create_only = {"create": {"session_id": 41}, "drop": None}
+        overlap = {"create": {"session_id": 41}, "drop": {"session_id": 42}}
+        initial_backend = {"validated": True}
+        final_backend = {"validated": False,
+                         "reason": "task reached SUCCESS after cancellation"}
+        progress = {}
+        def cleanup(*_args, **_kwargs):
+            progress["cleanup_zero"] = True
+            return {"schema_count": [["0"]], "task_count": [["0"]],
+                    "snapshot_count": [["0"]]}
+        def parse_final(*_args, **_kwargs):
+            self.assertTrue(progress.get("cleanup_zero"))
+            return final_backend
+        with mock.patch.object(recovery, "create_recovery_table"), \
+             mock.patch.object(recovery, "wait_for_inflight", return_value=inflight), \
+             mock.patch.object(recovery, "all_source_family_ids",
+                               return_value={"table_ids": ["100", "101", "102", "103", "104"]}), \
+             mock.patch.object(recovery, "assert_copy_window"), \
+             mock.patch.object(recovery, "wait_exact_owned_processlist",
+                               side_effect=(create_only, overlap)), \
+             mock.patch.object(recovery, "exact_owned_processlist", return_value=overlap), \
+             mock.patch.object(recovery, "task_family_reproof", return_value={"rows": []}), \
+             mock.patch.object(recovery, "capture_recovery_log_cursor",
+                               return_value={"inode": 1, "offset": 2}), \
+             mock.patch.object(recovery, "wait_cancel_backend_evidence",
+                               return_value=initial_backend), \
+             mock.patch.object(recovery, "read_log_after_cursor",
+                               return_value={"validated": True, "text": "late success", "bytes": 12}), \
+             mock.patch.object(recovery, "cancel_backend_evidence", side_effect=parse_final), \
+             mock.patch.object(recovery, "query_rows", side_effect=([], [])), \
+             mock.patch.object(recovery.probe, "process_result", side_effect=(
+                 {"ok": False, "error": {"code": 1317}}, {"ok": True})), \
+             mock.patch.object(recovery, "wait_source_drop_cleanup", side_effect=cleanup), \
+             mock.patch.object(recovery.probe, "reap_owned_process",
+                               return_value={"reaped": True}):
+            with self.assertRaisesRegex(RuntimeError, "backend cancellation"):
+                recovery.run_client_cancel_source_drop_scenario(
+                    SimpleNamespace(timeout=5), client, Path("/owned/base"),
+                    "owned_db", "docs", out=progress)
+        self.assertEqual("FAIL", progress["status"])
+        self.assertEqual("final_cancel_reproof", progress["failed_stage"])
 
     def test_source_family_rejects_missing_rowkey_aux_schema(self):
         pair = {"base_id": "100", "domain_id": "103", "docword_id": "104"}

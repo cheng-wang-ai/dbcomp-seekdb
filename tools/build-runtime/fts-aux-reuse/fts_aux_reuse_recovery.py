@@ -404,6 +404,31 @@ def capture_recovery_log_cursor(base: Path) -> dict[str, Any]:
     return {"path": str(path), "inode": info.st_ino, "offset": info.st_size}
 
 
+def read_log_after_cursor(base: Path, cursor: dict[str, Any]) -> dict[str, Any]:
+    path = base / "log" / "seekdb.log"
+    evidence: dict[str, Any] = {"cursor": cursor, "validated": False}
+    try:
+        info = path.stat()
+        offset = int(cursor.get("offset", -1))
+        if info.st_ino != cursor.get("inode") or offset < 0 or info.st_size < offset:
+            evidence["reason"] = "cancel log rotated or truncated"
+            return evidence
+        size = info.st_size - offset
+        evidence.update(bytes=size, max_bytes=MAX_POST_RESTART_LOG_BYTES)
+        if size > MAX_POST_RESTART_LOG_BYTES:
+            evidence["reason"] = "cancel log interval exceeds bounded read"
+            return evidence
+        with path.open("rb") as stream:
+            stream.seek(offset)
+            evidence["text"] = stream.read(MAX_POST_RESTART_LOG_BYTES).decode(
+                "utf-8", errors="replace")
+        evidence["validated"] = True
+    except (OSError, TypeError, ValueError) as exc:
+        evidence.update(reason="cancel log cursor is unreadable",
+                        error_type=type(exc).__name__, error=str(exc)[:300])
+    return evidence
+
+
 def checkpoint_resume_evidence(base: Path, cursor: dict[str, Any],
                                inflight: dict[str, Any]) -> dict[str, Any]:
     path = base / "log" / "seekdb.log"
@@ -843,6 +868,183 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
                     raise RuntimeError("owned DDL client cleanup failed")
 
 
+def normalized_error_code(result: dict[str, Any]) -> int | None:
+    error = result.get("error")
+    value = error.get("code") if isinstance(error, dict) else None
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def owned_processlist_sessions(rows: list[list[str]], db: str, table: str,
+                               operation: str) -> list[dict[str, Any]]:
+    if operation not in {"create", "drop"}:
+        raise ValueError("unsupported processlist operation")
+    ref = re.escape(f"`{db}`.`{table}`".lower())
+    create_sql = re.compile(
+        rf'^create fulltext index fti on {ref}\(body\) with parser ik '
+        r'parser_properties=\(ik_mode="smart"\)$')
+    drop_sql = re.compile(
+        rf'^(?:set session recyclebin=off; )?drop table {ref}$')
+    expected_sql = create_sql if operation == "create" else drop_sql
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        if len(row) < 8:
+            continue
+        info = row[-1] or ""
+        normalized = " ".join(info.lower().split())
+        if str(row[4]).lower() == "query" and expected_sql.fullmatch(normalized):
+            try:
+                session_id = int(row[0])
+            except (TypeError, ValueError):
+                continue
+            if session_id > 0:
+                found.append({"session_id": session_id, "db": row[3],
+                              "command": row[4], "state": row[6], "sql": info})
+    return found
+
+
+def exact_owned_processlist(client: Any, db: str, table: str,
+                            create_process: subprocess.Popen[str],
+                            drop_process: subprocess.Popen[str] | None = None) -> dict[str, Any]:
+    if create_process.poll() is not None or (drop_process is not None
+                                             and drop_process.poll() is not None):
+        raise CoverageBoundary("owned CREATE/DROP client is no longer running")
+    rows = query_rows(client, "SHOW FULL PROCESSLIST", "full processlist")
+    creates = owned_processlist_sessions(rows, db, table, "create")
+    drops = owned_processlist_sessions(rows, db, table, "drop")
+    if len(creates) != 1 or (drop_process is not None and len(drops) != 1):
+        raise CoverageBoundary("owned CREATE/DROP server session is missing or ambiguous")
+    if drop_process is None and drops:
+        raise CoverageBoundary("unexpected owned DROP server session before overlap")
+    if drops and creates[0]["session_id"] == drops[0]["session_id"]:
+        raise CoverageBoundary("CREATE and DROP server session IDs are not distinct")
+    return {"create": creates[0], "drop": drops[0] if drops else None,
+            "matching_create_count": len(creates), "matching_drop_count": len(drops)}
+
+
+def wait_exact_owned_processlist(client: Any, db: str, table: str,
+                                 create_process: subprocess.Popen[str], timeout: int,
+                                 drop_process: subprocess.Popen[str] | None = None) -> dict[str, Any]:
+    deadline = time.monotonic() + min(timeout, 30)
+    last_error = "not sampled"
+    while time.monotonic() < deadline:
+        try:
+            return exact_owned_processlist(
+                client, db, table, create_process, drop_process)
+        except CoverageBoundary as exc:
+            last_error = str(exc)
+            if create_process.poll() is not None or (drop_process is not None
+                                                     and drop_process.poll() is not None):
+                break
+        time.sleep(0.02)
+    raise CoverageBoundary("owned server processlist window was not observed: " + last_error)
+
+
+def task_family_reproof(client: Any, inflight: dict[str, Any]) -> dict[str, Any]:
+    rows = query_rows(client,
+        "SELECT task_id,parent_task_id,object_id,target_object_id,snapshot_version,status,"
+        "task_version,execution_id,trace_id FROM oceanbase.__all_ddl_task_status WHERE "
+        + inflight["task_cleanup_where"] + " ORDER BY task_id", "DDL task family")
+    child = inflight["task_metadata"][0]
+    child_rows = [row for row in rows if len(row) == 9 and row[0] == child[0]]
+    parent_rows = [row for row in rows if len(row) == 9 and row[0] == child[1]]
+    if len(child_rows) != 1 or child_rows[0] != child or len(parent_rows) != 1:
+        raise CoverageBoundary("original parent/child task family is not stably active")
+    return {"rows": rows, "child_status": child_rows[0][5],
+            "parent_status": parent_rows[0][5]}
+
+
+def cancel_backend_evidence(text: str, inflight: dict[str, Any]) -> dict[str, Any]:
+    child = inflight.get("task_metadata", [[]])[0]
+    evidence: dict[str, Any] = {"validated": False}
+    if len(child) != 9:
+        evidence["reason"] = "cancel evidence lacks exact child metadata"
+        return evidence
+    child_id, parent_id, _base, _target, _snapshot, _status, version, _execution, trace = child
+    if version != "2" or not trace:
+        evidence["reason"] = "cancel evidence identity is not task version 2"
+        return evidence
+    token = lambda name, value: re.compile(
+        rf"\b{re.escape(name)}[=:]{re.escape(str(value))}(?![0-9A-Za-z_])")
+    trace_pattern = re.compile(
+        rf"(?:\[{re.escape(trace)}\]|\btrace_id[=:]{re.escape(trace)}(?![0-9A-Za-z_-]))")
+    lines = text.splitlines()
+    bound = [line for line in lines if trace_pattern.search(line)]
+    cancel = [line for line in bound if "finish cancel ddl task" in line
+              and re.search(r"(?<![0-9A-Za-z_])ret[=:]0(?!\d)", line)]
+    switches = {task_id: [line for line in bound if 'event="switch_state"' in line
+                          and token("task_id", task_id).search(line)]
+                for task_id in (parent_id, child_id)}
+    exact_info = lambda status, line: bool(re.search(
+        rf"(?<![0-9A-Za-z_])info={re.escape(status)}(?![0-9A-Za-z_])", line))
+    failed = {task_id: [line for line in values if exact_info("FAIL", line)]
+              for task_id, values in switches.items()}
+    cancel_failure = lambda line: bool(re.search(
+        r'payload="ret=(?:-4072|-5065)(?:,|\")', line))
+    invalid_fail = {task_id: [line for line in values if not cancel_failure(line)]
+                    for task_id, values in failed.items()}
+    forbidden = {task_id: [line for line in values
+                            if exact_info("SUCCESS", line)
+                            or exact_info("TAKE_EFFECT", line)]
+                 for task_id, values in switches.items()}
+    evidence.update(
+        trace_id=trace, task_version=version,
+        cancel_finish_count=len(cancel),
+        failed_task_ids=sorted(
+            (task_id for task_id, values in failed.items() if values), key=int),
+        forbidden_terminal_task_ids=sorted(
+            (task_id for task_id, values in forbidden.items() if values), key=int),
+        invalid_cancel_fail_task_ids=sorted(
+            (task_id for task_id, values in invalid_fail.items() if values), key=int),
+        selected_sha256={
+            "cancel": [hashlib.sha256(line.encode()).hexdigest() for line in cancel],
+            "parent_fail": [hashlib.sha256(line.encode()).hexdigest()
+                            for line in failed[parent_id]],
+            "child_fail": [hashlib.sha256(line.encode()).hexdigest()
+                           for line in failed[child_id]],
+        },
+        selected_line_excerpts={
+            "cancel": [line[:2048] for line in cancel],
+            "parent_fail": [line[:2048] for line in failed[parent_id]],
+            "child_fail": [line[:2048] for line in failed[child_id]],
+        })
+    evidence["validated"] = (len(cancel) >= 1 and bool(failed[parent_id])
+                             and bool(failed[child_id])
+                             and not any(invalid_fail.values())
+                             and not any(forbidden.values()))
+    evidence["reason"] = ("backend parent and child cancellation validated"
+                          if evidence["validated"] else
+                          "backend cancellation/FAIL evidence is incomplete or contradictory")
+    return evidence
+
+
+def wait_cancel_backend_evidence(base: Path, cursor: dict[str, Any],
+                                 inflight: dict[str, Any], timeout: int) -> dict[str, Any]:
+    deadline = time.monotonic() + min(timeout, 30)
+    last: dict[str, Any] = {"validated": False, "reason": "not sampled"}
+    while time.monotonic() < deadline:
+        interval = read_log_after_cursor(base, cursor)
+        if interval.get("validated") is not True:
+            return interval
+        last = cancel_backend_evidence(interval["text"], inflight)
+        last["cursor"] = cursor
+        last["bytes"] = interval["bytes"]
+        if last.get("validated"):
+            return last
+        time.sleep(0.02)
+    return last
+
+
+def require_explicit_cancel_outcome(create: dict[str, Any],
+                                    backend: dict[str, Any]) -> None:
+    if create.get("ok") is not False or normalized_error_code(create) != 1317:
+        raise RuntimeError("owned CREATE did not return exact query-interrupted error 1317")
+    if backend.get("validated") is not True:
+        raise RuntimeError("CREATE caller was interrupted without complete backend cancellation")
+
+
 def all_source_family_ids(client: Any, pair: dict[str, str]) -> dict[str, Any]:
     rows = query_rows(client,
         "SELECT table_id,index_type,table_name FROM oceanbase.__all_table WHERE "
@@ -887,13 +1089,18 @@ def wait_source_drop_cleanup(client: Any, inflight: dict[str, Any],
 
 
 def require_source_drop_outcome(overlap: bool, drop: dict[str, Any],
-                                create: dict[str, Any]) -> None:
+                                create: dict[str, Any], *,
+                                backend_cancel_validated: bool = False) -> bool:
     if not overlap:
         raise CoverageBoundary("DROP and CREATE were not concurrently active in REDEFINITION")
     if drop.get("ok") is not True:
         raise RuntimeError("owned source DROP TABLE failed: " + str(drop.get("error"))[:300])
     if create.get("ok") is True:
-        raise CoverageBoundary("CREATE completed successfully; source-drop cancellation not covered")
+        return False
+    if normalized_error_code(create) == 1317 and backend_cancel_validated:
+        return True
+    raise CoverageBoundary(
+        "automatic CREATE failed without exact 1317 and same-trace backend cancellation proof")
 
 
 def run_source_drop_scenario(args: argparse.Namespace, client: Any, db: str,
@@ -933,12 +1140,17 @@ def run_source_drop_scenario(args: argparse.Namespace, client: Any, db: str,
         result["drop_result"] = drop
         ddl_result = probe.process_result(ddl, args.timeout)
         result["create_ddl_result"] = ddl_result
-        require_source_drop_outcome(overlap, drop, ddl_result)
         result["stage"] = "cleanup"
         cleanup = wait_source_drop_cleanup(
             client, inflight, family, args.timeout, progress=result)
-        result.update({"status": "PASS", "overlap_observed": True, "inflight": inflight,
-                "source_family": family, "drop_ok": True, "create_ddl_ok": False,
+        result["cleanup"] = cleanup
+        automatic_cancel = require_source_drop_outcome(overlap, drop, ddl_result)
+        result.update({"status": "SCOPED_PASS", "mode": "automatic_source_drop_observation",
+                "overlap_observed": True, "inflight": inflight,
+                "source_family": family, "drop_ok": True,
+                "automatic_cancel_observed": automatic_cancel,
+                "create_ddl_ok": ddl_result.get("ok") is True,
+                "create_ddl_error_code": normalized_error_code(ddl_result),
                 "create_ddl_error": ddl_result.get("error"), "cleanup": cleanup,
                 "stage": "complete"})
         return result
@@ -965,6 +1177,116 @@ def run_source_drop_scenario(args: argparse.Namespace, client: Any, db: str,
                 raise RuntimeError("owned source-drop client cleanup failed")
 
 
+def run_client_cancel_source_drop_scenario(
+        args: argparse.Namespace, client: Any, base: Path, db: str, table: str, *,
+        out: dict[str, Any] | None = None) -> dict[str, Any]:
+    result = out if out is not None else {}
+    result.update(status="FAIL", mode="client_cancel_then_source_drop",
+                  table=table, stage="create_table")
+    ddl: subprocess.Popen[str] | None = None
+    drop_process: subprocess.Popen[str] | None = None
+    try:
+        create_recovery_table(client, db, table, False)
+        table_ref = f"{probe.ident(db)}.{probe.ident(table)}"
+        ddl = client.start(f"CREATE FULLTEXT INDEX fti ON {table_ref}(body) WITH PARSER ik "
+                           "PARSER_PROPERTIES=(ik_mode=\"smart\")")
+        result["stage"] = "wait_for_inflight"
+        inflight = wait_for_inflight(client, db, table, ddl, args.timeout, True)
+        result["inflight"] = inflight
+        family = all_source_family_ids(client, inflight["pair"])
+        result["source_family"] = family
+        assert_copy_window(client, inflight)
+        result["stage"] = "create_processlist"
+        first = wait_exact_owned_processlist(client, db, table, ddl, args.timeout)
+        result["create_processlist"] = first
+
+        result["stage"] = "drop_overlap"
+        drop_process = client.start(f"SET SESSION recyclebin=OFF; DROP TABLE {table_ref}")
+        overlap = wait_exact_owned_processlist(
+            client, db, table, ddl, args.timeout, drop_process)
+        result["overlap_processlist"] = overlap
+        assert_copy_window(client, inflight)
+        family_again = all_source_family_ids(client, inflight["pair"])
+        if family_again["table_ids"] != family["table_ids"]:
+            raise CoverageBoundary("source family changed before client cancellation")
+        result["task_family_before_cancel"] = task_family_reproof(client, inflight)
+        second = exact_owned_processlist(client, db, table, ddl, drop_process)
+        result["pre_kill_processlist"] = second
+        if (first["create"]["session_id"] != overlap["create"]["session_id"]
+                or overlap["create"]["session_id"] != second["create"]["session_id"]
+                or overlap["drop"]["session_id"] != second["drop"]["session_id"]):
+            raise CoverageBoundary("owned CREATE/DROP server session identity changed")
+
+        cursor = capture_recovery_log_cursor(base)
+        result["cancel_log_cursor"] = cursor
+        create_session_id = second["create"]["session_id"]
+        result["stage"] = "kill_query"
+        kill_result = client.run(f"KILL QUERY {create_session_id}", check=False)
+        result["kill_query_result"] = kill_result
+        if kill_result.get("ok") is not True:
+            raise RuntimeError("KILL QUERY for owned CREATE session failed")
+
+        result["stage"] = "create_interrupted"
+        create_result = probe.process_result(ddl, args.timeout)
+        result["create_ddl_result"] = create_result
+        target_rows = query_rows(client,
+            "SELECT index_status FROM oceanbase.__all_table WHERE table_id="
+            + str(int(inflight["pair"]["docword_id"])), "cancelled target status")
+        result["target_status_after_cancel"] = target_rows
+        if any(row and row[0] == probe.AVAILABLE for row in target_rows):
+            raise RuntimeError("cancelled target became AVAILABLE")
+        backend = wait_cancel_backend_evidence(base, cursor, inflight, args.timeout)
+        result["backend_cancel_evidence"] = backend
+        require_explicit_cancel_outcome(create_result, backend)
+
+        result["stage"] = "drop_finish"
+        drop_result = probe.process_result(drop_process, args.timeout)
+        result["drop_result"] = drop_result
+        if drop_result.get("ok") is not True:
+            raise RuntimeError("owned source DROP TABLE failed after client cancellation")
+        result["stage"] = "cleanup"
+        cleanup = wait_source_drop_cleanup(
+            client, inflight, family, args.timeout, progress=result)
+        result["cleanup"] = cleanup
+        result["stage"] = "final_cancel_reproof"
+        final_interval = read_log_after_cursor(base, cursor)
+        final_backend = (cancel_backend_evidence(final_interval.get("text", ""), inflight)
+                         if final_interval.get("validated") is True else final_interval)
+        final_backend["cursor"] = cursor
+        final_backend["bytes"] = final_interval.get("bytes")
+        result["final_backend_cancel_evidence"] = final_backend
+        require_explicit_cancel_outcome(create_result, final_backend)
+        final_target_rows = query_rows(client,
+            "SELECT index_status FROM oceanbase.__all_table WHERE table_id="
+            + str(int(inflight["pair"]["docword_id"])), "final cancelled target status")
+        result["final_target_status"] = final_target_rows
+        if any(row and row[0] == probe.AVAILABLE for row in final_target_rows):
+            raise RuntimeError("cancelled target became AVAILABLE after backend cancellation")
+        result.update(status="PASS", stage="complete", cleanup=cleanup,
+                      explicit_cancel_validated=True)
+        return result
+    except Exception as exc:
+        result.update(status=("COVERAGE_BOUNDARY" if isinstance(
+                          exc, (CoverageBoundary, probe.CoverageBoundary)) else "FAIL"),
+                      failed_stage=result.get("stage"), error_type=type(exc).__name__,
+                      error=str(exc)[:800])
+        raise
+    finally:
+        cleanup_failed = False
+        for name, process in (("drop_process_cleanup", drop_process),
+                              ("ddl_process_cleanup", ddl)):
+            if process is not None and process.poll() is None:
+                result[name] = probe.reap_owned_process(process)
+                cleanup_failed |= not result[name].get("reaped")
+        if cleanup_failed:
+            prior_status = result["status"]
+            result.update(status="FAIL", prior_status=prior_status,
+                          process_cleanup_failed=True)
+            if prior_status in {"PASS", "SCOPED_PASS"}:
+                result["failed_stage"] = "client_process_cleanup"
+                raise RuntimeError("owned explicit-cancel client cleanup failed")
+
+
 def run_probe(args: argparse.Namespace) -> dict[str, Any]:
     base, binary = validate_instance_paths(args.base_dir, args.binary, args.runner_temp)
     binary_pin = pin_binary(binary)
@@ -989,10 +1311,21 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         report["source_drop"] = source_drop
         run_source_drop_scenario(
             args, client, db, "recovery_source_drop", out=source_drop)
-        scoped = any(item["status"] == "SCOPED_PASS" for item in report["scenarios"])
+        explicit_cancel: dict[str, Any] = {}
+        report["client_cancel_then_source_drop"] = explicit_cancel
+        run_client_cancel_source_drop_scenario(
+            args, client, base, db, "recovery_client_cancel_drop", out=explicit_cancel)
+        if explicit_cancel.get("explicit_cancel_validated") is not True:
+            raise RuntimeError("supported client cancellation scenario did not validate")
+        scoped = (any(item["status"] == "SCOPED_PASS" for item in report["scenarios"])
+                  or source_drop.get("automatic_cancel_observed") is not True)
         report["scope_summary"] = {
             "full_physical_tuple_pass": not scoped,
-            "legacy_partition_boundary": scoped,
+            "legacy_partition_boundary": any(
+                item["status"] == "SCOPED_PASS" for item in report["scenarios"]),
+            "automatic_source_drop_cancel_observed":
+                source_drop.get("automatic_cancel_observed") is True,
+            "explicit_client_cancel_backend_cleanup_validated": True,
             "public_match_dml_restart_and_cleanup_required": True,
         }
         report["status"] = "SCOPED_PASS" if scoped else "PASS"
@@ -1009,7 +1342,8 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         if not report["cleanup"].get("dropped"):
             report["prior_status"] = report["status"]
             report["status"] = "FAIL"
-        children = report.get("scenarios", []) + [report.get("source_drop", {})]
+        children = report.get("scenarios", []) + [report.get("source_drop", {}),
+            report.get("client_cancel_then_source_drop", {})]
         if any(item.get("process_cleanup_failed") for item in children):
             report.setdefault("prior_status", report["status"])
             report["status"] = "FAIL"

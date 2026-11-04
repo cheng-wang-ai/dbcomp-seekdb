@@ -42,6 +42,14 @@ Normal primary-key tables exercise domain reuse. Partitioned tables explicitly
 exercise the legacy base-source fallback needed for partition-key materialization,
 report `optimized=false`, and require base plus target snapshot holds. They are
 not reported as partitioned physical-reuse coverage.
+Concurrent source DROP may validly finish after CREATE succeeds. That observation
+requires complete family/task/snapshot cleanup and reports automatic cancellation
+as unobserved. A separate `client_cancel_then_source_drop` case uses the supported
+`KILL QUERY` path on the uniquely identified owned CREATE session. It requires
+error 1317, matching server cancellation and parent/child cancellation failures,
+then physical DROP and zero residual state. It rejects a caller interruption
+whose background task succeeds. This case never claims automatic DROP cancellation.
+Only the DROP session disables its recyclebin; global settings are unchanged.
 Build-window and post-build DML use explicit phases with distinct owned insert IDs,
 seed-row deletes, update targets, and update bodies so the second phase cannot
 accidentally replay or conflict with the first.
@@ -72,6 +80,9 @@ default-off, source-only and incompatible with profiling and paired runs.
 An unobserved required window is a coverage boundary and fails the optional
 runtime gate. Production runtime evidence remains required before claiming any
 of these scenarios passed.
+The source-only workflow runs the original FTS mysqltests after a successful
+release build even if this optional probe fails. Both results still participate
+independently in the final workflow failure status.
 
 One old interface limitation has a separate scoped result: user direct SELECT
 on partitioned hidden aux tables resolves the inherited partition expression
