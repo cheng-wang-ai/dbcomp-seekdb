@@ -883,6 +883,7 @@ PY
           --output "$output_dir/fts-aux-reuse.json" --timeout 180
         python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_long_tx.py" \
           --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+          --base-dir "$fts_base_dir" \
           --output "$output_dir/fts-aux-reuse-long-tx.json" --timeout 180
         python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_recovery.py" \
           --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \

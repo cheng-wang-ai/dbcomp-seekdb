@@ -20,8 +20,12 @@ that state remains stable.  If either window is not observed, or catalog/hidden-
 index direct-select privileges are missing, the result is
 `COVERAGE_BOUNDARY` (exit 3), never PASS. This SQL-only probe does not restart
 the server. The separate `fts_aux_reuse_long_tx.py` checks a real persistent
-transaction and the first same-base create-index child barrier for normal and
-partitioned tables. It does not claim to isolate the docword-specific barrier.
+transaction and reports either the observed pre-task base-lock barrier or the
+first same-base create-index child barrier. The pre-task case requires new,
+trace-bound lock conflicts after its log cursor, a continuously empty successful
+task catalog, a visible owned CREATE, and a second transaction proof immediately
+before COMMIT. Both normal and partitioned cases retain all post-COMMIT checks.
+It does not claim to isolate the docword-specific barrier.
 
 The separate CI-only `fts_aux_reuse_recovery.py` checks normal and partitioned
 recovery during a persisted docword-copy snapshot, using the same binary, data
