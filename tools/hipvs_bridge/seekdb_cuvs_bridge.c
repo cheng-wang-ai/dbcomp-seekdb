@@ -112,7 +112,7 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
   h->ip->build_algo = NN_DESCENT;
   h->ip->graph_degree = 128;
   h->ip->intermediate_graph_degree = 192;
-  h->ip->nn_descent_niter = 60;
+  h->ip->nn_descent_niter = 40;
   if (cuvsCagraIndexCreate(&h->idx)      != CUVS_SUCCESS) goto fail_ip;
   if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
   h->n = n; h->dim = dim;
@@ -140,7 +140,8 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
       neighbors_bytes != distances_bytes) { rc=9; goto done; }
   size_t required_itopk = 0;
   if (seekdb_cuvs_mul_size((size_t)topk, 4, &required_itopk)) { rc=9; goto done; }
-  if (required_itopk < 512) required_itopk = 512;
+  const size_t quality_floor = topk >= 100 ? 768 : 512;
+  if (required_itopk < quality_floor) required_itopk = quality_floor;
   if (!h->sp) {
     if (cuvsCagraSearchParamsCreate(&h->sp) != CUVS_SUCCESS) { rc=14; goto done; }
     h->default_itopk_size = h->sp->itopk_size;
