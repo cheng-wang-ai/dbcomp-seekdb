@@ -4821,6 +4821,12 @@ int ObDDLService::create_aux_index_task_(
           } else if (OB_FAIL(expected_name.append("_fts_doc_word"))) {
           } else if (expected_name.string() != idx_schema->get_table_name_str()) {
             ret = OB_SCHEMA_ERROR;
+          } else if (idx_schema->need_partition_key_for_build_local_index(*source_schema)) {
+            // Domain rows contain the four FTS values, without the base
+            // partition keys and generated-key dependencies needed by DDL.
+            LOG_INFO("keep FTS base source for partition key materialization",
+                     K(parent_task_id), "source_table_id", param.build_source_table_id_,
+                     "target_table_id", idx_schema->get_table_id());
           } else {
             param.build_source_table_id_ = source_schema->get_table_id();
           }
