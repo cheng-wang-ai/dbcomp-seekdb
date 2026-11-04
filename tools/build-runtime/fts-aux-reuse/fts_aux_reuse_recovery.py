@@ -33,6 +33,8 @@ START_PARAMETERS = ("memory_budget=2G", "datafile_size=2G", "log_disk_size=2G",
                     "cpu_count=2")
 REQUIRED_FTS_FAMILY_TYPES = {"11", "12", "13", "14"}
 MAX_POST_RESTART_LOG_BYTES = 32 * 1024 * 1024
+PROCESSLIST_PROJECTION = (
+    "SELECT ID,USER,HOST,DB,COMMAND,TIME,STATE,INFO FROM information_schema.PROCESSLIST")
 
 
 def _load_probe() -> Any:
@@ -890,7 +892,7 @@ def owned_processlist_sessions(rows: list[list[str]], db: str, table: str,
     expected_sql = create_sql if operation == "create" else drop_sql
     found: list[dict[str, Any]] = []
     for row in rows:
-        if len(row) < 8:
+        if len(row) != 8:
             continue
         info = row[-1] or ""
         normalized = " ".join(info.lower().split())
@@ -907,13 +909,25 @@ def owned_processlist_sessions(rows: list[list[str]], db: str, table: str,
 
 def exact_owned_processlist(client: Any, db: str, table: str,
                             create_process: subprocess.Popen[str],
-                            drop_process: subprocess.Popen[str] | None = None) -> dict[str, Any]:
+                            drop_process: subprocess.Popen[str] | None = None, *,
+                            observations: dict[str, Any] | None = None) -> dict[str, Any]:
     if create_process.poll() is not None or (drop_process is not None
                                              and drop_process.poll() is not None):
+        if observations is not None:
+            observations["clients_running"] = False
         raise CoverageBoundary("owned CREATE/DROP client is no longer running")
-    rows = query_rows(client, "SHOW FULL PROCESSLIST", "full processlist")
+    rows = query_rows(client, PROCESSLIST_PROJECTION, "projected processlist")
     creates = owned_processlist_sessions(rows, db, table, "create")
     drops = owned_processlist_sessions(rows, db, table, "drop")
+    if observations is not None:
+        owned_ref = f"`{db}`.`{table}`".lower()
+        observations.update(
+            query=PROCESSLIST_PROJECTION, clients_running=True, row_count=len(rows),
+            column_counts=sorted({len(row) for row in rows}),
+            matching_create_count=len(creates), matching_drop_count=len(drops),
+            owned_rows=[[str(value)[:2048] for value in row]
+                        for row in rows if any(owned_ref in str(value).lower()
+                                               for value in row)][:8])
     if len(creates) != 1 or (drop_process is not None and len(drops) != 1):
         raise CoverageBoundary("owned CREATE/DROP server session is missing or ambiguous")
     if drop_process is None and drops:
@@ -926,15 +940,18 @@ def exact_owned_processlist(client: Any, db: str, table: str,
 
 def wait_exact_owned_processlist(client: Any, db: str, table: str,
                                  create_process: subprocess.Popen[str], timeout: int,
-                                 drop_process: subprocess.Popen[str] | None = None) -> dict[str, Any]:
+                                 drop_process: subprocess.Popen[str] | None = None, *,
+                                 observations: dict[str, Any] | None = None) -> dict[str, Any]:
     deadline = time.monotonic() + min(timeout, 30)
     last_error = "not sampled"
     while time.monotonic() < deadline:
         try:
             return exact_owned_processlist(
-                client, db, table, create_process, drop_process)
+                client, db, table, create_process, drop_process, observations=observations)
         except CoverageBoundary as exc:
             last_error = str(exc)
+            if observations is not None:
+                observations["last_error"] = last_error
             if create_process.poll() is not None or (drop_process is not None
                                                      and drop_process.poll() is not None):
                 break
@@ -1197,20 +1214,27 @@ def run_client_cancel_source_drop_scenario(
         result["source_family"] = family
         assert_copy_window(client, inflight)
         result["stage"] = "create_processlist"
-        first = wait_exact_owned_processlist(client, db, table, ddl, args.timeout)
+        observations: dict[str, Any] = {}
+        result["processlist_observations"] = observations
+        first = wait_exact_owned_processlist(
+            client, db, table, ddl, args.timeout,
+            observations=observations.setdefault("create", {}))
         result["create_processlist"] = first
 
         result["stage"] = "drop_overlap"
         drop_process = client.start(f"SET SESSION recyclebin=OFF; DROP TABLE {table_ref}")
         overlap = wait_exact_owned_processlist(
-            client, db, table, ddl, args.timeout, drop_process)
+            client, db, table, ddl, args.timeout, drop_process,
+            observations=observations.setdefault("overlap", {}))
         result["overlap_processlist"] = overlap
         assert_copy_window(client, inflight)
         family_again = all_source_family_ids(client, inflight["pair"])
         if family_again["table_ids"] != family["table_ids"]:
             raise CoverageBoundary("source family changed before client cancellation")
         result["task_family_before_cancel"] = task_family_reproof(client, inflight)
-        second = exact_owned_processlist(client, db, table, ddl, drop_process)
+        second = exact_owned_processlist(
+            client, db, table, ddl, drop_process,
+            observations=observations.setdefault("final", {}))
         result["pre_kill_processlist"] = second
         if (first["create"]["session_id"] != overlap["create"]["session_id"]
                 or overlap["create"]["session_id"] != second["create"]["session_id"]

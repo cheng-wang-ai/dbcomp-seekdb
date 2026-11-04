@@ -627,6 +627,40 @@ class RecoveryProbeTests(unittest.TestCase):
             recovery.exact_owned_processlist(
                 Client([wrong, drop]), "owned_db", "docs", Process(), Process())
 
+    def test_processlist_uses_stable_projection_and_retains_owned_mismatch(self):
+        create = ["41", "root", "127.0.0.1:1234", "NULL", "Query", "1", "ACTIVE",
+                  'CREATE FULLTEXT INDEX fti ON `owned_db`.`docs`(body) WITH PARSER ik '
+                  'PARSER_PROPERTIES=(ik_mode="smart")']
+        # A701's underlying SHOW virtual table has sql_id before time and 33 columns.
+        virtual = create[:5] + ["sql-id"] + create[5:] + ["0"] * 24
+        self.assertEqual(33, len(virtual))
+        self.assertEqual([], recovery.owned_processlist_sessions(
+            [virtual], "owned_db", "docs", "create"))
+
+        class Client:
+            def __init__(self, row):
+                self.row, self.queries = row, []
+            def run(self, sql, check=False):
+                self.queries.append(sql)
+                return {"ok": True, "rows": [self.row]}
+
+        process = mock.Mock(poll=mock.Mock(return_value=None))
+        client, observations = Client(create), {}
+        proof = recovery.exact_owned_processlist(
+            client, "owned_db", "docs", process, observations=observations)
+        self.assertEqual(41, proof["create"]["session_id"])
+        self.assertEqual([recovery.PROCESSLIST_PROJECTION], client.queries)
+        self.assertEqual([8], observations["column_counts"])
+        wrong = create.copy()
+        wrong[-1] = wrong[-1].replace("INDEX fti", "INDEX other")
+        client, observations = Client(wrong), {}
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "missing or ambiguous"):
+            recovery.exact_owned_processlist(
+                client, "owned_db", "docs", process, observations=observations)
+        self.assertEqual([wrong], observations["owned_rows"])
+        self.assertEqual(0, observations["matching_create_count"])
+        self.assertEqual([recovery.PROCESSLIST_PROJECTION], client.queries)
+
     def test_explicit_cancel_requires_1317_and_backend_parent_child_fail(self):
         trace = "Y100B-ABC"
         inflight = {"task_metadata": [["12", "10", "100", "104", "999", "3",
