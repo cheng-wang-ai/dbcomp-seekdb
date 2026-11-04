@@ -338,7 +338,7 @@ def create_recovery_table(client: Any, db: str, table: str, partitioned: bool) -
     for start in range(1, 20001, 250):
         rows = []
         for row_id in range(start, start + 250):
-            body = ("recovery repeat database OceanBase "
+            body = ("recovery repeat repeat database OceanBase "
                     + ("restartupdateseedq " if row_id == 1 else "")
                     + ("restartdeleteq " if row_id == 2 else "")
                     + f"row {row_id} sentinel")
@@ -381,22 +381,30 @@ def validate_activation(expect_reuse: bool, before: dict[str, list[str]],
 
 
 def compare_for_scenario(client: Any, db: str, table: str,
-                         expect_reuse: bool) -> dict[str, Any]:
+                         expect_reuse: bool, *, progress: dict[str, Any] | None = None,
+                         stage: str = "comparison") -> dict[str, Any]:
     allow_boundary = not expect_reuse
     result = probe.compare_pair(
         client, db, table, allow_legacy_partition_boundary=allow_boundary)
+    if progress is not None:
+        progress[stage] = result
+    def reject(message: str) -> None:
+        if progress is not None:
+            progress[stage + "_failure"] = message
+            progress["failure"] = {"stage": stage, "error": message}
+        raise RuntimeError(message)
     if not probe.comparison_passes_for_scope(
             result, allow_legacy_partition_boundary=allow_boundary):
-        raise RuntimeError("aux physical tuple comparison did not pass for scenario scope")
+        reject("aux physical tuple comparison did not pass for scenario scope")
     difference = result.get("difference", {}).get("passed")
     boundary = result.get("legacy_partition_boundary")
     if expect_reuse and difference is not True:
-        raise RuntimeError("normal domain-reuse scenario requires a complete tuple comparison")
+        reject("normal domain-reuse scenario requires a complete tuple comparison")
     if difference is None:
         if expect_reuse or not isinstance(boundary, dict) or boundary.get("validated") is not True:
-            raise RuntimeError("unvalidated physical tuple boundary cannot satisfy recovery scope")
+            reject("unvalidated physical tuple boundary cannot satisfy recovery scope")
     elif difference is not True:
-        raise RuntimeError("physical tuple comparison failed")
+        reject("physical tuple comparison failed")
     return result
 
 
@@ -428,7 +436,9 @@ def verify_partition_routing(client: Any, table_ref: str) -> dict[str, Any]:
 
 def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any],
                       before_logs: dict[str, list[str]], base: Path,
-                      timeout: int) -> dict[str, Any]:
+                      timeout: int, *, progress: dict[str, Any] | None = None) -> dict[str, Any]:
+    result = progress if progress is not None else {}
+    result["stage"] = "waiting_for_available"
     pair = inflight["pair"]
     deadline = time.monotonic() + timeout
     last_pair: dict[str, Any] | None = None
@@ -436,6 +446,7 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
         try:
             current = probe.locate_aux_pair(client, db, table)
             last_pair = asdict(current)
+            result["last_pair"] = last_pair
             if (current.domain_id == pair["domain_id"]
                     and current.docword_id == pair["docword_id"]
                     and current.domain_status == probe.AVAILABLE
@@ -443,15 +454,21 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
                 remaining_tasks = query_rows(client,
                     "SELECT COUNT(*) FROM oceanbase.__all_ddl_task_status WHERE "
                     + inflight["task_cleanup_where"], "recovered DDL task cleanup")
+                result["available_task_count"] = remaining_tasks
                 if remaining_tasks == [["0"]]:
                     break
-        except (probe.CoverageBoundary, CoverageBoundary):
-            pass
+        except (probe.CoverageBoundary, CoverageBoundary) as exc:
+            result["last_catalog_boundary"] = str(exc)
         time.sleep(0.1)
     else:
-        raise RuntimeError(f"DDL did not recover to AVAILABLE: {last_pair}")
+        message = f"DDL did not recover to AVAILABLE: {last_pair}"
+        result["failure"] = {"stage": result["stage"], "error": message}
+        raise RuntimeError(message)
+    result["stage"] = "comparison"
     comparison = compare_for_scenario(
-        client, db, table, inflight["expected_reuse"])
+        client, db, table, inflight["expected_reuse"], progress=result,
+        stage="comparison")
+    result["stage"] = "post_restart_dml"
     token = "restartmutationq"
     updated_body = "restartupdateq"
     table_ref = f"{probe.ident(db)}.{probe.ident(table)}"
@@ -462,10 +479,11 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
                         "restartupdateseedq": [], "restartdeleteq": []}
     matches: dict[str, Any] = {}
     for query_token, expected in expected_matches.items():
-        result = client.run(f"SELECT id FROM {table_ref} WHERE MATCH(body) "
+        match_result = client.run(f"SELECT id FROM {table_ref} WHERE MATCH(body) "
             f"AGAINST({probe.utf8(query_token)} IN BOOLEAN MODE) ORDER BY id", check=False)
-        matches[query_token] = {"ok": result.get("ok") is True,
-                                "expected": expected, "actual": result.get("rows")}
+        matches[query_token] = {"ok": match_result.get("ok") is True,
+                                "expected": expected, "actual": match_result.get("rows")}
+        result["matches"] = matches
     base_rows = client.run(
         f"SELECT id,HEX(CAST(body AS BINARY)) FROM {table_ref} "
         "WHERE id IN (1,2,900001) ORDER BY id", check=False)
@@ -473,31 +491,50 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
     mutation_ok = (all(item["ok"] and item["actual"] == item["expected"]
                        for item in matches.values())
                    and base_rows.get("ok") is True and base_rows.get("rows") == expected_base)
+    result["matches"] = matches
+    result["base_rows"] = base_rows
+    result["mutation_oracle_passed"] = mutation_ok
     if not mutation_ok:
+        result["failure"] = {"stage": result["stage"],
+                             "error": "post-restart MATCH/DML oracle failed"}
         raise RuntimeError("post-restart MATCH/DML oracle failed")
     partition_routing = None
     if not inflight["expected_reuse"]:
         partition_routing = verify_partition_routing(client, table_ref)
+        result["partition_routing_oracle"] = partition_routing
         if not partition_routing["passed"]:
+            result["failure"] = {"stage": result["stage"],
+                                 "error": "partitioned routing oracle failed"}
             raise RuntimeError("partitioned primary-key MATCH/EXPLAIN routing oracle failed")
+    result["stage"] = "post_dml_comparison"
     after_dml = compare_for_scenario(
-        client, db, table, inflight["expected_reuse"])
+        client, db, table, inflight["expected_reuse"], progress=result,
+        stage="post_dml")
+    result["stage"] = "cleanup"
     task_count = query_rows(client,
         "SELECT COUNT(*) FROM oceanbase.__all_ddl_task_status WHERE "
         + inflight["task_cleanup_where"], "DDL task cleanup")
+    result["task_count"] = task_count
     saved_snapshot_scns = sorted({str(int(row[1])) for row in inflight["acquired_snapshots"]})
     saved_tablets = sorted({str(int(row[3])) for row in inflight["acquired_snapshots"]})
     snapshot_count = query_rows(client,
         "SELECT COUNT(*) FROM oceanbase.__all_acquired_snapshot WHERE snapshot_type=1 "
         f"AND snapshot_scn IN ({','.join(saved_snapshot_scns)}) "
         f"AND tablet_id IN ({','.join(saved_tablets)})", "snapshot cleanup")
+    result["task_count"] = task_count
+    result["snapshot_count"] = snapshot_count
     if task_count != [["0"]] or snapshot_count != [["0"]]:
+        result["failure"] = {"stage": result["stage"],
+                             "error": "DDL task or snapshot cleanup failed"}
         raise RuntimeError("recovered DDL task or acquired snapshot was not cleaned")
+    result["stage"] = "activation"
     after_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
+    result["activation_after"] = {key: len(value) for key, value in after_logs.items()}
     activation = validate_activation(inflight["expected_reuse"], before_logs, after_logs)
+    result["activation"] = activation
     boundaries = [item.get("legacy_partition_boundary") for item in
                   (comparison, after_dml) if item.get("difference", {}).get("passed") is None]
-    return {"comparison": comparison, "post_dml": after_dml,
+    result.update({"comparison": comparison, "post_dml": after_dml,
             "physical_tuple_boundary": {"present": bool(boundaries),
                                          "validated": bool(boundaries)
                                          and all(item.get("validated") is True
@@ -508,43 +545,83 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
             "task_count": task_count, "snapshot_count": snapshot_count,
             "activation_before": {key: len(value) for key, value in before_logs.items()},
             "activation_after": {key: len(value) for key, value in after_logs.items()},
-            "activation": activation}
+            "activation": activation, "stage": "complete"})
+    return result
 
 
 def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path,
                  binary_pin: BinaryPin, db: str, table: str, partitioned: bool,
-                 expect_reuse: bool) -> dict[str, Any]:
-    create_recovery_table(client, db, table, partitioned)
-    ddl = client.start(f"CREATE FULLTEXT INDEX fti ON {probe.ident(db)}.{probe.ident(table)}"
-                       "(body) WITH PARSER ik PARSER_PROPERTIES=(ik_mode=\"smart\")")
+                 expect_reuse: bool, *, out: dict[str, Any] | None = None) -> dict[str, Any]:
+    result = out if out is not None else {}
+    result.update(status="FAIL", table=table, partitioned=partitioned,
+                  expected_reuse=expect_reuse,
+                  physical_source="domain" if expect_reuse else "base",
+                  optimized=expect_reuse, stage="create_table")
+    ddl = None
+    try:
+        create_recovery_table(client, db, table, partitioned)
+        ddl = client.start(f"CREATE FULLTEXT INDEX fti ON {probe.ident(db)}.{probe.ident(table)}"
+                           "(body) WITH PARSER ik PARSER_PROPERTIES=(ik_mode=\"smart\")")
+    except Exception as exc:
+        result.update(status=("COVERAGE_BOUNDARY" if isinstance(
+                          exc, (CoverageBoundary, probe.CoverageBoundary)) else "FAIL"),
+                      failed_stage=result.get("stage"), error_type=type(exc).__name__,
+                      error=str(exc)[:800])
+        raise
+    result["stage"] = "wait_for_inflight"
     try:
         inflight = wait_for_inflight(client, db, table, ddl, args.timeout, expect_reuse)
+        result["inflight"] = inflight
         pair = inflight["pair"]
         before_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
+        result["activation_before"] = {key: len(value) for key, value in before_logs.items()}
         def reprove() -> ProcessProof:
             assert_copy_window(client, inflight)
             return inspect_owned_process(base, binary, args.port, binary_pin=binary_pin)
+        result["stage"] = "pre_kill_identity"
         first = reprove()
+        result["pre_kill_process"] = asdict(first)
+        result["stage"] = "kill"
         killed = kill_owned_process(first,
             reprove)
+        result["killed_process"] = asdict(killed)
+        result["stage"] = "restart"
         restarted = restart_same_instance(args, base, binary, killed, binary_pin)
+        result["restarted_process"] = asdict(restarted)
+        result["stage"] = "recovery"
+        recovered_progress: dict[str, Any] = {}
+        result["recovered"] = recovered_progress
         recovered = wait_for_recovery(client, db, table, inflight, before_logs,
-                                      base, args.timeout)
+                                      base, args.timeout, progress=recovered_progress)
         scenario_status = ("SCOPED_PASS" if
                            recovered["physical_tuple_boundary"]["present"] else "PASS")
-        return {"status": scenario_status, "partitioned": partitioned,
-                "expected_reuse": expect_reuse,
-                "physical_source": "domain" if expect_reuse else "base",
-                "optimized": expect_reuse,
+        result.update({"status": scenario_status,
                 "physical_tuple_status": ("COVERAGE_BOUNDARY" if
                     recovered["physical_tuple_boundary"]["present"] else "PASS"),
                 "physical_tuple_boundary": recovered["physical_tuple_boundary"],
-                "inflight": inflight,
                 "killed_process": asdict(killed), "restarted_process": asdict(restarted),
-                "recovered": recovered}
+                "recovered": recovered, "stage": "complete"})
+        return result
+    except Exception as exc:
+        result.update(status=("COVERAGE_BOUNDARY" if isinstance(
+                          exc, (CoverageBoundary, probe.CoverageBoundary)) else "FAIL"),
+                      failed_stage=result.get("stage"), error_type=type(exc).__name__,
+                      error=str(exc)[:800])
+        if isinstance(result.get("recovered"), dict):
+            result["recovered"]["failure"] = {
+                "stage": result["recovered"].get("stage"),
+                "error_type": type(exc).__name__, "error": str(exc)[:800]}
+        raise
     finally:
-        if ddl.poll() is None:
-            probe.reap_owned_process(ddl)
+        if ddl is not None and ddl.poll() is None:
+            result["ddl_process_cleanup"] = probe.reap_owned_process(ddl)
+            if not result["ddl_process_cleanup"].get("reaped"):
+                prior_status = result["status"]
+                result.update(status="FAIL", prior_status=prior_status,
+                              process_cleanup_failed=True)
+                if prior_status in {"PASS", "SCOPED_PASS"}:
+                    result["failed_stage"] = "ddl_process_cleanup"
+                    raise RuntimeError("owned DDL client cleanup failed")
 
 
 def all_source_family_ids(client: Any, pair: dict[str, str]) -> dict[str, Any]:
@@ -563,7 +640,8 @@ def all_source_family_ids(client: Any, pair: dict[str, str]) -> dict[str, Any]:
 
 
 def wait_source_drop_cleanup(client: Any, inflight: dict[str, Any],
-                             family: dict[str, Any], timeout: int) -> dict[str, Any]:
+                             family: dict[str, Any], timeout: int, *,
+                             progress: dict[str, Any] | None = None) -> dict[str, Any]:
     snapshot_scns = sorted({str(int(row[1])) for row in inflight["acquired_snapshots"]})
     tablets = sorted({str(int(row[3])) for row in inflight["acquired_snapshots"]})
     deadline = time.monotonic() + timeout
@@ -581,6 +659,8 @@ def wait_source_drop_cleanup(client: Any, inflight: dict[str, Any],
             f"AND snapshot_scn IN ({','.join(snapshot_scns)}) "
             f"AND tablet_id IN ({','.join(tablets)})", "source-drop snapshot cleanup")
         last = {"schema_count": schemas, "task_count": tasks, "snapshot_count": snapshots}
+        if progress is not None:
+            progress["cleanup_last"] = last
         if schemas == [["0"]] and tasks == [["0"]] and snapshots == [["0"]]:
             return last
         time.sleep(0.1)
@@ -598,36 +678,72 @@ def require_source_drop_outcome(overlap: bool, drop: dict[str, Any],
 
 
 def run_source_drop_scenario(args: argparse.Namespace, client: Any, db: str,
-                             table: str) -> dict[str, Any]:
-    create_recovery_table(client, db, table, False)
-    table_ref = f"{probe.ident(db)}.{probe.ident(table)}"
-    ddl = client.start(f"CREATE FULLTEXT INDEX fti ON {table_ref}(body) WITH PARSER ik "
-                       "PARSER_PROPERTIES=(ik_mode=\"smart\")")
+                             table: str, *, out: dict[str, Any] | None = None) -> dict[str, Any]:
+    result = out if out is not None else {}
+    result.update(status="FAIL", table=table, stage="create_table")
+    ddl = None
+    try:
+        create_recovery_table(client, db, table, False)
+        table_ref = f"{probe.ident(db)}.{probe.ident(table)}"
+        ddl = client.start(f"CREATE FULLTEXT INDEX fti ON {table_ref}(body) WITH PARSER ik "
+                           "PARSER_PROPERTIES=(ik_mode=\"smart\")")
+    except Exception as exc:
+        result.update(status=("COVERAGE_BOUNDARY" if isinstance(
+                          exc, (CoverageBoundary, probe.CoverageBoundary)) else "FAIL"),
+                      failed_stage=result.get("stage"), error_type=type(exc).__name__,
+                      error=str(exc)[:800])
+        raise
+    result["stage"] = "wait_for_inflight"
     drop_process: subprocess.Popen[str] | None = None
     try:
         inflight = wait_for_inflight(client, db, table, ddl, args.timeout, True)
+        result["inflight"] = inflight
+        result["stage"] = "source_family"
         family = all_source_family_ids(client, inflight["pair"])
+        result["source_family"] = family
         assert_copy_window(client, inflight)
+        result["stage"] = "drop_overlap"
         drop_process = client.start(f"DROP TABLE {table_ref}")
         overlap = ddl.poll() is None and drop_process.poll() is None
+        result["overlap_observed"] = overlap
         if overlap:
             assert_copy_window(client, inflight)
         if not overlap:
-            if drop_process.poll() is None:
-                probe.reap_owned_process(drop_process)
             raise CoverageBoundary("DROP and CREATE were not concurrently active in REDEFINITION")
         drop = probe.process_result(drop_process, args.timeout)
+        result["drop_result"] = drop
         ddl_result = probe.process_result(ddl, args.timeout)
+        result["create_ddl_result"] = ddl_result
         require_source_drop_outcome(overlap, drop, ddl_result)
-        cleanup = wait_source_drop_cleanup(client, inflight, family, args.timeout)
-        return {"status": "PASS", "overlap_observed": True, "inflight": inflight,
+        result["stage"] = "cleanup"
+        cleanup = wait_source_drop_cleanup(
+            client, inflight, family, args.timeout, progress=result)
+        result.update({"status": "PASS", "overlap_observed": True, "inflight": inflight,
                 "source_family": family, "drop_ok": True, "create_ddl_ok": False,
-                "create_ddl_error": ddl_result.get("error"), "cleanup": cleanup}
+                "create_ddl_error": ddl_result.get("error"), "cleanup": cleanup,
+                "stage": "complete"})
+        return result
+    except Exception as exc:
+        result.update(status=("COVERAGE_BOUNDARY" if isinstance(
+                          exc, (CoverageBoundary, probe.CoverageBoundary)) else "FAIL"),
+                      failed_stage=result.get("stage"), error_type=type(exc).__name__,
+                      error=str(exc)[:800])
+        raise
     finally:
+        cleanup_failed = False
         if drop_process is not None and drop_process.poll() is None:
-            probe.reap_owned_process(drop_process)
-        if ddl.poll() is None:
-            probe.reap_owned_process(ddl)
+            result["drop_process_cleanup"] = probe.reap_owned_process(drop_process)
+            cleanup_failed |= not result["drop_process_cleanup"].get("reaped")
+        if ddl is not None and ddl.poll() is None:
+            result["ddl_process_cleanup"] = probe.reap_owned_process(ddl)
+            cleanup_failed |= not result["ddl_process_cleanup"].get("reaped")
+        if cleanup_failed:
+            prior_status = result["status"]
+            result.update(status="FAIL", prior_status=prior_status,
+                          process_cleanup_failed=True)
+            if prior_status in {"PASS", "SCOPED_PASS"}:
+                result["failed_stage"] = "client_process_cleanup"
+                raise RuntimeError("owned source-drop client cleanup failed")
 
 
 def run_probe(args: argparse.Namespace) -> dict[str, Any]:
@@ -646,11 +762,14 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         report["scenarios"] = []
         for table, partitioned, expect_reuse in (("recovery_normal", False, True),
                                                   ("recovery_partitioned", True, False)):
-            report["scenarios"].append(
-                run_scenario(args, client, base, binary, binary_pin, db, table,
-                             partitioned, expect_reuse))
-        report["source_drop"] = run_source_drop_scenario(
-            args, client, db, "recovery_source_drop")
+            scenario: dict[str, Any] = {}
+            report["scenarios"].append(scenario)
+            run_scenario(args, client, base, binary, binary_pin, db, table,
+                         partitioned, expect_reuse, out=scenario)
+        source_drop: dict[str, Any] = {}
+        report["source_drop"] = source_drop
+        run_source_drop_scenario(
+            args, client, db, "recovery_source_drop", out=source_drop)
         scoped = any(item["status"] == "SCOPED_PASS" for item in report["scenarios"])
         report["scope_summary"] = {
             "full_physical_tuple_pass": not scoped,
@@ -670,6 +789,10 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
             report["cleanup"] = {"dropped": False, "error": str(exc)[:300]}
         if not report["cleanup"].get("dropped"):
             report["prior_status"] = report["status"]
+            report["status"] = "FAIL"
+        children = report.get("scenarios", []) + [report.get("source_drop", {})]
+        if any(item.get("process_cleanup_failed") for item in children):
+            report.setdefault("prior_status", report["status"])
             report["status"] = "FAIL"
     return report
 

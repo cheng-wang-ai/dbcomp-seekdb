@@ -58,10 +58,10 @@ class RecoveryProbeTests(unittest.TestCase):
         self.assertEqual(81, len(client.sql))
         first_insert = client.sql[1]
         self.assertIn(recovery.probe.utf8(
-            "recovery repeat database OceanBase restartupdateseedq row 1 sentinel"),
+            "recovery repeat repeat database OceanBase restartupdateseedq row 1 sentinel"),
             first_insert)
         self.assertIn(recovery.probe.utf8(
-            "recovery repeat database OceanBase restartdeleteq row 2 sentinel"),
+            "recovery repeat repeat database OceanBase restartdeleteq row 2 sentinel"),
             first_insert)
         self.assertIn("(250,", first_insert)
         self.assertIn("(20000,", client.sql[-1])
@@ -122,6 +122,173 @@ class RecoveryProbeTests(unittest.TestCase):
                                return_value=False, create=True):
             with self.assertRaisesRegex(RuntimeError, "did not pass"):
                 recovery.compare_for_scenario(object(), "db", "partitioned", False)
+
+    def test_failed_tuple_or_frequency_gate_preserves_actual_comparison(self):
+        cases = (
+            {"difference": {"passed": False, "left_only": [["word", "1", "2", "3"]]}},
+            {"difference": {"passed": False, "domain_minus_docword_count": 0,
+                            "docword_minus_domain_count": 0},
+             "domain_content_gate": {"passed": False,
+                                     "repeated_frequency_observed": False},
+             "docword_content_gate": {"passed": False,
+                                      "repeated_frequency_observed": False}},
+        )
+        for actual in cases:
+            progress = {}
+            with self.subTest(actual=actual), \
+                 mock.patch.object(recovery.probe, "compare_pair", return_value=actual):
+                with self.assertRaisesRegex(RuntimeError, "did not pass"):
+                    recovery.compare_for_scenario(
+                        object(), "db", "normal", True, progress=progress)
+            self.assertIs(actual, progress["comparison"])
+            self.assertIn("comparison_failure", progress)
+            self.assertNotEqual("PASS", progress.get("status"))
+
+    def test_wait_for_recovery_retains_post_dml_diff_in_external_progress(self):
+        class Client:
+            def __init__(self):
+                self.match_rows = iter(([['900001']], [['1']], [], []))
+            def run(self, sql, check=True):
+                if "COUNT(*) FROM oceanbase.__all_ddl_task_status" in sql:
+                    return {"ok": True, "rows": [["0"]]}
+                if sql.startswith(("INSERT ", "UPDATE ", "DELETE ")):
+                    return {"ok": True, "rows": []}
+                if "WHERE MATCH(body)" in sql:
+                    return {"ok": True, "rows": next(self.match_rows)}
+                if "HEX(CAST(body AS BINARY))" in sql:
+                    return {"ok": True, "rows": [
+                        ["1", recovery.probe.sql_hex("restartupdateq")],
+                        ["900001", recovery.probe.sql_hex("restartmutationq")]]}
+                raise AssertionError(sql)
+
+        pair = recovery.probe.AuxPair(
+            "100", "103", "domain", recovery.probe.AVAILABLE,
+            "104", "docword", recovery.probe.AVAILABLE)
+        initial = {"difference": {"passed": True},
+                   "domain_content_gate": {"passed": True},
+                   "docword_content_gate": {"passed": True}}
+        post_dml = {"difference": {"passed": False,
+                                   "domain_minus_docword_count": 1,
+                                   "domain_minus_docword_sample": [["repeat", "1", "2", "3"]]},
+                    "domain_content_gate": {"passed": True},
+                    "docword_content_gate": {"passed": True}}
+        inflight = {"pair": {"domain_id": "103", "docword_id": "104"},
+                    "expected_reuse": True, "task_cleanup_where": "task_id IN (7)",
+                    "acquired_snapshots": [["1", "900", "7", "11"]]}
+        progress = {}
+        with mock.patch.object(recovery.probe, "locate_aux_pair", return_value=pair), \
+             mock.patch.object(recovery.probe, "compare_pair",
+                               side_effect=(initial, post_dml)), \
+             mock.patch.object(recovery.probe, "comparison_passes_for_scope",
+                               side_effect=(True, False), create=True):
+            with self.assertRaisesRegex(RuntimeError, "did not pass"):
+                recovery.wait_for_recovery(
+                    Client(), "db", "docs", inflight,
+                    {"source": [], "reorder": []}, Path("/unused"), 1,
+                    progress=progress)
+        self.assertIs(post_dml, progress["post_dml"])
+        self.assertEqual(1, progress["post_dml"]["difference"]
+                         ["domain_minus_docword_count"])
+        self.assertTrue(progress["mutation_oracle_passed"])
+        self.assertEqual(["900001"], progress["matches"]["restartmutationq"]["actual"][0])
+        self.assertEqual(["1", recovery.probe.sql_hex("restartupdateq")],
+                         progress["base_rows"]["rows"][0])
+        self.assertEqual("post_dml", progress["failure"]["stage"])
+
+    def test_restart_failure_retains_inflight_kill_and_failed_stage(self):
+        class Client:
+            def start(self, _sql):
+                return mock.Mock(poll=mock.Mock(return_value=None))
+
+        proof = recovery.ProcessProof(
+            42, os.getuid(), "/bin/seekdb", "binary-hash", "/tmp/instance",
+            ("seekdb",), 7, "marker-hash")
+        pin = recovery.BinaryPin("/bin/seekdb", "binary-hash", (1, 2, 3, 4, 5))
+        inflight = {"pair": {"domain_id": "10", "docword_id": "11"}}
+        progress = {}
+        args = SimpleNamespace(timeout=5, port=2881)
+        with mock.patch.object(recovery, "create_recovery_table"), \
+             mock.patch.object(recovery, "wait_for_inflight", return_value=inflight), \
+             mock.patch.object(recovery, "activation_lines",
+                               return_value={"source": [], "reorder": []}), \
+             mock.patch.object(recovery, "assert_copy_window"), \
+             mock.patch.object(recovery, "inspect_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "kill_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "restart_same_instance",
+                               side_effect=RuntimeError("restart fixture failure")), \
+             mock.patch.object(recovery.probe, "reap_owned_process", return_value={"reaped": False}):
+            with self.assertRaisesRegex(RuntimeError, "restart fixture failure"):
+                recovery.run_scenario(
+                    args, Client(), Path("/tmp/instance"), Path("/bin/seekdb"), pin,
+                    "db", "docs", False, True, out=progress)
+        self.assertEqual("FAIL", progress["status"])
+        self.assertEqual("restart", progress["failed_stage"])
+        self.assertEqual(inflight, progress["inflight"])
+        self.assertEqual(42, progress["killed_process"]["pid"])
+        self.assertTrue(progress["process_cleanup_failed"])
+        self.assertEqual("restart fixture failure", progress["error"])
+
+    def test_successful_scenario_fails_closed_when_ddl_client_is_not_reaped(self):
+        class Client:
+            def start(self, _sql):
+                return mock.Mock(poll=mock.Mock(return_value=None))
+
+        proof = recovery.ProcessProof(
+            42, os.getuid(), "/bin/seekdb", "binary-hash", "/tmp/instance",
+            ("seekdb",), 7, "marker-hash")
+        pin = recovery.BinaryPin("/bin/seekdb", "binary-hash", (1, 2, 3, 4, 5))
+        inflight = {"pair": {"domain_id": "10", "docword_id": "11"}}
+        recovered = {"physical_tuple_boundary": {"present": False}}
+        progress = {}
+        args = SimpleNamespace(timeout=5, port=2881)
+        with mock.patch.object(recovery, "create_recovery_table"), \
+             mock.patch.object(recovery, "wait_for_inflight", return_value=inflight), \
+             mock.patch.object(recovery, "activation_lines",
+                               return_value={"source": [], "reorder": []}), \
+             mock.patch.object(recovery, "assert_copy_window"), \
+             mock.patch.object(recovery, "inspect_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "kill_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "restart_same_instance", return_value=proof), \
+             mock.patch.object(recovery, "wait_for_recovery", return_value=recovered), \
+             mock.patch.object(recovery.probe, "reap_owned_process",
+                               return_value={"reaped": False}):
+            with self.assertRaisesRegex(RuntimeError, "cleanup failed"):
+                recovery.run_scenario(
+                    args, Client(), Path("/tmp/instance"), Path("/bin/seekdb"), pin,
+                    "db", "docs", False, True, out=progress)
+        self.assertEqual("FAIL", progress["status"])
+        self.assertEqual("PASS", progress["prior_status"])
+        self.assertEqual("ddl_process_cleanup", progress["failed_stage"])
+
+    def test_run_probe_keeps_preappended_scenario_when_tuple_gate_raises(self):
+        actual = {"difference": {"passed": False, "right_only": [["repeat", "7", "2", "9"]]},
+                  "content_contract": {"passed": True}}
+        def fail_scenario(*_args, **kwargs):
+            kwargs["out"].update(
+                status="FAIL", stage="recovery", failed_stage="comparison",
+                recovered={"comparison": actual,
+                           "failure": {"stage": "comparison", "error": "tuple gate"}})
+            raise RuntimeError("tuple gate")
+
+        args = SimpleNamespace(
+            base_dir=Path("/tmp/base"), binary=Path("/tmp/seekdb"),
+            runner_temp=Path("/tmp"), obclient=Path("/tmp/obclient"),
+            host="127.0.0.1", port=2881, user="root", timeout=5)
+        pin = recovery.BinaryPin("/tmp/seekdb", "hash", (1, 2, 3, 4, 5))
+        with mock.patch.object(recovery, "validate_instance_paths",
+                               return_value=(args.base_dir, args.binary)), \
+             mock.patch.object(recovery, "pin_binary", return_value=pin), \
+             mock.patch.object(recovery.probe, "Client", return_value=object()), \
+             mock.patch.object(recovery.probe, "make_database_name", return_value="owned"), \
+             mock.patch.object(recovery.probe, "create_owned_database"), \
+             mock.patch.object(recovery.probe, "cleanup_owned",
+                               return_value={"dropped": True}), \
+             mock.patch.object(recovery, "run_scenario", side_effect=fail_scenario):
+            report = recovery.run_probe(args)
+        self.assertEqual("FAIL", report["status"])
+        self.assertEqual(1, len(report["scenarios"]))
+        self.assertIs(actual, report["scenarios"][0]["recovered"]["comparison"])
+        self.assertEqual("comparison", report["scenarios"][0]["failed_stage"])
 
     def test_snapshot_evidence_requires_exact_child_scn_and_both_tablet_sets(self):
         tasks = [["7", "100", "202", "9000", "3", "6"]]
