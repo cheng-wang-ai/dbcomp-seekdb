@@ -452,9 +452,10 @@ def checkpoint_resume_evidence(base: Path, cursor: dict[str, Any],
                    ("object_id_", base_id), ("target_object_id_", target_id),
                    ("snapshot_version_", snapshot), ("task_status_", status),
                    ("task_version", version), ("execution_id_", execution),
-                   ("trace_id_", trace), ("build_source_table_id_", source_id))
+                   ("trace_id_", trace), ("build_source_table_id", source_id))
     task_pushes = [(index, line) for index, line in enumerate(lines)
-                   if "push_task" in line and token("task_id", task_id).search(line)]
+                   if re.search(r"\bpush_task\s+\(", line)
+                   and token("task_id", task_id).search(line)]
     pushes = [(index, line) for index, line in task_pushes
               if all(token(name, value).search(line) for name, value in push_fields)]
     evidence["task_bound_push_candidates"] = len(task_pushes)

@@ -358,6 +358,35 @@ class RecoveryProbeTests(unittest.TestCase):
                 False, {"source": [], "reorder": []},
                 {"source": [], "reorder": ["unexpected"]})
 
+    def test_actual_a701_rescan_log_uses_printed_source_and_exact_function(self):
+        # Four unmodified post-restart lines from failed-gate CI41795822099.
+        # The execution-id helper is not another decoded task-queue push.
+        fixture = Path(__file__).parent / "fixtures" / "recovery-a701-rescan.txt"
+        inflight = {
+            "pair": {"base_id": "500145", "domain_id": "500150",
+                     "docword_id": "500151"},
+            "physical_source_id": "500150",
+            "task_metadata": [["10246", "10134", "500145", "500151",
+                               "1793779836810294002", "3", "2", "1",
+                               "YB427F000001-00065F6EE6464EB0-0-0"]],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "log").mkdir()
+            log = base / "log" / "seekdb.log"
+            log.write_text("")
+            cursor = recovery.capture_recovery_log_cursor(base)
+            log.write_bytes(fixture.read_bytes())
+            evidence = recovery.checkpoint_resume_evidence(base, cursor, inflight)
+        self.assertEqual(1, evidence["task_bound_push_candidates"])
+        self.assertTrue(evidence["decoded_identity_validated"])
+        self.assertTrue(evidence["rescan_validated"])
+        self.assertFalse(evidence["checkpoint_chain_observed"])
+        activation = recovery.validate_activation(
+            True, {"source": ["before"], "reorder": ["before"]},
+            {"source": ["before"], "reorder": ["before", "after"]}, evidence)
+        self.assertEqual("rescan_resume", activation["mode"])
+
     def test_checkpoint_resume_requires_complete_decoded_identity_and_chain(self):
         trace = "YB427F000001-00065F6DEBCCC6D8-0-0"
         inflight = {
@@ -366,11 +395,11 @@ class RecoveryProbeTests(unittest.TestCase):
             "task_metadata": [["8504", "8417", "100", "104", "9000", "3",
                                "2", "1", trace]],
         }
-        push = (f'[12895][TxLoopWorker_LocalLoadDDL][{trace}] push_task '
+        push = (f'[12895][TxLoopWorker_LocalLoadDDL][{trace}] push_task (ob_ddl_scheduler.cpp:114) '
                 'add task(*task={task_id:8504, '
                 'parent_task_id:8417, object_id_:100, target_object_id_:104, '
                 'snapshot_version_:9000, task_status_:3, task_version:2, execution_id_:1, '
-                f'trace_id_:{trace}, build_source_table_id_:103}})')
+                f'trace_id_:{trace}, build_source_table_id:103}})')
         check = (f'[12951][DDLTaskExecutor][{trace}] check_and_wait_old_complement_task '
                  'end(ret=0, table_id=104, is_old_task_session_exist=false, '
                  'is_dst_checksums_all_report=true, need_exec_new_inner_sql=false)')
@@ -404,7 +433,7 @@ class RecoveryProbeTests(unittest.TestCase):
         self.assertEqual(64, len(valid["selected"]["push_task"][0]))
 
         replacements = {
-            "wrong_source": ("build_source_table_id_:103", "build_source_table_id_:102"),
+            "wrong_source": ("build_source_table_id:103", "build_source_table_id:102"),
             "wrong_base": ("object_id_:100", "object_id_:101"),
             "wrong_target": ("target_object_id_:104", "target_object_id_:105"),
             "wrong_snapshot": ("snapshot_version_:9000", "snapshot_version_:9001"),
@@ -419,7 +448,7 @@ class RecoveryProbeTests(unittest.TestCase):
                            for line in valid_lines]
                 self.assertFalse(inspect(changed)["validated"])
 
-        c0_without_source = [line.replace(", build_source_table_id_:103", "")
+        c0_without_source = [line.replace(", build_source_table_id:103", "")
                              if "push_task" in line else line for line in valid_lines]
         no_checksums = [line.replace("is_dst_checksums_all_report=true",
                                     "is_dst_checksums_all_report=false")
@@ -431,7 +460,7 @@ class RecoveryProbeTests(unittest.TestCase):
             "use FTS aux physical direct reorder build_source_table_id_=103 "
             "index_table_id_=104"]
         conflicting_push = valid_lines + [push.replace(
-            "build_source_table_id_:103", "build_source_table_id_:102")]
+            "build_source_table_id:103", "build_source_table_id:102")]
         cross_thread_retry = valid_lines + [
             f'[77777][RetryWorker][{trace}] check_and_wait_old_complement_task '
             'end(ret=0, table_id=104, is_old_task_session_exist=false, '
