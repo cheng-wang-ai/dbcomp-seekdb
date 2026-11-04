@@ -671,7 +671,8 @@ def partitioned_count_probe(client: Client, db: str) -> dict[str, Any]:
         return {"supported": False,
                 "boundary": "explicit_error_1235_not_supported" if code == 1235
                             else "unexpected_index_error",
-                "index": count_outcome(indexed)}
+                "index": count_outcome(indexed),
+                "index_error": indexed.get("error")}
     result = count_query(
         client, count_match_sql(db, "database audit", table="partition_docs"))
     return {"supported": True, "query": result}

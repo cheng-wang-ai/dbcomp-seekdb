@@ -29,6 +29,10 @@ directory and runtime parameters. It also checks owned table-drop cleanup. It
 requires exact instance marker, process identity and binary hash checks before
 signalling an owned process. Recovery requires new source/target-bound physical
 scan evidence, tuple equality, mutation oracles, and task/snapshot cleanup.
+Normal primary-key tables exercise domain reuse. Partitioned tables explicitly
+exercise the legacy base-source fallback needed for partition-key materialization,
+report `optimized=false`, and require base plus target snapshot holds. They are
+not reported as partitioned physical-reuse coverage.
 Build-window and post-build DML use explicit phases with distinct owned insert IDs,
 seed-row deletes, update targets, and update bodies so the second phase cannot
 accidentally replay or conflict with the first.

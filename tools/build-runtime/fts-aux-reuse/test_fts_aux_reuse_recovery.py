@@ -52,11 +52,37 @@ class RecoveryProbeTests(unittest.TestCase):
                     ["1", "9000", "88", "21"]]
         self.assertEqual(complete, recovery.validate_snapshot_evidence(
             tasks, mappings, complete, "201", "202"))
-        with self.assertRaisesRegex(recovery.CoverageBoundary, "every domain and docword"):
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "every physical source and target"):
             recovery.validate_snapshot_evidence(tasks, mappings, complete[:2], "201", "202")
         wrong_scn = [["1", "8999", "88", row[3]] for row in complete]
-        with self.assertRaisesRegex(recovery.CoverageBoundary, "every domain and docword"):
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "every physical source and target"):
             recovery.validate_snapshot_evidence(tasks, mappings, wrong_scn, "201", "202")
+
+    def test_partition_snapshot_rejects_domain_hold_without_base_hold(self):
+        tasks = [["7", "100", "202", "9000", "3", "6"]]
+        base_and_target = [["31", "100"], ["21", "202"]]
+        domain_and_target_holds = [["1", "9000", "88", "11"],
+                                   ["1", "9000", "88", "21"]]
+        with self.assertRaisesRegex(recovery.CoverageBoundary,
+                                    "every physical source and target"):
+            recovery.validate_snapshot_evidence(
+                tasks, base_and_target, domain_and_target_holds, "100", "202")
+
+    def test_activation_contract_distinguishes_reuse_from_partition_fallback(self):
+        before = {"source": ["selection"], "reorder": []}
+        with self.assertRaisesRegex(RuntimeError, "did not activate"):
+            recovery.validate_activation(True, before, before)
+        normal = recovery.validate_activation(
+            True, before, {"source": ["selection"], "reorder": ["new-reorder"]})
+        self.assertTrue(normal["optimized"])
+        fallback = recovery.validate_activation(
+            False, {"source": [], "reorder": []}, {"source": [], "reorder": []})
+        self.assertEqual("legacy_base_fallback", fallback["mode"])
+        self.assertFalse(fallback["optimized"])
+        with self.assertRaisesRegex(RuntimeError, "unexpectedly activated"):
+            recovery.validate_activation(
+                False, {"source": [], "reorder": []},
+                {"source": [], "reorder": ["unexpected"]})
 
     def test_task_cleanup_predicate_includes_child_parent_and_all_siblings(self):
         where = recovery.task_cleanup_where(

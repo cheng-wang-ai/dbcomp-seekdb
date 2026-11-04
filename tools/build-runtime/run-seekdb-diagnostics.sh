@@ -182,6 +182,9 @@ collect_fts_aux_activation() {
     | tail -n 256 > "$output_dir/fts-aux-source-activation.log" || true
   LC_ALL=C grep -ahF 'use FTS aux physical direct reorder' "$fts_base_dir"/log/seekdb.log* 2>/dev/null \
     | tail -n 256 > "$output_dir/fts-aux-reorder-activation.log" || true
+  LC_ALL=C grep -ahE 'OB_ERR_BAD_FIELD_ERROR|Unknown column|ret=-5217([^0-9]|$)' \
+    "$fts_base_dir"/log/seekdb.log* 2>/dev/null \
+    | head -n 64 > "$output_dir/fts-aux-unknown-column-evidence.log" || true
 }
 
 # FTS_PROFILE_PHASE_HELPERS_BEGIN

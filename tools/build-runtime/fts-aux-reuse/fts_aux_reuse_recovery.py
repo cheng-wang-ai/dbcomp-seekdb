@@ -269,23 +269,23 @@ def acquired_snapshot_rows(client: Any, tablets: Iterable[str]) -> list[list[str
 
 
 def validate_snapshot_evidence(tasks: list[list[str]], mappings: list[list[str]],
-                               snapshots: list[list[str]], domain_id: str,
-                               docword_id: str) -> list[list[str]]:
+                               snapshots: list[list[str]], source_id: str,
+                               target_id: str) -> list[list[str]]:
     task_versions = {row[3] for row in tasks if len(row) == 6 and int(row[3]) > 0}
     if len(task_versions) != 1:
         raise CoverageBoundary("copying children do not have one positive snapshot version")
     snapshot_version = next(iter(task_versions))
     expected = {
-        domain_id: {row[0] for row in mappings if len(row) == 2 and row[1] == domain_id},
-        docword_id: {row[0] for row in mappings if len(row) == 2 and row[1] == docword_id},
+        source_id: {row[0] for row in mappings if len(row) == 2 and row[1] == source_id},
+        target_id: {row[0] for row in mappings if len(row) == 2 and row[1] == target_id},
     }
     if any(not tablets for tablets in expected.values()):
-        raise CoverageBoundary("domain/docword tablet mapping is incomplete")
+        raise CoverageBoundary("physical source/target tablet mapping is incomplete")
     matching = [row for row in snapshots
                 if len(row) == 4 and row[0] == "1" and row[1] == snapshot_version]
     held = {row[3] for row in matching}
-    if not expected[domain_id].issubset(held) or not expected[docword_id].issubset(held):
-        raise CoverageBoundary("snapshot hold does not cover every domain and docword tablet")
+    if not expected[source_id].issubset(held) or not expected[target_id].issubset(held):
+        raise CoverageBoundary("snapshot hold does not cover every physical source and target tablet")
     return matching
 
 
@@ -300,22 +300,27 @@ def task_cleanup_where(tasks: list[list[str]]) -> str:
 
 
 def wait_for_inflight(client: Any, db: str, table: str, ddl: subprocess.Popen[str],
-                      timeout: int) -> dict[str, Any]:
+                      timeout: int, expect_reuse: bool = True) -> dict[str, Any]:
     deadline = time.monotonic() + min(timeout, 180)
     last: dict[str, Any] = {}
     while ddl.poll() is None and time.monotonic() < deadline:
         try:
             pair = probe.locate_aux_pair(client, db, table)
             last["pair"] = asdict(pair)
-            if pair.domain_status == probe.AVAILABLE and pair.docword_status != probe.AVAILABLE:
+            source_ready = pair.domain_status == probe.AVAILABLE or not expect_reuse
+            if source_ready and pair.docword_status != probe.AVAILABLE:
                 tasks = active_child_snapshot(client, pair.docword_id)
                 copying = [row for row in tasks if len(row) == 6 and row[4] == "3"]
                 if copying:
-                    mappings = tablet_rows(client, (pair.domain_id, pair.docword_id))
+                    source_id = pair.domain_id if expect_reuse else pair.base_id
+                    mappings = tablet_rows(client, (source_id, pair.docword_id))
                     snapshots = acquired_snapshot_rows(client, (row[0] for row in mappings))
                     matching = validate_snapshot_evidence(
-                        copying, mappings, snapshots, pair.domain_id, pair.docword_id)
+                        copying, mappings, snapshots, source_id, pair.docword_id)
                     return {"pair": asdict(pair), "tasks": copying,
+                            "expected_reuse": expect_reuse,
+                            "physical_source_id": source_id,
+                            "physical_source_kind": "domain" if expect_reuse else "base",
                             "task_cleanup_where": task_cleanup_where(copying),
                             "tablet_mappings": mappings,
                             "acquired_snapshots": matching}
@@ -356,6 +361,21 @@ def activation_lines(base: Path, source_id: str, target_id: str) -> dict[str, li
                 if phrase in line and source_pattern.search(line) and target_pattern.search(line):
                     found[key].append(hashlib.sha256(line.encode()).hexdigest())
     return found
+
+
+def validate_activation(expect_reuse: bool, before: dict[str, list[str]],
+                        after: dict[str, list[str]]) -> dict[str, Any]:
+    growth = {key: bool(set(after[key]) - set(before[key])) for key in after}
+    if expect_reuse:
+        if not before["source"] or not growth["reorder"]:
+            raise RuntimeError("normal-table source selection was not observed before crash "
+                               "or direct reorder did not activate after restart")
+        return {"mode": "domain_reuse", "optimized": True, "growth": growth,
+                "contract": "source observed before crash; reorder grows after restart"}
+    if before["reorder"] or after["reorder"]:
+        raise RuntimeError("partitioned base fallback unexpectedly activated domain direct reorder")
+    return {"mode": "legacy_base_fallback", "optimized": False, "growth": growth,
+            "contract": "partitioned build uses base source; no domain direct reorder"}
 
 
 def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any],
@@ -423,28 +443,23 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
     if task_count != [["0"]] or snapshot_count != [["0"]]:
         raise RuntimeError("recovered DDL task or acquired snapshot was not cleaned")
     after_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
-    log_growth = {key: bool(set(after_logs[key]) - set(before_logs[key]))
-                  for key in after_logs}
-    activation_ok = bool(before_logs["source"]) and log_growth["reorder"]
-    if not activation_ok:
-        raise RuntimeError("source selection was not observed before crash or direct reorder "
-                           "did not activate after restart")
+    activation = validate_activation(inflight["expected_reuse"], before_logs, after_logs)
     return {"comparison": comparison, "post_dml": after_dml,
             "matches": matches, "base_rows": base_rows.get("rows"),
             "task_count": task_count, "snapshot_count": snapshot_count,
             "activation_before": {key: len(value) for key, value in before_logs.items()},
             "activation_after": {key: len(value) for key, value in after_logs.items()},
-            "activation_grew": log_growth,
-            "activation_contract": "source observed before crash; reorder grows after restart"}
+            "activation": activation}
 
 
 def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path,
-                 binary_pin: BinaryPin, db: str, table: str, partitioned: bool) -> dict[str, Any]:
+                 binary_pin: BinaryPin, db: str, table: str, partitioned: bool,
+                 expect_reuse: bool) -> dict[str, Any]:
     create_recovery_table(client, db, table, partitioned)
     ddl = client.start(f"CREATE FULLTEXT INDEX fti ON {probe.ident(db)}.{probe.ident(table)}"
                        "(body) WITH PARSER ik PARSER_PROPERTIES=(ik_mode=\"smart\")")
     try:
-        inflight = wait_for_inflight(client, db, table, ddl, args.timeout)
+        inflight = wait_for_inflight(client, db, table, ddl, args.timeout, expect_reuse)
         pair = inflight["pair"]
         before_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
         def reprove() -> ProcessProof:
@@ -456,7 +471,10 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
         restarted = restart_same_instance(args, base, binary, killed, binary_pin)
         recovered = wait_for_recovery(client, db, table, inflight, before_logs,
                                       base, args.timeout)
-        return {"status": "PASS", "partitioned": partitioned, "inflight": inflight,
+        return {"status": "PASS", "partitioned": partitioned,
+                "expected_reuse": expect_reuse,
+                "physical_source": "domain" if expect_reuse else "base",
+                "optimized": expect_reuse, "inflight": inflight,
                 "killed_process": asdict(killed), "restarted_process": asdict(restarted),
                 "recovered": recovered}
     finally:
@@ -522,7 +540,7 @@ def run_source_drop_scenario(args: argparse.Namespace, client: Any, db: str,
                        "PARSER_PROPERTIES=(ik_mode=\"smart\")")
     drop_process: subprocess.Popen[str] | None = None
     try:
-        inflight = wait_for_inflight(client, db, table, ddl, args.timeout)
+        inflight = wait_for_inflight(client, db, table, ddl, args.timeout, True)
         family = all_source_family_ids(client, inflight["pair"])
         assert_copy_window(client, inflight)
         drop_process = client.start(f"DROP TABLE {table_ref}")
@@ -561,10 +579,11 @@ def run_probe(args: argparse.Namespace) -> dict[str, Any]:
         probe.create_owned_database(client, db, marker)
         owned = True
         report["scenarios"] = []
-        for table, partitioned in (("recovery_normal", False),
-                                   ("recovery_partitioned", True)):
+        for table, partitioned, expect_reuse in (("recovery_normal", False, True),
+                                                  ("recovery_partitioned", True, False)):
             report["scenarios"].append(
-                run_scenario(args, client, base, binary, binary_pin, db, table, partitioned))
+                run_scenario(args, client, base, binary, binary_pin, db, table,
+                             partitioned, expect_reuse))
         report["source_drop"] = run_source_drop_scenario(
             args, client, db, "recovery_source_drop")
         report["status"] = "PASS"
