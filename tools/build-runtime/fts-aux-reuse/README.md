@@ -31,8 +31,13 @@ The separate CI-only `fts_aux_reuse_recovery.py` checks normal and partitioned
 recovery during a persisted docword-copy snapshot, using the same binary, data
 directory and runtime parameters. It also checks owned table-drop cleanup. It
 requires exact instance marker, process identity and binary hash checks before
-signalling an owned process. Recovery requires new source/target-bound physical
-scan evidence, tuple equality, mutation oracles, and task/snapshot cleanup.
+signalling an owned process. Ordinary recovery requires the restored physical
+source identity and either a fresh source/target-bound reorder or a complete
+same-task checkpoint reconciliation chain. The latter requires completed
+destination checksums, no old inner session, no new inner SQL, a successful
+completion update and the matching checksum-validation transition; it reports
+that no rescan occurred. Both modes retain tuple equality, mutation oracles,
+and task/snapshot cleanup. Missing or contradictory evidence cannot pass.
 Normal primary-key tables exercise domain reuse. Partitioned tables explicitly
 exercise the legacy base-source fallback needed for partition-key materialization,
 report `optimized=false`, and require base plus target snapshot holds. They are

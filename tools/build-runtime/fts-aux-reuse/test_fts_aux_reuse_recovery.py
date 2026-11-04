@@ -214,6 +214,8 @@ class RecoveryProbeTests(unittest.TestCase):
              mock.patch.object(recovery, "assert_copy_window"), \
              mock.patch.object(recovery, "inspect_owned_process", return_value=proof), \
              mock.patch.object(recovery, "kill_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "capture_recovery_log_cursor",
+                               return_value={"inode": 1, "offset": 0}), \
              mock.patch.object(recovery, "restart_same_instance",
                                side_effect=RuntimeError("restart fixture failure")), \
              mock.patch.object(recovery.probe, "reap_owned_process", return_value={"reaped": False}):
@@ -248,6 +250,8 @@ class RecoveryProbeTests(unittest.TestCase):
              mock.patch.object(recovery, "assert_copy_window"), \
              mock.patch.object(recovery, "inspect_owned_process", return_value=proof), \
              mock.patch.object(recovery, "kill_owned_process", return_value=proof), \
+             mock.patch.object(recovery, "capture_recovery_log_cursor",
+                               return_value={"inode": 1, "offset": 0}), \
              mock.patch.object(recovery, "restart_same_instance", return_value=proof), \
              mock.patch.object(recovery, "wait_for_recovery", return_value=recovered), \
              mock.patch.object(recovery.probe, "reap_owned_process",
@@ -314,20 +318,165 @@ class RecoveryProbeTests(unittest.TestCase):
                 tasks, base_and_target, domain_and_target_holds, "100", "202")
 
     def test_activation_contract_distinguishes_reuse_from_partition_fallback(self):
-        before = {"source": ["selection"], "reorder": []}
-        with self.assertRaisesRegex(RuntimeError, "did not activate"):
-            recovery.validate_activation(True, before, before)
+        before = {"source": ["selection"], "reorder": ["pre-crash-reorder"]}
+        with self.assertRaisesRegex(recovery.CoverageBoundary, "checkpoint"):
+            recovery.validate_activation(
+                True, before, before, {"decoded_identity_validated": True})
         normal = recovery.validate_activation(
-            True, before, {"source": ["selection"], "reorder": ["new-reorder"]})
+            True, before,
+            {"source": ["selection"], "reorder": ["pre-crash-reorder", "new-reorder"]},
+            {"decoded_identity_validated": True, "rescan_validated": True})
         self.assertTrue(normal["optimized"])
+        self.assertEqual("rescan_resume", normal["mode"])
+        checkpoint = recovery.validate_activation(
+            True, before, before,
+            {"validated": True, "decoded_identity_validated": True})
+        self.assertEqual("checkpoint_resume", checkpoint["mode"])
+        with self.assertRaisesRegex(RuntimeError, "contradictory"):
+            recovery.validate_activation(
+                True, before,
+                {"source": ["selection"],
+                 "reorder": ["pre-crash-reorder", "new-reorder"]},
+                {"validated": False, "decoded_identity_validated": True,
+                 "rescan_validated": True, "checkpoint_chain_complete": True,
+                 "checkpoint_chain_observed": True, "postcursor_reorder": True})
         fallback = recovery.validate_activation(
-            False, {"source": [], "reorder": []}, {"source": [], "reorder": []})
+            False, {"source": [], "reorder": []}, {"source": [], "reorder": []},
+            {"decoded_identity_validated": True})
         self.assertEqual("legacy_base_fallback", fallback["mode"])
         self.assertFalse(fallback["optimized"])
         with self.assertRaisesRegex(RuntimeError, "unexpectedly activated"):
             recovery.validate_activation(
                 False, {"source": [], "reorder": []},
                 {"source": [], "reorder": ["unexpected"]})
+
+    def test_checkpoint_resume_requires_complete_decoded_identity_and_chain(self):
+        trace = "YB427F000001-00065F6DEBCCC6D8-0-0"
+        inflight = {
+            "pair": {"base_id": "100", "domain_id": "103", "docword_id": "104"},
+            "physical_source_id": "103",
+            "task_metadata": [["8504", "8417", "100", "104", "9000", "3",
+                               "2", "1", trace]],
+        }
+        push = (f'[12895][TxLoopWorker_LocalLoadDDL][{trace}] push_task '
+                'add task(*task={task_id:8504, '
+                'parent_task_id:8417, object_id_:100, target_object_id_:104, '
+                'snapshot_version_:9000, task_status_:3, task_version:2, execution_id_:1, '
+                f'trace_id_:{trace}, build_source_table_id_:103}})')
+        check = (f'[12951][DDLTaskExecutor][{trace}] check_and_wait_old_complement_task '
+                 'end(ret=0, table_id=104, is_old_task_session_exist=false, '
+                 'is_dst_checksums_all_report=true, need_exec_new_inner_sql=false)')
+        update = (f'[12951][DDLTaskExecutor][{trace}] update_complete_sstable_job_status '
+                  'done(ret=0, target_object_id_=104, snapshot_version=9000, '
+                  'ret_code=0, execution_id_=1)')
+        switch = (f'[12951][DDLTaskExecutor][{trace}] event="switch_state" payload="ret=0, '
+                  'task_id=8504, target_object_id=104, snapshot_version=9000, '
+                  'info=VALIDATE_CHECKSUM"')
+        valid_lines = [push, check, update, switch]
+
+        def inspect(lines, *, old_cursor=False, before_lines=()):
+            with tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                (base / "log").mkdir()
+                log = base / "log" / "seekdb.log"
+                initial = list(lines) if old_cursor else ["before", *before_lines]
+                log.write_text("\n".join(initial) + "\n")
+                cursor = recovery.capture_recovery_log_cursor(base)
+                if not old_cursor:
+                    with log.open("a") as stream:
+                        stream.write("\n".join(lines) + "\n")
+                return recovery.checkpoint_resume_evidence(base, cursor, inflight)
+
+        valid = inspect(valid_lines)
+        self.assertTrue(valid["validated"])
+        self.assertEqual("12895", valid["loader_thread_id"])
+        self.assertEqual("12951", valid["executor_thread_id"])
+        self.assertEqual(["1"], valid["observed_execution_ids"])
+        self.assertEqual("103", valid["expected"]["source_id"])
+        self.assertEqual(64, len(valid["selected"]["push_task"][0]))
+
+        replacements = {
+            "wrong_source": ("build_source_table_id_:103", "build_source_table_id_:102"),
+            "wrong_base": ("object_id_:100", "object_id_:101"),
+            "wrong_target": ("target_object_id_:104", "target_object_id_:105"),
+            "wrong_snapshot": ("snapshot_version_:9000", "snapshot_version_:9001"),
+            "wrong_execution": ("execution_id_:1", "execution_id_:2"),
+            "wrong_version": ("task_version:2", "task_version:3"),
+            "wrong_trace": (f"trace_id_:{trace}", "trace_id_:Y1-AAAA-0-0"),
+            "wrong_task": ("task_id:8504", "task_id:8505"),
+        }
+        for name, (old, new) in replacements.items():
+            with self.subTest(name=name):
+                changed = [line.replace(old, new) if "push_task" in line else line
+                           for line in valid_lines]
+                self.assertFalse(inspect(changed)["validated"])
+
+        c0_without_source = [line.replace(", build_source_table_id_:103", "")
+                             if "push_task" in line else line for line in valid_lines]
+        no_checksums = [line.replace("is_dst_checksums_all_report=true",
+                                    "is_dst_checksums_all_report=false")
+                        for line in valid_lines]
+        need_execution = [line.replace("need_exec_new_inner_sql=false",
+                                       "need_exec_new_inner_sql=true")
+                          for line in valid_lines]
+        mixed_reorder = valid_lines + [
+            "use FTS aux physical direct reorder build_source_table_id_=103 "
+            "index_table_id_=104"]
+        conflicting_push = valid_lines + [push.replace(
+            "build_source_table_id_:103", "build_source_table_id_:102")]
+        cross_thread_retry = valid_lines + [
+            f'[77777][RetryWorker][{trace}] check_and_wait_old_complement_task '
+            'end(ret=0, table_id=104, is_old_task_session_exist=false, '
+            'is_dst_checksums_all_report=false, need_exec_new_inner_sql=true)']
+        wrong_order = [push, update, check, switch]
+        ret01 = [line.replace("done(ret=0,", "done(ret=01,")
+                 if "update_complete" in line else line for line in valid_lines]
+        failed_check = [line.replace("end(ret=0,", "end(ret=01,")
+                        if "check_and_wait" in line else line for line in valid_lines]
+        failed_switch = [line.replace('payload="ret=0,', 'payload="ret=01,')
+                         if "switch_state" in line else line for line in valid_lines]
+        wrong_observed_execution = valid_lines + [
+            f'[88888][RetryWorker][{trace}] retry target_object_id_=104 execution_id_:2']
+        reorder = ("use FTS aux physical direct reorder build_source_table_id_=103 "
+                   "index_table_id_=104")
+        false_checkpoint_plus_rescan = cross_thread_retry + [reorder]
+        rescan_lines = [push, cross_thread_retry[-1], reorder]
+        rescan = inspect(rescan_lines)
+        self.assertTrue(rescan["decoded_identity_validated"])
+        self.assertTrue(rescan["rescan_validated"])
+        self.assertEqual("rescan_resume", recovery.validate_activation(
+            True, {"source": ["s"], "reorder": ["old"]},
+            {"source": ["s"], "reorder": ["old", "new"]}, rescan)["mode"])
+        pre_cursor_reorder = inspect(
+            [push, cross_thread_retry[-1]], before_lines=[reorder])
+        self.assertFalse(inspect(c0_without_source)["validated"])
+        self.assertFalse(inspect(no_checksums)["validated"])
+        self.assertFalse(inspect(need_execution)["validated"])
+        mixed = inspect(mixed_reorder)
+        self.assertFalse(mixed["validated"])
+        with self.assertRaisesRegex(RuntimeError, "contradictory"):
+            recovery.validate_activation(
+                True, {"source": ["s"], "reorder": ["old"]},
+                {"source": ["s"], "reorder": ["old", "new"]}, mixed)
+        self.assertFalse(inspect(conflicting_push)["decoded_identity_validated"])
+        self.assertFalse(inspect(cross_thread_retry)["validated"])
+        self.assertFalse(inspect(wrong_order)["validated"])
+        self.assertFalse(inspect(ret01)["validated"])
+        self.assertFalse(inspect(failed_check)["validated"])
+        self.assertFalse(inspect(failed_switch)["validated"])
+        wrong_execution_evidence = inspect(wrong_observed_execution)
+        self.assertFalse(wrong_execution_evidence["validated"])
+        self.assertEqual(["1", "2"], wrong_execution_evidence["observed_execution_ids"])
+        combined = inspect(false_checkpoint_plus_rescan)
+        self.assertTrue(combined["checkpoint_chain_observed"])
+        self.assertFalse(combined["rescan_validated"])
+        with self.assertRaisesRegex(RuntimeError, "contradictory"):
+            recovery.validate_activation(
+                True, {"source": ["s"], "reorder": ["old"]},
+                {"source": ["s"], "reorder": ["old", "new"]}, combined)
+        self.assertFalse(pre_cursor_reorder["rescan_validated"])
+        self.assertFalse(inspect(valid_lines, old_cursor=True)["validated"])
+        self.assertFalse(inspect([])["validated"])
 
     def test_task_cleanup_predicate_includes_child_parent_and_all_siblings(self):
         where = recovery.task_cleanup_where(

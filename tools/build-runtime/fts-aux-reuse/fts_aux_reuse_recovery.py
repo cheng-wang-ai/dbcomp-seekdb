@@ -250,6 +250,33 @@ def active_child_snapshot(client: Any, target_id: str) -> list[list[str]]:
         "DDL task status")
 
 
+def active_child_metadata(client: Any, target_id: str) -> list[list[str]]:
+    return query_rows(client,
+        "SELECT task_id,parent_task_id,object_id,target_object_id,snapshot_version,status,"
+        "task_version,execution_id,trace_id FROM oceanbase.__all_ddl_task_status "
+        f"WHERE target_object_id={int(target_id)} AND snapshot_version>0 ORDER BY task_id",
+        "DDL task recovery metadata")
+
+
+def validate_task_metadata(rows: list[list[str]], tasks: list[list[str]],
+                           pair: dict[str, str], source_id: str) -> list[list[str]]:
+    expected = {row[0]: row for row in tasks if len(row) == 6}
+    selected = [row for row in rows if len(row) == 9 and row[0] in expected]
+    if len(selected) != len(expected) or not selected:
+        raise CoverageBoundary("copying child recovery metadata is incomplete")
+    for row in selected:
+        task = expected[row[0]]
+        valid = (row[1] == task[5] and row[2] == pair["base_id"]
+                 and row[3] == pair["docword_id"] and row[4] == task[3]
+                 and row[5] == "3" and row[6] == "2" and int(row[7]) > 0
+                 and bool(re.fullmatch(r"Y[0-9A-F]+(?:-[0-9A-F]+)+", row[8])))
+        if not valid:
+            raise CoverageBoundary("copying child recovery metadata identity is inconsistent")
+    if source_id not in {pair["base_id"], pair["domain_id"]}:
+        raise CoverageBoundary("physical source identity is outside the owned FTS pair")
+    return selected
+
+
 def assert_copy_window(client: Any, inflight: dict[str, Any]) -> None:
     target_id = inflight["pair"]["docword_id"]
     expected_tasks = {row[0] for row in inflight["tasks"]}
@@ -317,7 +344,11 @@ def wait_for_inflight(client: Any, db: str, table: str, ddl: subprocess.Popen[st
                     snapshots = acquired_snapshot_rows(client, (row[0] for row in mappings))
                     matching = validate_snapshot_evidence(
                         copying, mappings, snapshots, source_id, pair.docword_id)
+                    metadata = validate_task_metadata(
+                        active_child_metadata(client, pair.docword_id), copying,
+                        asdict(pair), source_id)
                     return {"pair": asdict(pair), "tasks": copying,
+                            "task_metadata": metadata,
                             "expected_reuse": expect_reuse,
                             "physical_source_id": source_id,
                             "physical_source_kind": "domain" if expect_reuse else "base",
@@ -365,19 +396,188 @@ def activation_lines(base: Path, source_id: str, target_id: str) -> dict[str, li
     return found
 
 
+def capture_recovery_log_cursor(base: Path) -> dict[str, Any]:
+    path = base / "log" / "seekdb.log"
+    info = path.stat()
+    return {"path": str(path), "inode": info.st_ino, "offset": info.st_size}
+
+
+def checkpoint_resume_evidence(base: Path, cursor: dict[str, Any],
+                               inflight: dict[str, Any]) -> dict[str, Any]:
+    path = base / "log" / "seekdb.log"
+    evidence: dict[str, Any] = {"validated": False, "mode": "checkpoint_resume",
+                                "cursor": cursor}
+    try:
+        info = path.stat()
+        if info.st_ino != cursor.get("inode") or info.st_size < int(cursor.get("offset", -1)):
+            evidence["reason"] = "post-restart log rotated or truncated"
+            return evidence
+        remaining = info.st_size - int(cursor["offset"])
+        if remaining > 16 * 1024 * 1024:
+            evidence["reason"] = "post-restart log interval exceeds bounded read"
+            return evidence
+        with path.open("rb") as stream:
+            stream.seek(int(cursor["offset"]))
+            text = stream.read(16 * 1024 * 1024).decode("utf-8", errors="replace")
+    except (OSError, TypeError, ValueError) as exc:
+        evidence.update(reason="post-restart log cursor is unreadable",
+                        error_type=type(exc).__name__, error=str(exc)[:300])
+        return evidence
+
+    metadata = inflight.get("task_metadata", [])
+    if len(metadata) != 1 or len(metadata[0]) != 9:
+        evidence["reason"] = "one complete pre-kill child metadata row is required"
+        return evidence
+    row = metadata[0]
+    task_id, parent_id, base_id, target_id, snapshot, status, version, execution, trace = row
+    source_id = str(inflight.get("physical_source_id", ""))
+    expected = {"task_id": task_id, "parent_task_id": parent_id, "base_id": base_id,
+                "source_id": source_id, "target_id": target_id, "snapshot": snapshot,
+                "status": status, "task_version": version, "execution_id": execution,
+                "trace_id": trace}
+    evidence["expected"] = expected
+    if (status != "3" or int(snapshot) <= 0 or version != "2" or int(execution) <= 0
+            or base_id != inflight.get("pair", {}).get("base_id")
+            or target_id != inflight.get("pair", {}).get("docword_id")
+            or source_id not in {inflight.get("pair", {}).get("base_id"),
+                                 inflight.get("pair", {}).get("domain_id")}):
+        evidence["reason"] = "pre-kill checkpoint identity is invalid"
+        return evidence
+
+    lines = text.splitlines()
+    token = lambda name, value: re.compile(
+        rf"\b{re.escape(name)}[=:]{re.escape(str(value))}(?![0-9A-Za-z_])")
+    push_fields = (("task_id", task_id), ("parent_task_id", parent_id),
+                   ("object_id_", base_id), ("target_object_id_", target_id),
+                   ("snapshot_version_", snapshot), ("task_status_", status),
+                   ("task_version", version), ("execution_id_", execution),
+                   ("trace_id_", trace), ("build_source_table_id_", source_id))
+    task_pushes = [(index, line) for index, line in enumerate(lines)
+                   if "push_task" in line and token("task_id", task_id).search(line)]
+    pushes = [(index, line) for index, line in task_pushes
+              if all(token(name, value).search(line) for name, value in push_fields)]
+    evidence["task_bound_push_candidates"] = len(task_pushes)
+    evidence["push_task_candidates"] = len(pushes)
+    evidence["decoded_identity_validated"] = len(task_pushes) == 1 and len(pushes) == 1
+    if not evidence["decoded_identity_validated"]:
+        evidence["reason"] = ("recovered task has missing, duplicate, or conflicting decoded "
+                              "push_task identity")
+        return evidence
+    thread_match = re.search(
+        rf"\[(\d+)\]\[[^]]+\]\[{re.escape(trace)}\]", pushes[0][1])
+    if not thread_match:
+        evidence["reason"] = "recovery push_task thread/trace binding is missing"
+        return evidence
+    loader_thread = thread_match.group(1)
+    trace_lines = [(index, line) for index, line in enumerate(lines)
+                   if f"[{trace}]" in line]
+    exact_target = lambda line: (token("table_id", target_id).search(line)
+                                 or token("target_object_id_", target_id).search(line)
+                                 or token("target_object_id", target_id).search(line))
+    target_trace_lines = [(index, line) for index, line in trace_lines if exact_target(line)]
+    check = [(index, line) for index, line in target_trace_lines
+             if "check_and_wait_old_complement_task" in line
+             and re.search(r"(?<![A-Za-z0-9_])ret=0(?!\d)", line)
+             and "is_old_task_session_exist=false" in line
+             and "is_dst_checksums_all_report=true" in line
+             and "need_exec_new_inner_sql=false" in line]
+    executor_match = (re.search(r"\[(\d+)\]\[[^]]+\]", check[0][1])
+                      if len(check) == 1 else None)
+    executor_thread = executor_match.group(1) if executor_match else None
+    executor_bound = [(index, line) for index, line in target_trace_lines
+                      if executor_thread is not None and f"[{executor_thread}]" in line]
+    exact_zero = lambda field, line: bool(re.search(
+        rf"(?<![A-Za-z0-9_]){re.escape(field)}=0(?!\d)", line))
+    update = [(index, line) for index, line in executor_bound
+              if "update_complete_sstable_job_status" in line
+              and exact_zero("ret", line) and exact_zero("ret_code", line)
+              and token("target_object_id_", target_id).search(line)
+              and token("snapshot_version", snapshot).search(line)
+              and token("execution_id_", execution).search(line)]
+    switch = [(index, line) for index, line in executor_bound
+              if 'event="switch_state"' in line
+              and re.search(r'payload="ret=0(?:,|\")', line)
+              and token("task_id", task_id).search(line)
+              and token("target_object_id", target_id).search(line)
+              and token("snapshot_version", snapshot).search(line)
+              and "info=VALIDATE_CHECKSUM" in line]
+    source_pattern = re.compile(
+        rf"\b(?:build_source_table_id_|source_table_id)={re.escape(source_id)}\b")
+    target_pattern = re.compile(
+        rf"\b(?:index_table_id_|target_table_id)={re.escape(target_id)}\b")
+    new_reorder = [(index, line) for index, line in enumerate(lines)
+                   if "use FTS aux physical direct reorder" in line
+                   and source_pattern.search(line) and target_pattern.search(line)]
+    new_execution = [(index, line) for index, line in target_trace_lines
+                     if "need_exec_new_inner_sql=true" in line]
+    execution_pattern = re.compile(r"\bexecution_id_[=:](-?\d+)(?!\d)")
+    observed_execution_ids = sorted({match.group(1) for _, line in target_trace_lines
+                                     for match in execution_pattern.finditer(line)}, key=int)
+    execution_identity_consistent = bool(observed_execution_ids) and all(
+        value == execution for value in observed_execution_ids)
+    order_valid = (len(check) == len(update) == len(switch) == 1
+                   and check[0][0] < update[0][0] < switch[0][0])
+    selected = {"push_task": pushes, "checkpoint_check": check,
+                "update_complete": update, "switch_validate": switch,
+                "postcursor_reorder": new_reorder, "new_execution": new_execution}
+    evidence["selected"] = {key: [hashlib.sha256(line.encode()).hexdigest()
+                                   for _, line in value] for key, value in selected.items()}
+    evidence["loader_thread_id"] = loader_thread
+    evidence["executor_thread_id"] = executor_thread
+    evidence["post_restart_bytes"] = remaining
+    chain_complete = order_valid and not new_execution
+    valid = chain_complete and not new_reorder
+    evidence["checkpoint_chain_complete"] = chain_complete
+    evidence["checkpoint_order_valid"] = order_valid
+    evidence["postcursor_reorder"] = bool(new_reorder)
+    evidence["new_execution"] = bool(new_execution)
+    evidence["observed_execution_ids"] = observed_execution_ids
+    evidence["execution_identity_consistent"] = execution_identity_consistent
+    evidence["checkpoint_chain_observed"] = order_valid
+    evidence["rescan_validated"] = (bool(new_reorder) and bool(new_execution)
+                                    and not order_valid)
+    valid = valid and execution_identity_consistent
+    evidence["validated"] = valid
+    evidence["reason"] = ("checkpoint resume chain validated" if valid else
+                          "cursor-bound rescan validated" if evidence["rescan_validated"] else
+                          "checkpoint/rescan evidence is incomplete or contradictory")
+    return evidence
+
+
 def validate_activation(expect_reuse: bool, before: dict[str, list[str]],
-                        after: dict[str, list[str]]) -> dict[str, Any]:
+                        after: dict[str, list[str]],
+                        checkpoint: dict[str, Any] | None = None) -> dict[str, Any]:
     growth = {key: bool(set(after[key]) - set(before[key])) for key in after}
+    checkpoint = checkpoint or {"validated": False, "reason": "checkpoint not inspected"}
     if expect_reuse:
-        if not before["source"] or not growth["reorder"]:
-            raise RuntimeError("normal-table source selection was not observed before crash "
-                               "or direct reorder did not activate after restart")
-        return {"mode": "domain_reuse", "optimized": True, "growth": growth,
-                "contract": "source observed before crash; reorder grows after restart"}
+        if not before["source"] or not before["reorder"]:
+            raise CoverageBoundary("normal-table domain source and pre-crash reorder are required")
+        if checkpoint.get("decoded_identity_validated") is not True:
+            raise CoverageBoundary("post-restart decoded v2 source identity is invalid: "
+                                   + str(checkpoint.get("reason"))[:300])
+        if (checkpoint.get("checkpoint_chain_observed")
+                and (checkpoint.get("new_execution")
+                     or checkpoint.get("postcursor_reorder"))):
+            raise RuntimeError("rescan and checkpoint resume evidence are contradictory")
+        if checkpoint.get("rescan_validated"):
+            return {"mode": "rescan_resume", "rescan": True, "optimized": True,
+                    "growth": growth, "checkpoint": checkpoint,
+                    "contract": "decoded source and cursor-bound new execution/reorder observed"}
+        if checkpoint.get("validated") is not True:
+            raise CoverageBoundary("neither cursor-bound rescan nor checkpoint chain validated: "
+                                   + str(checkpoint.get("reason"))[:300])
+        return {"mode": "checkpoint_resume", "rescan": False, "optimized": True,
+                "growth": growth, "checkpoint": checkpoint,
+                "contract": "decoded domain-source checkpoint resumed without new SQL/reorder"}
     if before["reorder"] or after["reorder"]:
         raise RuntimeError("partitioned base fallback unexpectedly activated domain direct reorder")
-    return {"mode": "legacy_base_fallback", "optimized": False, "growth": growth,
-            "contract": "partitioned build uses base source; no domain direct reorder"}
+    if checkpoint.get("decoded_identity_validated") is not True:
+        raise CoverageBoundary("partitioned recovered push lacks decoded base source identity")
+    return {"mode": ("checkpoint_resume" if checkpoint.get("validated") else
+                     "legacy_base_fallback"),
+            "rescan": None, "optimized": False, "physical_source_kind": "base",
+            "growth": growth, "checkpoint": checkpoint,
+            "contract": "partitioned build uses owned base source and no domain direct reorder"}
 
 
 def compare_for_scenario(client: Any, db: str, table: str,
@@ -436,7 +636,8 @@ def verify_partition_routing(client: Any, table_ref: str) -> dict[str, Any]:
 
 def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any],
                       before_logs: dict[str, list[str]], base: Path,
-                      timeout: int, *, progress: dict[str, Any] | None = None) -> dict[str, Any]:
+                      timeout: int, *, progress: dict[str, Any] | None = None,
+                      restart_log_cursor: dict[str, Any] | None = None) -> dict[str, Any]:
     result = progress if progress is not None else {}
     result["stage"] = "waiting_for_available"
     pair = inflight["pair"]
@@ -530,7 +731,12 @@ def wait_for_recovery(client: Any, db: str, table: str, inflight: dict[str, Any]
     result["stage"] = "activation"
     after_logs = activation_lines(base, pair["domain_id"], pair["docword_id"])
     result["activation_after"] = {key: len(value) for key, value in after_logs.items()}
-    activation = validate_activation(inflight["expected_reuse"], before_logs, after_logs)
+    checkpoint = (checkpoint_resume_evidence(base, restart_log_cursor, inflight)
+                  if restart_log_cursor is not None else
+                  {"validated": False, "reason": "restart log cursor was not captured"})
+    result["checkpoint_resume"] = checkpoint
+    activation = validate_activation(
+        inflight["expected_reuse"], before_logs, after_logs, checkpoint)
     result["activation"] = activation
     boundaries = [item.get("legacy_partition_boundary") for item in
                   (comparison, after_dml) if item.get("difference", {}).get("passed") is None]
@@ -585,6 +791,9 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
         killed = kill_owned_process(first,
             reprove)
         result["killed_process"] = asdict(killed)
+        result["stage"] = "capture_restart_log_cursor"
+        restart_log_cursor = capture_recovery_log_cursor(base)
+        result["restart_log_cursor"] = restart_log_cursor
         result["stage"] = "restart"
         restarted = restart_same_instance(args, base, binary, killed, binary_pin)
         result["restarted_process"] = asdict(restarted)
@@ -592,7 +801,8 @@ def run_scenario(args: argparse.Namespace, client: Any, base: Path, binary: Path
         recovered_progress: dict[str, Any] = {}
         result["recovered"] = recovered_progress
         recovered = wait_for_recovery(client, db, table, inflight, before_logs,
-                                      base, args.timeout, progress=recovered_progress)
+                                      base, args.timeout, progress=recovered_progress,
+                                      restart_log_cursor=restart_log_cursor)
         scenario_status = ("SCOPED_PASS" if
                            recovered["physical_tuple_boundary"]["present"] else "PASS")
         result.update({"status": scenario_status,
