@@ -31,6 +31,8 @@ extern "C" int seekdb_cuvs_build_ivfpq_cpp(cuvsResources_t resources,
 
     cagra::graph_build_params::ivf_pq_params ivf_params(
       raft::matrix_extent<int64_t>(n, dim), params.metric);
+    // Reduce only the k-means training scratch; every dataset row is still indexed.
+    ivf_params.build_params.kmeans_trainset_fraction = 0.5;
     ivf_params.search_params.n_probes = 8;
     ivf_params.search_params.max_internal_batch_size = 4096;
     ivf_params.search_params.coarse_search_dtype = CUDA_R_32F;
