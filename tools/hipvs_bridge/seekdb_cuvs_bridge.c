@@ -5,6 +5,7 @@
 #include <dlpack/dlpack.h>
 #ifdef __HIP_PLATFORM_AMD__
 #include <cuvs/cuda_runtime.h>
+#include <hip/hip_runtime_api.h>
 #else
 #include <cuda_runtime.h>
 #endif
@@ -25,6 +26,8 @@ typedef struct {
   size_t                 neighbors_capacity;
   float*                 distances_device;
   size_t                 distances_capacity;
+  float*                 dataset_device;
+  size_t                 dataset_bytes;
   long n, dim;
 } sk_cuvs_index;
 
@@ -33,6 +36,15 @@ static int seekdb_cuvs_mul_size(size_t lhs, size_t rhs, size_t* result)
   if (result == NULL || (lhs != 0 && rhs > SIZE_MAX / lhs)) return 1;
   *result = lhs * rhs;
   return 0;
+}
+
+static void seekdb_cuvs_clear_runtime_error(void)
+{
+#ifdef __HIP_PLATFORM_AMD__
+  (void)hipGetLastError();
+#else
+  (void)cudaGetLastError();
+#endif
 }
 
 static void seekdb_cuvs_free_workspace(sk_cuvs_index* h)
@@ -97,6 +109,13 @@ fail:
 
 void* seekdb_cuvs_build(const float* base, long n, long dim)
 {
+  size_t row_bytes = 0;
+  size_t dataset_bytes = 0;
+  if (!base || n <= 0 || dim <= 0 ||
+      seekdb_cuvs_mul_size((size_t)dim, sizeof(float), &row_bytes) ||
+      seekdb_cuvs_mul_size((size_t)n, row_bytes, &dataset_bytes)) {
+    return NULL;
+  }
   sk_cuvs_index* h = (sk_cuvs_index*)calloc(1, sizeof(*h));
   if (!h) return NULL;
   if (cuvsResourcesCreate(&h->res) != CUVS_SUCCESS) { free(h); return NULL; }
@@ -109,16 +128,37 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
   dset.dl_tensor.shape = ds; dset.dl_tensor.strides = 0; dset.dl_tensor.byte_offset = 0;
 
   if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail_res;
-  h->ip->build_algo = NN_DESCENT;
+  h->ip->build_algo = ITERATIVE_CAGRA_SEARCH;
   h->ip->graph_degree = 128;
   h->ip->intermediate_graph_degree = 192;
   h->ip->nn_descent_niter = 60;
   if (cuvsCagraIndexCreate(&h->idx)      != CUVS_SUCCESS) goto fail_ip;
+  if (row_bytes % 16 == 0) {
+    float* dataset_device = NULL;
+    if (cuvsRMMAlloc(h->res, (void**)&dataset_device, dataset_bytes) == CUVS_SUCCESS) {
+      const int copy_rc = (int)cudaMemcpy(dataset_device, base, dataset_bytes, cudaMemcpyDefault);
+      if (copy_rc == (int)cudaSuccess) {
+        h->dataset_device = dataset_device;
+        h->dataset_bytes = dataset_bytes;
+        dset.dl_tensor.data = dataset_device;
+        dset.dl_tensor.device.device_type = kDLCUDA;
+      } else {
+        const int free_rc = (int)cuvsRMMFree(h->res, dataset_device, dataset_bytes);
+        seekdb_cuvs_clear_runtime_error();
+        fprintf(stderr, "[seekdb_cuvs] dataset upload failed rc=%d, cleanup rc=%d\n",
+                copy_rc, free_rc);
+        goto fail_idx;
+      }
+    } else {
+      seekdb_cuvs_clear_runtime_error();
+    }
+  }
   if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
   h->n = n; h->dim = dim;
   return h;
 
 fail_idx: cuvsCagraIndexDestroy(h->idx);
+  if (h->dataset_device) cuvsRMMFree(h->res, h->dataset_device, h->dataset_bytes);
 fail_ip:  cuvsCagraIndexParamsDestroy(h->ip);
 fail_res: cuvsResourcesDestroy(h->res); free(h);
   fprintf(stderr, "[seekdb_cuvs] build failed: %s\n", cuvsGetLastErrorText());
@@ -156,7 +196,7 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
     dt=qt; dt.dl_tensor.data=h->distances_device; dt.dl_tensor.dtype.code=kDLFloat; dt.dl_tensor.shape=dsh;
     h->sp->itopk_size = h->default_itopk_size > required_itopk
                             ? h->default_itopk_size : required_itopk;
-    h->sp->search_width = 4;
+    h->sp->search_width = topk >= 100 ? 8 : 4;
     cuvsFilter f; f.type=NO_FILTER; f.addr=(uintptr_t)0;
     if (cuvsCagraSearch(h->res, h->sp, h->idx, &qt, &nt, &dt, f) != CUVS_SUCCESS) { rc=15; goto done; }
     if (cudaMemcpy(out_ids, h->neighbors_device, neighbors_bytes, cudaMemcpyDefault) != cudaSuccess) { rc=16; goto done; }
@@ -175,6 +215,9 @@ void seekdb_cuvs_free(void* handle)
   seekdb_cuvs_free_workspace(h);
   cuvsCagraIndexDestroy(h->idx);
   if (h->graph_owner) cuvsCagraIndexDestroy(h->graph_owner);
+  if (h->dataset_device) {
+    cuvsRMMFree(h->res, h->dataset_device, h->dataset_bytes);
+  }
   cuvsCagraIndexParamsDestroy(h->ip);
   cuvsResourcesDestroy(h->res);
   free(h);
