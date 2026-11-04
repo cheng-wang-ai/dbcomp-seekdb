@@ -6,6 +6,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 HIPVS_ROOT=${HIPVS_ROOT:-/opt/hipvs}
 ROCM_ROOT=${ROCM_ROOT:-/opt/rocm}
 HIPCC=${HIPCC:-$ROCM_ROOT/bin/hipcc}
+CC=${CC:-cc}
 OUTPUT=${1:-$SCRIPT_DIR/libseekdb_cuvs_bridge.so}
 
 [[ -x "$HIPCC" ]] || { echo "hipcc is not executable: $HIPCC" >&2; exit 2; }
@@ -17,21 +18,44 @@ OUTPUT=${1:-$SCRIPT_DIR/libseekdb_cuvs_bridge.so}
   echo "libcuvs_c.so is missing under $HIPVS_ROOT/lib" >&2
   exit 2
 }
+[[ -f "$HIPVS_ROOT/lib/libcuvs.so" ]] || {
+  echo "libcuvs.so is missing under $HIPVS_ROOT/lib" >&2
+  exit 2
+}
 
 mkdir -p "$(dirname "$OUTPUT")"
+BUILD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/seekdb-cuvs-bridge.XXXXXX")
+trap 'rm -rf "$BUILD_TMP"' EXIT
 
-"$HIPCC" \
-  -shared \
+"$CC" \
+  -std=c11 \
   -fPIC \
   -O2 \
   -D__HIP_PLATFORM_AMD__ \
   -I"$HIPVS_ROOT/include" \
   -I"$ROCM_ROOT/include" \
-  "$SCRIPT_DIR/seekdb_cuvs_bridge.c" \
+  -c "$SCRIPT_DIR/seekdb_cuvs_bridge.c" \
+  -o "$BUILD_TMP/seekdb_cuvs_bridge.o"
+
+"$HIPCC" \
+  -std=c++17 \
+  -fPIC \
+  -O2 \
+  -D__HIP_PLATFORM_AMD__ \
+  -I"$HIPVS_ROOT/include" \
+  -I"$ROCM_ROOT/include" \
+  -c "$SCRIPT_DIR/seekdb_cuvs_ivfpq.cpp" \
+  -o "$BUILD_TMP/seekdb_cuvs_ivfpq.o"
+
+"$HIPCC" \
+  -shared \
+  "$BUILD_TMP/seekdb_cuvs_bridge.o" \
+  "$BUILD_TMP/seekdb_cuvs_ivfpq.o" \
   -L"$HIPVS_ROOT/lib" \
   -Wl,-soname,libseekdb_cuvs_bridge.so \
   -Wl,-rpath,"$HIPVS_ROOT/lib:$ROCM_ROOT/lib" \
   -lcuvs_c \
+  -lcuvs \
   -o "$OUTPUT"
 
 echo "built $OUTPUT"

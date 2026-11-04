@@ -1,5 +1,6 @@
 /* seekdb <-> hipVS bridge: plain-C CAGRA kNN; all cuVS/ROCm deps live here. */
 #include "seekdb_cuvs_bridge.h"
+#include "seekdb_cuvs_ivfpq_private.h"
 #include <cuvs/core/c_api.h>
 #include <cuvs/neighbors/cagra.h>
 #include <dlpack/dlpack.h>
@@ -16,7 +17,6 @@
 typedef struct {
   cuvsResources_t        res;
   cuvsCagraIndexParams_t ip;
-  cuvsIvfPqSearchParams_t ivf_sp;
   cuvsCagraIndex_t       idx;
   cuvsCagraIndex_t       graph_owner;
   cuvsCagraSearchParams_t sp;
@@ -46,17 +46,6 @@ static void seekdb_cuvs_clear_runtime_error(void)
 #else
   (void)cudaGetLastError();
 #endif
-}
-
-static void seekdb_cuvs_free_ivf_params(sk_cuvs_index* h)
-{
-  if (h->ivf_sp) {
-    if (h->ip && h->ip->graph_build_params) {
-      h->ip->graph_build_params->ivf_pq_search_params = NULL;
-    }
-    cuvsIvfPqSearchParamsDestroy(h->ivf_sp);
-    h->ivf_sp = NULL;
-  }
 }
 
 static void seekdb_cuvs_free_workspace(sk_cuvs_index* h)
@@ -123,6 +112,7 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
 {
   size_t row_bytes = 0;
   size_t dataset_bytes = 0;
+  int built_by_cpp = 0;
   if (!base || n <= 0 || dim <= 0 ||
       seekdb_cuvs_mul_size((size_t)dim, sizeof(float), &row_bytes) ||
       seekdb_cuvs_mul_size((size_t)n, row_bytes, &dataset_bytes)) {
@@ -154,18 +144,11 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
         h->dataset_bytes = dataset_bytes;
         dset.dl_tensor.data = dataset_device;
         dset.dl_tensor.device.device_type = kDLCUDA;
-        if (!h->ip->graph_build_params ||
-            cuvsIvfPqSearchParamsCreate(&h->ivf_sp) != CUVS_SUCCESS) {
+        if (seekdb_cuvs_build_ivfpq_cpp(h->res, h->idx, dataset_device,
+                                        (int64_t)n, (int64_t)dim) != 0) {
           goto fail_idx;
         }
-        h->ivf_sp->n_probes = 8;
-        h->ivf_sp->lut_dtype = CUDA_R_16F;
-        h->ivf_sp->internal_distance_dtype = CUDA_R_16F;
-        h->ivf_sp->preferred_shmem_carveout = 1.0;
-        h->ip->graph_build_params->ivf_pq_build_params = NULL;
-        h->ip->graph_build_params->ivf_pq_search_params = h->ivf_sp;
-        h->ip->graph_build_params->refinement_rate = 2.0f;
-        h->ip->build_algo = IVF_PQ;
+        built_by_cpp = 1;
       } else {
         const int free_rc = (int)cuvsRMMFree(h->res, dataset_device, dataset_bytes);
         seekdb_cuvs_clear_runtime_error();
@@ -177,13 +160,14 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
       seekdb_cuvs_clear_runtime_error();
     }
   }
-  if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
+  if (!built_by_cpp && cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) {
+    goto fail_idx;
+  }
   h->n = n; h->dim = dim;
   return h;
 
 fail_idx: cuvsCagraIndexDestroy(h->idx);
   if (h->dataset_device) cuvsRMMFree(h->res, h->dataset_device, h->dataset_bytes);
-  seekdb_cuvs_free_ivf_params(h);
 fail_ip:  cuvsCagraIndexParamsDestroy(h->ip);
 fail_res: cuvsResourcesDestroy(h->res); free(h);
   fprintf(stderr, "[seekdb_cuvs] build failed: %s\n", cuvsGetLastErrorText());
@@ -243,7 +227,6 @@ void seekdb_cuvs_free(void* handle)
   if (h->dataset_device) {
     cuvsRMMFree(h->res, h->dataset_device, h->dataset_bytes);
   }
-  seekdb_cuvs_free_ivf_params(h);
   cuvsCagraIndexParamsDestroy(h->ip);
   cuvsResourcesDestroy(h->res);
   free(h);
