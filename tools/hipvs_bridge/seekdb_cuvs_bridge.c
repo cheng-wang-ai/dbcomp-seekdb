@@ -5,6 +5,7 @@
 #include <dlpack/dlpack.h>
 #ifdef __HIP_PLATFORM_AMD__
 #include <cuvs/cuda_runtime.h>
+#include <hip/hip_runtime_api.h>
 #else
 #include <cuda_runtime.h>
 #endif
@@ -34,6 +35,15 @@ static int seekdb_cuvs_mul_size(size_t lhs, size_t rhs, size_t* result)
   if (result == NULL || (lhs != 0 && rhs > SIZE_MAX / lhs)) return 1;
   *result = lhs * rhs;
   return 0;
+}
+
+static void seekdb_cuvs_clear_runtime_error(void)
+{
+#ifdef __HIP_PLATFORM_AMD__
+  (void)hipGetLastError();
+#else
+  (void)cudaGetLastError();
+#endif
 }
 
 static void seekdb_cuvs_free_workspace(sk_cuvs_index* h)
@@ -125,14 +135,21 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
   if (row_bytes % 16 == 0) {
     float* dataset_device = NULL;
     if (cuvsRMMAlloc(h->res, (void**)&dataset_device, dataset_bytes) == CUVS_SUCCESS) {
-      if (cudaMemcpy(dataset_device, base, dataset_bytes, cudaMemcpyDefault) == cudaSuccess) {
+      const int copy_rc = (int)cudaMemcpy(dataset_device, base, dataset_bytes, cudaMemcpyDefault);
+      if (copy_rc == (int)cudaSuccess) {
         h->dataset_device = dataset_device;
         h->dataset_bytes = dataset_bytes;
         dset.dl_tensor.data = dataset_device;
         dset.dl_tensor.device.device_type = kDLCUDA;
       } else {
-        cuvsRMMFree(h->res, dataset_device, dataset_bytes);
+        const int free_rc = (int)cuvsRMMFree(h->res, dataset_device, dataset_bytes);
+        seekdb_cuvs_clear_runtime_error();
+        fprintf(stderr, "[seekdb_cuvs] dataset upload failed rc=%d, cleanup rc=%d\n",
+                copy_rc, free_rc);
+        goto fail_idx;
       }
+    } else {
+      seekdb_cuvs_clear_runtime_error();
     }
   }
   if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
