@@ -110,8 +110,8 @@ void* seekdb_cuvs_build(const float* base, long n, long dim)
 
   if (cuvsCagraIndexParamsCreate(&h->ip) != CUVS_SUCCESS) goto fail_res;
   h->ip->build_algo = NN_DESCENT;
-  h->ip->graph_degree = 128;
-  h->ip->intermediate_graph_degree = 192;
+  h->ip->graph_degree = 64;
+  h->ip->intermediate_graph_degree = 128;
   h->ip->nn_descent_niter = 60;
   if (cuvsCagraIndexCreate(&h->idx)      != CUVS_SUCCESS) goto fail_ip;
   if (cuvsCagraBuild(h->res, h->ip, &dset, h->idx) != CUVS_SUCCESS) goto fail_idx;
@@ -140,7 +140,7 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
       neighbors_bytes != distances_bytes) { rc=9; goto done; }
   size_t required_itopk = 0;
   if (seekdb_cuvs_mul_size((size_t)topk, 4, &required_itopk)) { rc=9; goto done; }
-  if (required_itopk < 512) required_itopk = 512;
+  if (required_itopk < 1024) required_itopk = 1024;
   if (!h->sp) {
     if (cuvsCagraSearchParamsCreate(&h->sp) != CUVS_SUCCESS) { rc=14; goto done; }
     h->default_itopk_size = h->sp->itopk_size;
@@ -157,6 +157,7 @@ int seekdb_cuvs_search(void* handle, const float* query, long nq, long topk,
     h->sp->itopk_size = h->default_itopk_size > required_itopk
                             ? h->default_itopk_size : required_itopk;
     h->sp->search_width = 4;
+    h->sp->algo = AUTO;
     cuvsFilter f; f.type=NO_FILTER; f.addr=(uintptr_t)0;
     if (cuvsCagraSearch(h->res, h->sp, h->idx, &qt, &nt, &dt, f) != CUVS_SUCCESS) { rc=15; goto done; }
     if (cudaMemcpy(out_ids, h->neighbors_device, neighbors_bytes, cudaMemcpyDefault) != cudaSuccess) { rc=16; goto done; }
