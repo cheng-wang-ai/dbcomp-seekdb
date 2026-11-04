@@ -380,12 +380,29 @@ class RecoveryProbeTests(unittest.TestCase):
             evidence = recovery.checkpoint_resume_evidence(base, cursor, inflight)
         self.assertEqual(1, evidence["task_bound_push_candidates"])
         self.assertTrue(evidence["decoded_identity_validated"])
+        self.assertIn("build_source_table_id:500150",
+                      evidence["selected_line_excerpts"]["push_task"][0])
         self.assertTrue(evidence["rescan_validated"])
         self.assertFalse(evidence["checkpoint_chain_observed"])
         activation = recovery.validate_activation(
             True, {"source": ["before"], "reorder": ["before"]},
             {"source": ["before"], "reorder": ["before", "after"]}, evidence)
         self.assertEqual("rescan_resume", activation["mode"])
+
+    def test_restart_log_read_remains_bounded_and_reports_interval_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "log").mkdir()
+            path = base / "log" / "seekdb.log"
+            path.write_text("")
+            cursor = recovery.capture_recovery_log_cursor(base)
+            too_large = recovery.MAX_POST_RESTART_LOG_BYTES + 1
+            with path.open("r+b") as stream:
+                stream.truncate(too_large)  # Sparse extent; no large allocation/read.
+            evidence = recovery.checkpoint_resume_evidence(base, cursor, {})
+        self.assertFalse(evidence["validated"])
+        self.assertEqual(too_large, evidence["post_restart_bytes"])
+        self.assertIn("exceeds bounded read", evidence["reason"])
 
     def test_checkpoint_resume_requires_complete_decoded_identity_and_chain(self):
         trace = "YB427F000001-00065F6DEBCCC6D8-0-0"

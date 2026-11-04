@@ -32,6 +32,7 @@ INSTANCE_MARKER = "seekdb-instance-v1"
 START_PARAMETERS = ("memory_budget=2G", "datafile_size=2G", "log_disk_size=2G",
                     "cpu_count=2")
 REQUIRED_FTS_FAMILY_TYPES = {"11", "12", "13", "14"}
+MAX_POST_RESTART_LOG_BYTES = 32 * 1024 * 1024
 
 
 def _load_probe() -> Any:
@@ -414,12 +415,14 @@ def checkpoint_resume_evidence(base: Path, cursor: dict[str, Any],
             evidence["reason"] = "post-restart log rotated or truncated"
             return evidence
         remaining = info.st_size - int(cursor["offset"])
-        if remaining > 16 * 1024 * 1024:
+        evidence["post_restart_bytes"] = remaining
+        evidence["max_post_restart_bytes"] = MAX_POST_RESTART_LOG_BYTES
+        if remaining > MAX_POST_RESTART_LOG_BYTES:
             evidence["reason"] = "post-restart log interval exceeds bounded read"
             return evidence
         with path.open("rb") as stream:
             stream.seek(int(cursor["offset"]))
-            text = stream.read(16 * 1024 * 1024).decode("utf-8", errors="replace")
+            text = stream.read(MAX_POST_RESTART_LOG_BYTES).decode("utf-8", errors="replace")
     except (OSError, TypeError, ValueError) as exc:
         evidence.update(reason="post-restart log cursor is unreadable",
                         error_type=type(exc).__name__, error=str(exc)[:300])
@@ -524,6 +527,8 @@ def checkpoint_resume_evidence(base: Path, cursor: dict[str, Any],
                 "postcursor_reorder": new_reorder, "new_execution": new_execution}
     evidence["selected"] = {key: [hashlib.sha256(line.encode()).hexdigest()
                                    for _, line in value] for key, value in selected.items()}
+    evidence["selected_line_excerpts"] = {
+        key: [line[:2048] for _, line in value[:8]] for key, value in selected.items()}
     evidence["loader_thread_id"] = loader_thread
     evidence["executor_thread_id"] = executor_thread
     evidence["post_restart_bytes"] = remaining
