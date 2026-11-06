@@ -16,6 +16,10 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #include "lib/allocator/page_arena.h"
 #include "share/schema/ob_column_schema.h"
@@ -31,6 +35,23 @@ namespace oceanbase
 {
 namespace rootserver
 {
+
+struct DurableTaskIdentity
+{
+  common::ObDocIDType doc_id_type_;
+  uint64_t doc_id_source_col_id_;
+  bool use_doc_id_;
+  uint64_t aux_table_ids_[4];
+  bool submitted_[4];
+  bool succeeded_[4];
+  bool owned_[2];
+  int64_t child_task_ids_[4];
+  bool drop_index_submitted_;
+  int64_t drop_index_task_id_;
+  bool dependency_exact_[4];
+  int64_t dependency_count_;
+  bool dependency_set_exact_;
+};
 
 class ObFtsDirectPkStage2ATest
 {
@@ -165,6 +186,90 @@ public:
         && status.task_id_ == task_id;
   }
 
+  static void set_durable_identity_fixture(
+      ObFtsIndexBuildTask &task,
+      const common::ObDocIDType type,
+      const uint64_t source_col_id)
+  {
+    set_decision(task, type, source_col_id);
+    const bool sequence = common::ObDocIDType::TABLET_SEQUENCE == type;
+    task.rowkey_doc_aux_table_id_ = sequence ? 710001 : OB_INVALID_ID;
+    task.doc_rowkey_aux_table_id_ = sequence ? 710002 : OB_INVALID_ID;
+    task.domain_index_aux_table_id_ = 710003;
+    task.fts_doc_word_aux_table_id_ = 710004;
+    task.rowkey_doc_task_submitted_ = true;
+    task.doc_rowkey_task_submitted_ = true;
+    task.domain_index_aux_task_submitted_ = true;
+    task.fts_doc_word_task_submitted_ = true;
+    task.rowkey_doc_schema_owned_by_parent_ = sequence;
+    task.doc_rowkey_schema_owned_by_parent_ = false;
+    task.rowkey_doc_task_id_ = sequence ? 810001 : 0;
+    task.doc_rowkey_task_id_ = 0;
+    task.domain_index_aux_task_id_ = 810003;
+    task.fts_doc_word_task_id_ = 810004;
+    task.drop_index_task_id_ = 810005;
+    task.drop_index_task_submitted_ = true;
+    task.is_rowkey_doc_succ_ = true;
+    task.is_doc_rowkey_succ_ = false;
+    task.is_domain_aux_succ_ = true;
+    task.is_fts_doc_word_succ_ = false;
+  }
+
+  static void set_shared_aux_dependency_conflict(ObFtsIndexBuildTask &task)
+  {
+    task.rowkey_doc_aux_table_id_ = 710099;
+    task.doc_rowkey_aux_table_id_ = 710099;
+    task.rowkey_doc_task_id_ = 810099;
+    task.doc_rowkey_task_id_ = 810100;
+  }
+
+  static void observe_durable_identity(const ObFtsIndexBuildTask &task,
+                                       DurableTaskIdentity &identity)
+  {
+    identity.doc_id_type_ = task.doc_id_type_;
+    identity.doc_id_source_col_id_ = task.doc_id_source_col_id_;
+    identity.use_doc_id_ = task.use_doc_id_;
+    identity.aux_table_ids_[0] = task.rowkey_doc_aux_table_id_;
+    identity.aux_table_ids_[1] = task.doc_rowkey_aux_table_id_;
+    identity.aux_table_ids_[2] = task.domain_index_aux_table_id_;
+    identity.aux_table_ids_[3] = task.fts_doc_word_aux_table_id_;
+    identity.submitted_[0] = task.rowkey_doc_task_submitted_;
+    identity.submitted_[1] = task.doc_rowkey_task_submitted_;
+    identity.submitted_[2] = task.domain_index_aux_task_submitted_;
+    identity.submitted_[3] = task.fts_doc_word_task_submitted_;
+    identity.succeeded_[0] = task.is_rowkey_doc_succ_;
+    identity.succeeded_[1] = task.is_doc_rowkey_succ_;
+    identity.succeeded_[2] = task.is_domain_aux_succ_;
+    identity.succeeded_[3] = task.is_fts_doc_word_succ_;
+    identity.owned_[0] = task.rowkey_doc_schema_owned_by_parent_;
+    identity.owned_[1] = task.doc_rowkey_schema_owned_by_parent_;
+    identity.child_task_ids_[0] = task.rowkey_doc_task_id_;
+    identity.child_task_ids_[1] = task.doc_rowkey_task_id_;
+    identity.child_task_ids_[2] = task.domain_index_aux_task_id_;
+    identity.child_task_ids_[3] = task.fts_doc_word_task_id_;
+    identity.drop_index_submitted_ = task.drop_index_task_submitted_;
+    identity.drop_index_task_id_ = task.drop_index_task_id_;
+    int64_t expected_dependency_count = 0;
+    identity.dependency_set_exact_ = true;
+    for (int64_t i = 0; i < 4; ++i) {
+      ObFtsIndexBuildTask::DependTaskStatus status;
+      const int get_ret = task.dependent_task_result_map_.get_refactored(
+          identity.aux_table_ids_[i], status);
+      if (identity.child_task_ids_[i] > 0) {
+        ++expected_dependency_count;
+        identity.dependency_exact_[i] = OB_SUCCESS == get_ret
+            && status.task_id_ == identity.child_task_ids_[i];
+      } else {
+        identity.dependency_exact_[i] = OB_HASH_NOT_EXIST == get_ret;
+      }
+      identity.dependency_set_exact_ = identity.dependency_set_exact_
+          && identity.dependency_exact_[i];
+    }
+    identity.dependency_count_ = task.dependent_task_result_map_.size();
+    identity.dependency_set_exact_ = identity.dependency_set_exact_
+        && expected_dependency_count == identity.dependency_count_;
+  }
+
   static int has_mapping_consumer_excluding(
       const common::ObIArray<const share::schema::ObTableSchema *> &schemas,
       const common::ObIArray<int64_t> *excluded_ids,
@@ -196,6 +301,181 @@ void require(const bool condition, const char *message)
     std::fprintf(stderr, "FAIL: %s\n", message);
     std::abort();
   }
+}
+
+const int64_t MAX_TASK_MESSAGE_BYTES = 1024 * 1024;
+
+int hex_digit(const char value)
+{
+  if (value >= '0' && value <= '9') {
+    return value - '0';
+  } else if (value >= 'a' && value <= 'f') {
+    return value - 'a' + 10;
+  } else if (value >= 'A' && value <= 'F') {
+    return value - 'A' + 10;
+  }
+  return -1;
+}
+
+bool parse_task_message_hex(std::string text,
+                            std::vector<char> &message,
+                            std::string &error)
+{
+  if (!text.empty() && '\n' == text[text.size() - 1]) {
+    text.resize(text.size() - 1);
+    if (!text.empty() && '\r' == text[text.size() - 1]) {
+      text.resize(text.size() - 1);
+    }
+  }
+  if (text.empty()) {
+    error = "task message hex is empty";
+    return false;
+  } else if (0 != text.size() % 2) {
+    error = "task message hex has odd length";
+    return false;
+  } else if (text.size() / 2 > static_cast<size_t>(MAX_TASK_MESSAGE_BYTES)) {
+    error = "task message exceeds 1 MiB decoded limit";
+    return false;
+  }
+  message.resize(text.size() / 2);
+  for (size_t i = 0; i < message.size(); ++i) {
+    const int high = hex_digit(text[2 * i]);
+    const int low = hex_digit(text[2 * i + 1]);
+    if (high < 0 || low < 0) {
+      error = "task message contains a non-hex character";
+      message.clear();
+      return false;
+    }
+    message[i] = static_cast<char>((high << 4) | low);
+  }
+  return true;
+}
+
+bool decode_task_message(const std::vector<char> &message,
+                         rootserver::DurableTaskIdentity &identity,
+                         std::string &error)
+{
+  if (message.empty() || message.size() > static_cast<size_t>(MAX_TASK_MESSAGE_BYTES)) {
+    error = "decoded task message size is invalid";
+    return false;
+  }
+  rootserver::ObFtsIndexBuildTask task;
+  int64_t pos = 0;
+  const int ret = task.deserialize_params_from_message(
+      message.data(), static_cast<int64_t>(message.size()), pos);
+  if (OB_SUCCESS != ret) {
+    error = "product task-message deserializer rejected the payload";
+    return false;
+  } else if (pos != static_cast<int64_t>(message.size())) {
+    error = "product task-message deserializer did not consume the full payload";
+    return false;
+  }
+  const int64_t serialized_size = task.get_serialize_param_size();
+  if (serialized_size != static_cast<int64_t>(message.size())) {
+    error = "payload does not satisfy the current serialized-size contract";
+    return false;
+  }
+  std::vector<char> roundtrip(static_cast<size_t>(serialized_size));
+  pos = 0;
+  if (OB_SUCCESS != task.serialize_params_to_message(
+                        roundtrip.data(), serialized_size, pos)
+      || pos != serialized_size
+      || 0 != std::memcmp(message.data(), roundtrip.data(), message.size())) {
+    error = "payload does not satisfy the current exact roundtrip contract";
+    return false;
+  }
+  rootserver::ObFtsDirectPkStage2ATest::observe_durable_identity(task, identity);
+  return true;
+}
+
+std::string encode_hex(const char *data, const int64_t size)
+{
+  static const char DIGITS[] = "0123456789abcdef";
+  std::string result;
+  result.resize(static_cast<size_t>(size * 2));
+  for (int64_t i = 0; i < size; ++i) {
+    const unsigned char value = static_cast<unsigned char>(data[i]);
+    result[static_cast<size_t>(2 * i)] = DIGITS[value >> 4];
+    result[static_cast<size_t>(2 * i + 1)] = DIGITS[value & 0x0f];
+  }
+  return result;
+}
+
+bool read_task_message_file(const char *path, std::string &text, std::string &error)
+{
+  std::ifstream input(path, std::ios::in | std::ios::binary | std::ios::ate);
+  if (!input) {
+    error = "cannot open task message hex file";
+    return false;
+  }
+  const std::ifstream::pos_type end = input.tellg();
+  const size_t max_hex_file_size = static_cast<size_t>(2 * MAX_TASK_MESSAGE_BYTES + 2);
+  if (end < 0 || static_cast<unsigned long long>(end) > max_hex_file_size) {
+    error = "task message hex file exceeds bounded input size";
+    return false;
+  }
+  text.resize(static_cast<size_t>(end));
+  input.seekg(0, std::ios::beg);
+  if (!text.empty()) {
+    input.read(&text[0], static_cast<std::streamsize>(text.size()));
+  }
+  if (!input) {
+    error = "cannot read complete task message hex file";
+    return false;
+  }
+  return true;
+}
+
+void print_task_identity_json(const rootserver::DurableTaskIdentity &identity,
+                              const int64_t message_bytes)
+{
+  std::printf(
+      "{\"format_version\":1,\"message_bytes\":%lld,"
+      "\"doc_id_type\":%d,\"doc_id_source_col_id\":%llu,\"use_doc_id\":%s,"
+      "\"rowkey_doc_aux_table_id\":%llu,\"doc_rowkey_aux_table_id\":%llu,"
+      "\"domain_index_aux_table_id\":%llu,\"fts_doc_word_aux_table_id\":%llu,"
+      "\"rowkey_doc_task_submitted\":%s,\"doc_rowkey_task_submitted\":%s,"
+      "\"domain_index_aux_task_submitted\":%s,\"fts_doc_word_task_submitted\":%s,"
+      "\"rowkey_doc_succeeded\":%s,\"doc_rowkey_succeeded\":%s,"
+      "\"domain_index_aux_succeeded\":%s,\"fts_doc_word_succeeded\":%s,"
+      "\"rowkey_doc_schema_owned_by_parent\":%s,"
+      "\"doc_rowkey_schema_owned_by_parent\":%s,"
+      "\"rowkey_doc_task_id\":%lld,\"doc_rowkey_task_id\":%lld,"
+      "\"domain_index_aux_task_id\":%lld,\"fts_doc_word_task_id\":%lld,"
+      "\"drop_index_task_submitted\":%s,\"drop_index_task_id\":%lld,"
+      "\"rowkey_doc_dependency_exact\":%s,\"doc_rowkey_dependency_exact\":%s,"
+      "\"domain_index_aux_dependency_exact\":%s,"
+      "\"fts_doc_word_dependency_exact\":%s,\"dependency_count\":%lld,"
+      "\"dependency_set_exact\":%s,\"roundtrip_exact\":true}\n",
+      static_cast<long long>(message_bytes), static_cast<int>(identity.doc_id_type_),
+      static_cast<unsigned long long>(identity.doc_id_source_col_id_),
+      identity.use_doc_id_ ? "true" : "false",
+      static_cast<unsigned long long>(identity.aux_table_ids_[0]),
+      static_cast<unsigned long long>(identity.aux_table_ids_[1]),
+      static_cast<unsigned long long>(identity.aux_table_ids_[2]),
+      static_cast<unsigned long long>(identity.aux_table_ids_[3]),
+      identity.submitted_[0] ? "true" : "false",
+      identity.submitted_[1] ? "true" : "false",
+      identity.submitted_[2] ? "true" : "false",
+      identity.submitted_[3] ? "true" : "false",
+      identity.succeeded_[0] ? "true" : "false",
+      identity.succeeded_[1] ? "true" : "false",
+      identity.succeeded_[2] ? "true" : "false",
+      identity.succeeded_[3] ? "true" : "false",
+      identity.owned_[0] ? "true" : "false",
+      identity.owned_[1] ? "true" : "false",
+      static_cast<long long>(identity.child_task_ids_[0]),
+      static_cast<long long>(identity.child_task_ids_[1]),
+      static_cast<long long>(identity.child_task_ids_[2]),
+      static_cast<long long>(identity.child_task_ids_[3]),
+      identity.drop_index_submitted_ ? "true" : "false",
+      static_cast<long long>(identity.drop_index_task_id_),
+      identity.dependency_exact_[0] ? "true" : "false",
+      identity.dependency_exact_[1] ? "true" : "false",
+      identity.dependency_exact_[2] ? "true" : "false",
+      identity.dependency_exact_[3] ? "true" : "false",
+      static_cast<long long>(identity.dependency_count_),
+      identity.dependency_set_exact_ ? "true" : "false");
 }
 
 void init_aux_schema(ObTableSchema &schema, const ObIndexType index_type)
@@ -898,6 +1178,120 @@ void test_stage2a_decision_roundtrips()
   }
 }
 
+void test_task_message_decoder()
+{
+  const ObDocIDType types[] = {
+      ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+      ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK,
+      ObDocIDType::HIDDEN_INC_PK,
+      ObDocIDType::TABLET_SEQUENCE,
+  };
+  const uint64_t source_ids[] = {
+      OB_APP_MIN_COLUMN_ID,
+      OB_APP_MIN_COLUMN_ID + 1,
+      OB_HIDDEN_PK_INCREMENT_COLUMN_ID,
+      OB_APP_MIN_COLUMN_ID + 2,
+  };
+  std::string valid_hex;
+  for (int64_t i = 0; i < 4; ++i) {
+    rootserver::ObFtsIndexBuildTask source;
+    rootserver::ObFtsDirectPkStage2ATest::set_durable_identity_fixture(
+        source, types[i], source_ids[i]);
+    const int64_t size = source.get_serialize_param_size();
+    std::vector<char> serialized(static_cast<size_t>(size));
+    int64_t pos = 0;
+    require(OB_SUCCESS == source.serialize_params_to_message(serialized.data(), size, pos)
+            && size == pos,
+            "serialize task-message decoder fixture");
+    const std::string hex = encode_hex(serialized.data(), size);
+    std::vector<char> parsed;
+    std::string error;
+    require(parse_task_message_hex(hex + "\n", parsed, error),
+            "parse task-message fixture with one trailing newline");
+    rootserver::DurableTaskIdentity identity;
+    require(decode_task_message(parsed, identity, error),
+            "decode current exact task-message fixture");
+    require(identity.doc_id_type_ == types[i]
+            && identity.doc_id_source_col_id_ == source_ids[i]
+            && identity.use_doc_id_ == (ObDocIDType::TABLET_SEQUENCE == types[i]),
+            "decoded task-message decision identity");
+    const bool sequence = ObDocIDType::TABLET_SEQUENCE == types[i];
+    require(identity.aux_table_ids_[0] == (sequence ? 710001 : OB_INVALID_ID)
+            && identity.aux_table_ids_[1] == (sequence ? 710002 : OB_INVALID_ID)
+            && identity.aux_table_ids_[2] == 710003
+            && identity.aux_table_ids_[3] == 710004,
+            "decoded task-message auxiliary identities");
+    require(identity.submitted_[0] && identity.submitted_[1]
+            && identity.submitted_[2] && identity.submitted_[3]
+            && identity.succeeded_[0] && !identity.succeeded_[1]
+            && identity.succeeded_[2] && !identity.succeeded_[3],
+            "decoded task-message durable flags");
+    require(identity.owned_[0] == sequence && !identity.owned_[1]
+            && identity.child_task_ids_[0] == (sequence ? 810001 : 0)
+            && identity.child_task_ids_[1] == 0
+            && identity.child_task_ids_[2] == 810003
+            && identity.child_task_ids_[3] == 810004
+            && identity.drop_index_submitted_
+            && identity.drop_index_task_id_ == 810005,
+            "decoded task-message ownership and child tasks");
+    require(identity.dependency_exact_[0]
+            && identity.dependency_exact_[1]
+            && identity.dependency_exact_[2]
+            && identity.dependency_exact_[3]
+            && identity.dependency_count_ == (sequence ? 3 : 2)
+            && identity.dependency_set_exact_,
+            "deserializer reconstructs the exact child dependency set");
+    if (!sequence) {
+      require(identity.aux_table_ids_[0] == identity.aux_table_ids_[1]
+              && OB_INVALID_ID == identity.aux_table_ids_[0]
+              && identity.dependency_exact_[0]
+              && identity.dependency_exact_[1],
+              "native no-op mapping lanes share INVALID without a dependency");
+    }
+    valid_hex = hex;
+  }
+
+  {
+    rootserver::ObFtsIndexBuildTask conflicting;
+    rootserver::ObFtsDirectPkStage2ATest::set_durable_identity_fixture(
+        conflicting, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    rootserver::ObFtsDirectPkStage2ATest::set_shared_aux_dependency_conflict(conflicting);
+    const int64_t size = conflicting.get_serialize_param_size();
+    std::vector<char> serialized(static_cast<size_t>(size));
+    int64_t pos = 0;
+    require(OB_SUCCESS == conflicting.serialize_params_to_message(
+                              serialized.data(), size, pos)
+            && size == pos,
+            "serialize shared-aux dependency conflict fixture");
+    rootserver::DurableTaskIdentity conflict_identity;
+    std::string conflict_error;
+    const bool decoded = decode_task_message(serialized, conflict_identity, conflict_error);
+    require(!decoded || !conflict_identity.dependency_set_exact_,
+            "shared aux ID with conflicting positive children is never exact");
+  }
+
+  std::vector<char> parsed;
+  std::string error;
+  require(!parse_task_message_hex("", parsed, error), "reject empty task-message hex");
+  require(!parse_task_message_hex("0", parsed, error), "reject odd task-message hex");
+  require(!parse_task_message_hex("0g", parsed, error), "reject non-hex task-message input");
+  require(!parse_task_message_hex(valid_hex + "\n\n", parsed, error),
+          "reject more than one trailing newline");
+  require(!parse_task_message_hex(
+              std::string(static_cast<size_t>(2 * MAX_TASK_MESSAGE_BYTES + 2), '0'),
+              parsed, error),
+          "reject task-message input above the decoded size bound");
+  require(parse_task_message_hex(valid_hex.substr(0, valid_hex.size() - 2), parsed, error),
+          "parse byte-truncated task-message hex");
+  rootserver::DurableTaskIdentity identity;
+  require(!decode_task_message(parsed, identity, error),
+          "reject optional-tail truncation using current serialization contract");
+  require(parse_task_message_hex(valid_hex + "00", parsed, error),
+          "parse task-message hex with trailing decoded input");
+  require(!decode_task_message(parsed, identity, error),
+          "reject trailing decoded task-message input");
+}
+
 void test_durable_task_validation_and_provenance()
 {
   ObArenaAllocator allocator;
@@ -1563,14 +1957,33 @@ void test_stage2a_explicit_adjust()
 } // namespace share
 } // namespace oceanbase
 
-int main()
+int main(int argc, char **argv)
 {
+  if (3 == argc && 0 == std::strcmp(argv[1], "--decode-task-message")) {
+    std::string text;
+    std::string error;
+    std::vector<char> message;
+    oceanbase::rootserver::DurableTaskIdentity identity;
+    if (!oceanbase::share::schema::read_task_message_file(argv[2], text, error)
+        || !oceanbase::share::schema::parse_task_message_hex(text, message, error)
+        || !oceanbase::share::schema::decode_task_message(message, identity, error)) {
+      std::fprintf(stderr, "decode-task-message: %s\n", error.c_str());
+      return 2;
+    }
+    oceanbase::share::schema::print_task_identity_json(
+        identity, static_cast<int64_t>(message.size()));
+    return 0;
+  } else if (1 != argc) {
+    std::fprintf(stderr, "usage: %s [--decode-task-message <hex-file>]\n", argv[0]);
+    return 2;
+  }
   oceanbase::share::schema::test_legacy_boundaries();
   oceanbase::share::schema::test_direct_schema_boundaries();
   oceanbase::share::schema::test_persisted_fts_aux_classifier();
   oceanbase::share::schema::test_retrieve_complete_fts_family();
   oceanbase::share::schema::test_schema_param_roundtrips();
   oceanbase::share::schema::test_stage2a_decision_roundtrips();
+  oceanbase::share::schema::test_task_message_decoder();
   oceanbase::share::schema::test_durable_task_validation_and_provenance();
   oceanbase::share::schema::test_stage2a_selector();
   oceanbase::share::schema::test_stage2a_aux_marker_transport();
