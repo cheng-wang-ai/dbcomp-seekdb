@@ -4921,7 +4921,16 @@ int ObDDLService::create_aux_index(
         }
       }
       if (OB_FAIL(ret)) {
-      } else if (OB_FAIL(ObDDLTaskRecordOperator::update_parent_task_message(arg.task_id_, *idx_schema, result.aux_table_id_, result.ddl_task_id_, ObDDLUpdateParentTaskIDType::UPDATE_CREATE_INDEX_ID, allocator, trans))) {
+      } else if (OB_FAIL(ObDDLTaskRecordOperator::update_parent_task_message(
+                            arg.task_id_,
+                            *idx_schema,
+                            result.aux_table_id_,
+                            result.ddl_task_id_,
+                            ObDDLUpdateParentTaskIDType::UPDATE_CREATE_INDEX_ID,
+                            allocator,
+                            trans,
+                            result.newly_created_schema_,
+                            &result.mapping_schema_owned_by_parent_))) {
       }
     } else { // 3. index scheme not exist, generate schema && create ddl task
       ObTableSchema index_schema;
@@ -4951,7 +4960,17 @@ int ObDDLService::create_aux_index(
       } else if (FALSE_IT(result.ddl_task_id_ = task_record.task_id_)) {
       }
       if (OB_FAIL(ret)) {
-      } else if (OB_FAIL(ObDDLTaskRecordOperator::update_parent_task_message(arg.task_id_, index_schema, result.aux_table_id_, result.ddl_task_id_, ObDDLUpdateParentTaskIDType::UPDATE_CREATE_INDEX_ID, allocator, trans))) {
+      } else if (FALSE_IT(result.newly_created_schema_ = true)) {
+      } else if (OB_FAIL(ObDDLTaskRecordOperator::update_parent_task_message(
+                            arg.task_id_,
+                            index_schema,
+                            result.aux_table_id_,
+                            result.ddl_task_id_,
+                            ObDDLUpdateParentTaskIDType::UPDATE_CREATE_INDEX_ID,
+                            allocator,
+                            trans,
+                            result.newly_created_schema_,
+                            &result.mapping_schema_owned_by_parent_))) {
       }
     }
     if (trans.is_started()) {
@@ -10849,7 +10868,8 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
                                                                   data_format_version,
                                                                   alter_table_arg.allocator_,
                                                                   task_record,
-                                                                  index_schema.is_rowkey_doc_id() ? new_fetched_snapshot : 0))) {
+                                                                  index_schema.is_rowkey_doc_id() ? new_fetched_snapshot : 0,
+                                                                  index_schema.is_rowkey_doc_id()))) {
               } else if (OB_FAIL(ddl_tasks.push_back(task_record))) {
               } else {
                 res.task_id_ = task_record.task_id_;

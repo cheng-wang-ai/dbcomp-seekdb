@@ -51,6 +51,8 @@ ObFtsIndexBuildTask::ObFtsIndexBuildTask()
     doc_rowkey_task_submitted_(false),
     domain_index_aux_task_submitted_(false),
     fts_doc_word_task_submitted_(false),
+    rowkey_doc_schema_owned_by_parent_(false),
+    doc_rowkey_schema_owned_by_parent_(false),
     rowkey_doc_task_id_(0),
     doc_rowkey_task_id_(0),
     domain_index_aux_task_id_(0),
@@ -90,7 +92,8 @@ int ObFtsIndexBuildTask::init(
     const int64_t parent_task_id /* = 0 */,
     const int64_t task_status /* PREPARE */,
     const int64_t snapshot_version,
-    const bool is_retryable_ddl)
+    const bool is_retryable_ddl,
+    const bool initial_rowkey_doc_schema_newly_created)
 {
   int ret = OB_SUCCESS;
   uint64_t unused_fts_col_id = OB_INVALID_ID;
@@ -169,12 +172,19 @@ int ObFtsIndexBuildTask::init(
     } else if (is_domain_index_aux(index_schema->get_index_type())) {
       domain_index_aux_table_id_ = index_table_id_;
     }
+    if (OB_FAIL(ret)) {
+    } else if (OB_FAIL(apply_initial_rowkey_doc_provenance(
+                           *index_schema,
+                           initial_rowkey_doc_schema_newly_created))) {
+    }
     task_version_ = OB_FTS_INDEX_BUILD_TASK_VERSION;
     start_time_ = ObTimeUtility::current_time();
     data_format_version_ = data_format_version;
     is_retryable_ddl_ = is_retryable_ddl;
     if (OB_FAIL(ret)) {
     } else if (FALSE_IT(task_status_ = static_cast<ObDDLTaskStatus>(task_status))) {
+    } else if (OB_FAIL(validate_persisted_task_state(
+                           static_cast<ObDDLTaskStatus>(task_status_)))) {
     } else if (OB_FAIL(init_ddl_task_monitor_info(index_schema->get_table_id()))) {
     } else {
       
@@ -222,6 +232,8 @@ int ObFtsIndexBuildTask::init(const ObDDLTaskRecord &task_record)
     
     dst_schema_version_ = schema_version_;
     if (OB_FAIL(ret)) {
+    } else if (OB_FAIL(validate_persisted_task_state(
+                           static_cast<ObDDLTaskStatus>(task_status_)))) {
     } else if (OB_FAIL(init_ddl_task_monitor_info(index_table_id))) {
     } else {
       is_inited_ = true;
@@ -303,6 +315,446 @@ bool ObFtsIndexBuildTask::is_valid() const
   return is_inited_ && !trace_id_.is_invalid();
 }
 
+int ObFtsIndexBuildTask::merge_mapping_schema_ownership(
+    const ObTableSchema &index_schema,
+    const uint64_t target_table_id,
+    const bool newly_created_schema,
+    bool &mapping_schema_owned_by_parent)
+{
+  int ret = OB_SUCCESS;
+  uint64_t persisted_table_id = OB_INVALID_ID;
+  bool *persisted_owned = nullptr;
+  mapping_schema_owned_by_parent = false;
+  if (OB_UNLIKELY(OB_INVALID_ID == target_table_id)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (index_schema.is_rowkey_doc_id()) {
+    persisted_table_id = rowkey_doc_aux_table_id_;
+    persisted_owned = &rowkey_doc_schema_owned_by_parent_;
+  } else if (index_schema.is_doc_id_rowkey()) {
+    persisted_table_id = doc_rowkey_aux_table_id_;
+    persisted_owned = &doc_rowkey_schema_owned_by_parent_;
+  }
+  if (OB_FAIL(ret) || OB_ISNULL(persisted_owned)) {
+  } else if (OB_INVALID_ID != persisted_table_id
+             && persisted_table_id != target_table_id) {
+    // Ownership is role- and exact-ID-bound and must never migrate on retry.
+    ret = OB_SCHEMA_ERROR;
+  } else if (newly_created_schema) {
+    *persisted_owned = true;
+    mapping_schema_owned_by_parent = true;
+  } else if (*persisted_owned) {
+    if (OB_UNLIKELY(persisted_table_id != target_table_id)) {
+      ret = OB_SCHEMA_ERROR;
+    } else {
+      mapping_schema_owned_by_parent = true;
+    }
+  }
+  return ret;
+}
+
+int ObFtsIndexBuildTask::apply_initial_rowkey_doc_provenance(
+    const ObTableSchema &index_schema,
+    const bool newly_created_schema)
+{
+  int ret = OB_SUCCESS;
+  if (!newly_created_schema) {
+  } else if (!use_doc_id_ || !index_schema.is_rowkey_doc_id()) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_INVALID_ID != rowkey_doc_aux_table_id_
+             && rowkey_doc_aux_table_id_ != index_schema.get_table_id()) {
+    ret = OB_SCHEMA_ERROR;
+  } else {
+    rowkey_doc_aux_table_id_ = index_schema.get_table_id();
+    rowkey_doc_schema_owned_by_parent_ = true;
+  }
+  return ret;
+}
+
+int ObFtsIndexBuildTask::validate_persisted_task_state(
+    const ObDDLTaskStatus status) const
+{
+  int ret = OB_SUCCESS;
+  const bool require_rowkey_mapping =
+      ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::LOAD_DICTIONARY == status
+      || ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA == status
+      || ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::TAKE_EFFECT == status
+      || ObDDLTaskStatus::SUCCESS == status;
+  const bool require_both_mappings =
+      ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::TAKE_EFFECT == status
+      || ObDDLTaskStatus::SUCCESS == status;
+  const uint64_t aux_ids[] = {rowkey_doc_aux_table_id_,
+                              doc_rowkey_aux_table_id_,
+                              domain_index_aux_table_id_,
+                              fts_doc_word_aux_table_id_};
+  if (!is_fts_task()) {
+  } else if (ObDocIDType::INVALID == doc_id_type_
+             && OB_INVALID_ID == doc_id_source_col_id_) {
+    // Backward-compatible legacy task message; the legacy sequence path owns
+    // its historical validation and must not be reclassified on reload.
+  } else if ((ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+              && (!use_doc_id_ || doc_id_source_col_id_ <= OB_APP_MIN_COLUMN_ID))
+             || (ObDocIDType::HIDDEN_INC_PK == doc_id_type_
+                 && (use_doc_id_
+                     || OB_HIDDEN_PK_INCREMENT_COLUMN_ID != doc_id_source_col_id_))
+             || ((ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type_
+                  || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type_)
+                 && (use_doc_id_
+                     || doc_id_source_col_id_ < OB_APP_MIN_COLUMN_ID
+                     || OB_HIDDEN_PK_INCREMENT_COLUMN_ID == doc_id_source_col_id_))
+             || ObDocIDType::INVALID == doc_id_type_
+             || OB_INVALID_ID == doc_id_source_col_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (!use_doc_id_
+             && (OB_INVALID_ID != rowkey_doc_aux_table_id_
+                 || OB_INVALID_ID != doc_rowkey_aux_table_id_
+                 || rowkey_doc_task_id_ > 0
+                 || doc_rowkey_task_id_ > 0
+                 || rowkey_doc_schema_owned_by_parent_
+                 || doc_rowkey_schema_owned_by_parent_)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (rowkey_doc_schema_owned_by_parent_
+             && OB_INVALID_ID == rowkey_doc_aux_table_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (doc_rowkey_schema_owned_by_parent_
+             && OB_INVALID_ID == doc_rowkey_aux_table_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if ((rowkey_doc_task_id_ > 0 && OB_INVALID_ID == rowkey_doc_aux_table_id_)
+             || (doc_rowkey_task_id_ > 0 && OB_INVALID_ID == doc_rowkey_aux_table_id_)
+             || (domain_index_aux_task_id_ > 0 && OB_INVALID_ID == domain_index_aux_table_id_)
+             || (fts_doc_word_task_id_ > 0 && OB_INVALID_ID == fts_doc_word_aux_table_id_)) {
+    ret = OB_SCHEMA_ERROR;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < ARRAYSIZEOF(aux_ids); ++i) {
+    for (int64_t j = i + 1; OB_SUCC(ret) && j < ARRAYSIZEOF(aux_ids); ++j) {
+      if (OB_INVALID_ID != aux_ids[i] && aux_ids[i] == aux_ids[j]) {
+        ret = OB_SCHEMA_ERROR;
+      }
+    }
+  }
+  if (OB_FAIL(ret) || !is_fts_task()) {
+  } else if (use_doc_id_
+             && ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+             && require_rowkey_mapping
+             && (OB_INVALID_ID == rowkey_doc_aux_table_id_
+                 || !rowkey_doc_task_submitted_)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (use_doc_id_
+             && ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+             && require_both_mappings
+             && (OB_INVALID_ID == doc_rowkey_aux_table_id_
+                 || !doc_rowkey_task_submitted_)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (use_doc_id_) {
+  } else if ((ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT == status
+              || ObDDLTaskStatus::LOAD_DICTIONARY == status
+              || ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA == status)
+             && !rowkey_doc_task_submitted_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if ((ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT == status
+              || ObDDLTaskStatus::TAKE_EFFECT == status
+              || ObDDLTaskStatus::SUCCESS == status)
+             && (!rowkey_doc_task_submitted_ || !doc_rowkey_task_submitted_)) {
+    ret = OB_SCHEMA_ERROR;
+  }
+  // FAIL is deliberately stage-flexible: a failure may precede either
+  // intentional native mapping no-op, but it may never fabricate mapping IDs.
+  return ret;
+}
+
+int ObFtsIndexBuildTask::validate_mapping_aux_schema(
+    const uint64_t data_table_id,
+    const uint64_t expected_table_id,
+    const bool expect_rowkey_doc,
+    const int64_t child_task_id,
+    const bool require_ready_dependency,
+    const ObTableSchema *mapping_schema)
+{
+  int ret = OB_SUCCESS;
+  if (OB_INVALID_ID == data_table_id || OB_INVALID_ID == expected_table_id
+      || OB_ISNULL(mapping_schema)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (mapping_schema->get_table_id() != expected_table_id
+             || mapping_schema->get_data_table_id() != data_table_id
+             || (expect_rowkey_doc && !mapping_schema->is_rowkey_doc_id())
+             || (!expect_rowkey_doc && !mapping_schema->is_doc_id_rowkey())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (require_ready_dependency
+             && child_task_id <= 0
+             && !mapping_schema->can_read_index()) {
+    // Reused AVAILABLE mappings have no child task. A non-readable mapping
+    // must retain its positive child dependency until completion.
+    ret = OB_SCHEMA_ERROR;
+  }
+  return ret;
+}
+
+int ObFtsIndexBuildTask::validate_fts_aux_schema_pair(
+    const uint64_t data_table_id,
+    const ObDocIDType expected_doc_id_type,
+    const uint64_t expected_doc_id_col_id,
+    const ObTableSchema *inverse_schema,
+    const ObTableSchema *docword_schema)
+{
+  int ret = OB_SUCCESS;
+  ObDocIDType inverse_type = ObDocIDType::INVALID;
+  ObDocIDType docword_type = ObDocIDType::INVALID;
+  uint64_t inverse_doc_col_id = OB_INVALID_ID;
+  uint64_t inverse_word_col_id = OB_INVALID_ID;
+  uint64_t docword_doc_col_id = OB_INVALID_ID;
+  uint64_t docword_word_col_id = OB_INVALID_ID;
+  if (OB_INVALID_ID == data_table_id
+      || ObDocIDType::INVALID == expected_doc_id_type
+      || OB_INVALID_ID == expected_doc_id_col_id) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (nullptr != inverse_schema
+             && (inverse_schema->get_data_table_id() != data_table_id
+                 || !inverse_schema->is_fts_index_aux())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (nullptr != docword_schema
+             && (docword_schema->get_data_table_id() != data_table_id
+                 || !docword_schema->is_fts_doc_word_aux())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (nullptr != inverse_schema
+             && OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                    *inverse_schema,
+                    inverse_type,
+                    inverse_doc_col_id,
+                    inverse_word_col_id))) {
+  } else if (nullptr != inverse_schema
+             && (inverse_type != expected_doc_id_type
+                 || inverse_doc_col_id != expected_doc_id_col_id)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (nullptr != docword_schema
+             && OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                    *docword_schema,
+                    docword_type,
+                    docword_doc_col_id,
+                    docword_word_col_id))) {
+  } else if (nullptr != docword_schema
+             && (docword_type != expected_doc_id_type
+                 || docword_doc_col_id != expected_doc_id_col_id)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (nullptr != inverse_schema
+             && nullptr != docword_schema
+             && (inverse_type != docword_type
+                 || inverse_doc_col_id != docword_doc_col_id
+                 || inverse_word_col_id != docword_word_col_id)) {
+    ret = OB_SCHEMA_ERROR;
+  }
+  return ret;
+}
+
+int ObFtsIndexBuildTask::validate_fts_aux_family_identity(
+    const ObTableSchema *inverse_schema,
+    const ObTableSchema *docword_schema) const
+{
+  int ret = OB_SUCCESS;
+  ObArenaAllocator allocator(lib::ObLabel("FtsFamilyName"));
+  ObString inverse_aux_name;
+  ObString docword_aux_name;
+  ObString expected_inverse_name;
+  ObString expected_docword_name;
+  if (OB_UNLIKELY(!is_fts_task()
+                  || !share::schema::is_fts_index(create_index_arg_.index_type_)
+                  || create_index_arg_.index_name_.empty()
+                  || OB_INVALID_ID == object_id_)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_FAIL(ObFtsIndexBuilderUtil::generate_fts_aux_index_name(
+                         &allocator,
+                         create_index_arg_.index_type_,
+                         create_index_arg_.index_name_,
+                         inverse_aux_name))) {
+  } else if (OB_FAIL(ObFtsIndexBuilderUtil::generate_fts_aux_index_name(
+                         &allocator,
+                         INDEX_TYPE_FTS_DOC_WORD_LOCAL,
+                         create_index_arg_.index_name_,
+                         docword_aux_name))) {
+  } else if (OB_FAIL(ObTableSchema::build_index_table_name(
+                         allocator,
+                         object_id_,
+                         inverse_aux_name,
+                         expected_inverse_name))) {
+  } else if (OB_FAIL(ObTableSchema::build_index_table_name(
+                         allocator,
+                         object_id_,
+                         docword_aux_name,
+                         expected_docword_name))) {
+  } else if (nullptr != inverse_schema
+             && inverse_schema->get_table_name_str() != expected_inverse_name) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (nullptr != docword_schema
+             && docword_schema->get_table_name_str() != expected_docword_name) {
+    ret = OB_SCHEMA_ERROR;
+  }
+  return ret;
+}
+
+int ObFtsIndexBuildTask::validate_persisted_fts_aux_schemas(
+    ObSchemaGetterGuard &schema_guard,
+    const ObDDLTaskStatus status) const
+{
+  int ret = OB_SUCCESS;
+  const ObTableSchema *rowkey_doc_schema = nullptr;
+  const ObTableSchema *doc_rowkey_schema = nullptr;
+  const ObTableSchema *inverse_schema = nullptr;
+  const ObTableSchema *docword_schema = nullptr;
+  const bool require_rowkey_mapping =
+      ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::LOAD_DICTIONARY == status
+      || ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA == status
+      || ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::TAKE_EFFECT == status
+      || ObDDLTaskStatus::SUCCESS == status;
+  const bool require_both_mappings =
+      ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::TAKE_EFFECT == status
+      || ObDDLTaskStatus::SUCCESS == status;
+  const bool require_pair = ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT == status
+      || ObDDLTaskStatus::TAKE_EFFECT == status
+      || ObDDLTaskStatus::SUCCESS == status;
+  if (!is_fts_task()
+      || (ObDocIDType::INVALID == doc_id_type_
+          && OB_INVALID_ID == doc_id_source_col_id_)) {
+  } else if (use_doc_id_
+             && ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+             && require_rowkey_mapping
+             && (OB_INVALID_ID == rowkey_doc_aux_table_id_
+                 || !rowkey_doc_task_submitted_)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (use_doc_id_
+             && ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+             && require_both_mappings
+             && (OB_INVALID_ID == doc_rowkey_aux_table_id_
+                 || !doc_rowkey_task_submitted_)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (use_doc_id_
+             && OB_INVALID_ID != rowkey_doc_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(rowkey_doc_aux_table_id_,
+                                                       rowkey_doc_schema))) {
+  } else if (use_doc_id_
+             && OB_INVALID_ID != rowkey_doc_aux_table_id_
+             && OB_FAIL(validate_mapping_aux_schema(object_id_,
+                                                     rowkey_doc_aux_table_id_,
+                                                     true,
+                                                     rowkey_doc_task_id_,
+                                                     require_rowkey_mapping,
+                                                     rowkey_doc_schema))) {
+  } else if (use_doc_id_
+             && OB_INVALID_ID != doc_rowkey_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(doc_rowkey_aux_table_id_,
+                                                       doc_rowkey_schema))) {
+  } else if (use_doc_id_
+             && OB_INVALID_ID != doc_rowkey_aux_table_id_
+             && OB_FAIL(validate_mapping_aux_schema(object_id_,
+                                                     doc_rowkey_aux_table_id_,
+                                                     false,
+                                                     doc_rowkey_task_id_,
+                                                     require_both_mappings,
+                                                     doc_rowkey_schema))) {
+  } else if (OB_INVALID_ID != domain_index_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(domain_index_aux_table_id_,
+                                                       inverse_schema))) {
+  } else if (OB_INVALID_ID != domain_index_aux_table_id_
+             && OB_ISNULL(inverse_schema)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_INVALID_ID != fts_doc_word_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(fts_doc_word_aux_table_id_,
+                                                       docword_schema))) {
+  } else if (OB_INVALID_ID != fts_doc_word_aux_table_id_
+             && OB_ISNULL(docword_schema)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_INVALID_ID != fts_doc_word_aux_table_id_
+             && OB_INVALID_ID == domain_index_aux_table_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (require_pair
+             && (OB_ISNULL(inverse_schema) || OB_ISNULL(docword_schema))) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_FAIL(validate_fts_aux_schema_pair(object_id_,
+                                                   doc_id_type_,
+                                                   doc_id_source_col_id_,
+                                                   inverse_schema,
+                                                   docword_schema))) {
+  } else if (OB_FAIL(validate_fts_aux_family_identity(inverse_schema,
+                                                       docword_schema))) {
+  }
+  return ret;
+}
+
+int ObFtsIndexBuildTask::collect_fts_cleanup_index_ids(
+    ObSchemaGetterGuard &schema_guard,
+    ObIArray<int64_t> &index_ids) const
+{
+  int ret = OB_SUCCESS;
+  const ObTableSchema *rowkey_doc_schema = nullptr;
+  const ObTableSchema *doc_rowkey_schema = nullptr;
+  const ObTableSchema *inverse_schema = nullptr;
+  const ObTableSchema *docword_schema = nullptr;
+  auto append_unique = [&index_ids](const uint64_t table_id) -> int {
+    int tmp_ret = OB_SUCCESS;
+    bool found = false;
+    for (int64_t i = 0; !found && i < index_ids.count(); ++i) {
+      found = static_cast<uint64_t>(index_ids.at(i)) == table_id;
+    }
+    if (!found) {
+      tmp_ret = index_ids.push_back(static_cast<int64_t>(table_id));
+    }
+    return tmp_ret;
+  };
+  if (!is_fts_task()) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (rowkey_doc_schema_owned_by_parent_
+             && OB_INVALID_ID != rowkey_doc_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(rowkey_doc_aux_table_id_,
+                                                       rowkey_doc_schema))) {
+  } else if (nullptr != rowkey_doc_schema
+             && (rowkey_doc_schema->get_data_table_id() != object_id_
+                 || !rowkey_doc_schema->is_rowkey_doc_id())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (doc_rowkey_schema_owned_by_parent_
+             && OB_INVALID_ID != doc_rowkey_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(doc_rowkey_aux_table_id_,
+                                                       doc_rowkey_schema))) {
+  } else if (nullptr != doc_rowkey_schema
+             && (doc_rowkey_schema->get_data_table_id() != object_id_
+                 || !doc_rowkey_schema->is_doc_id_rowkey())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_INVALID_ID != domain_index_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(domain_index_aux_table_id_,
+                                                       inverse_schema))) {
+  } else if (nullptr != inverse_schema
+             && inverse_schema->get_table_id() != domain_index_aux_table_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_INVALID_ID != fts_doc_word_aux_table_id_
+             && OB_FAIL(schema_guard.get_table_schema(fts_doc_word_aux_table_id_,
+                                                       docword_schema))) {
+  } else if (nullptr != docword_schema
+             && docword_schema->get_table_id() != fts_doc_word_aux_table_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_INVALID_ID != fts_doc_word_aux_table_id_
+             && OB_INVALID_ID == domain_index_aux_table_id_) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_FAIL(validate_fts_aux_schema_pair(object_id_,
+                                                   doc_id_type_,
+                                                   doc_id_source_col_id_,
+                                                   inverse_schema,
+                                                   docword_schema))) {
+  } else if (OB_FAIL(validate_fts_aux_family_identity(inverse_schema,
+                                                       docword_schema))) {
+  } else if (nullptr != rowkey_doc_schema
+             && OB_FAIL(append_unique(rowkey_doc_aux_table_id_))) {
+  } else if (nullptr != doc_rowkey_schema
+             && OB_FAIL(append_unique(doc_rowkey_aux_table_id_))) {
+  } else if (nullptr != inverse_schema
+             && OB_FAIL(append_unique(domain_index_aux_table_id_))) {
+  } else if (nullptr != docword_schema
+             && OB_FAIL(append_unique(fts_doc_word_aux_table_id_))) {
+  }
+  return ret;
+}
+
 int ObFtsIndexBuildTask::deep_copy_index_arg(
     common::ObIAllocator &allocator,
     const obcall::ObCreateIndexArg &source_arg,
@@ -345,11 +797,15 @@ int ObFtsIndexBuildTask::check_health()
     const ObTableSchema *index_schema = nullptr;
     bool is_data_table_exist = false;
     bool is_all_indexes_exist = false;
+    const ObDDLTaskStatus persisted_status = static_cast<ObDDLTaskStatus>(task_status_);
     if (OB_FAIL(schema_service.get_runtime_schema_guard(schema_guard))) {
     } else if (OB_FAIL(schema_guard.check_table_exist(object_id_,
                                                       is_data_table_exist))) {
     } else if (status != ObDDLTaskStatus::FAIL && !is_data_table_exist) {
       ret = OB_TABLE_NOT_EXIST;
+    } else if (OB_FAIL(validate_persisted_task_state(persisted_status))) {
+    } else if (OB_FAIL(validate_persisted_fts_aux_schemas(schema_guard,
+                                                          persisted_status))) {
     }
     #ifdef ERRSIM
       if (OB_SUCC(ret)) {
@@ -463,7 +919,8 @@ int ObFtsIndexBuildTask::prepare_aux_table(
     const ObIndexType index_type,
     bool &task_submitted,
     uint64_t &aux_table_id,
-    int64_t &task_id)
+    int64_t &task_id,
+    bool *mapping_schema_owned_by_parent)
 {
   int ret = OB_SUCCESS;
   const int64_t num_fts_child_task = 4;
@@ -497,6 +954,9 @@ int ObFtsIndexBuildTask::prepare_aux_table(
       } else if (res.schema_generated_) {
         task_submitted = true;
         aux_table_id = res.aux_table_id_;
+        if (nullptr != mapping_schema_owned_by_parent) {
+          *mapping_schema_owned_by_parent = res.mapping_schema_owned_by_parent_;
+        }
         if (res.ddl_task_id_ < 0) {
           // rowkey_doc/doc_rowkey table already exist and data is ready
           task_id = OB_INVALID_ID;
@@ -536,7 +996,8 @@ int ObFtsIndexBuildTask::prepare_rowkey_doc_table()
   } else if (use_doc_id_ && OB_FAIL(prepare_aux_table(index_type,
                                        rowkey_doc_task_submitted_,
                                        rowkey_doc_aux_table_id_,
-                                       rowkey_doc_task_id_))) {
+                                       rowkey_doc_task_id_,
+                                       &rowkey_doc_schema_owned_by_parent_))) {
   } else if (!use_doc_id_) {
     rowkey_doc_task_submitted_ = true;
   }
@@ -618,10 +1079,18 @@ int ObFtsIndexBuildTask::prepare_aux_index_tables()
                               doc_rowkey_type,
                               doc_rowkey_task_submitted_,
                               doc_rowkey_aux_table_id_,
-                              doc_rowkey_task_id_))) {
+                              doc_rowkey_task_id_,
+                              &doc_rowkey_schema_owned_by_parent_))) {
     } else {
       if (!use_doc_id_) {
         doc_rowkey_task_submitted_ = true;
+        // Persist the intentional native no-op before inverse creation.  The
+        // create_aux_index transaction reloads the parent record, so relying
+        // on this in-memory flag would lose it across the inverse commit.
+        if (OB_ISNULL(GCTX.sql_proxy_)) {
+          ret = OB_INVALID_ARGUMENT;
+        } else if (OB_FAIL(update_task_message(*GCTX.sql_proxy_))) {
+        }
       }
 #ifdef ERRSIM
       if (OB_SUCC(ret)) {
@@ -977,6 +1446,8 @@ int ObFtsIndexBuildTask::serialize_params_to_message(
   int8_t is_fts_doc_word_succ = static_cast<int8_t>(is_fts_doc_word_succ_);
   int8_t is_retryable_ddl = static_cast<int8_t>(is_retryable_ddl_);
   int8_t use_doc_id = static_cast<int8_t>(use_doc_id_);
+  int8_t rowkey_doc_owned = static_cast<int8_t>(rowkey_doc_schema_owned_by_parent_);
+  int8_t doc_rowkey_owned = static_cast<int8_t>(doc_rowkey_schema_owned_by_parent_);
   int64_t charset_type = static_cast<int64_t>(charset_type_);
 
   if (OB_UNLIKELY(nullptr == buf || buf_len <= 0)) {
@@ -1079,6 +1550,14 @@ int ObFtsIndexBuildTask::serialize_params_to_message(
                                            buf_len,
                                            pos,
                                            doc_id_source_col_id_))) {
+  } else if (OB_FAIL(serialization::encode_i8(buf,
+                                              buf_len,
+                                              pos,
+                                              rowkey_doc_owned))) {
+  } else if (OB_FAIL(serialization::encode_i8(buf,
+                                              buf_len,
+                                              pos,
+                                              doc_rowkey_owned))) {
   }
   return ret;
 }
@@ -1102,6 +1581,8 @@ int ObFtsIndexBuildTask::deserialize_params_from_message(
   int8_t is_fts_doc_word_succ = false;
   int8_t is_retryable_ddl = true;
   int8_t use_doc_id = true;
+  int8_t rowkey_doc_owned = false;
+  int8_t doc_rowkey_owned = false;
   int64_t charset_type = 0;
   ObDocIDType doc_id_type = ObDocIDType::INVALID;
   uint64_t doc_id_source_col_id = OB_INVALID_ID;
@@ -1210,6 +1691,15 @@ int ObFtsIndexBuildTask::deserialize_params_from_message(
                                             data_len,
                                             pos,
                                             doc_id_source_col_id))) {
+    } else if (pos >= data_len) {
+    } else if (OB_FAIL(serialization::decode_i8(buf,
+                                                data_len,
+                                                pos,
+                                                &rowkey_doc_owned))) {
+    } else if (OB_FAIL(serialization::decode_i8(buf,
+                                                data_len,
+                                                pos,
+                                                &doc_rowkey_owned))) {
     }
 
     if (OB_SUCC(ret) && !dependent_task_result_map_.created()
@@ -1258,6 +1748,8 @@ int ObFtsIndexBuildTask::deserialize_params_from_message(
     is_fts_doc_word_succ_ = is_fts_doc_word_succ;
     is_retryable_ddl_ = is_retryable_ddl;
     use_doc_id_ = use_doc_id;
+    rowkey_doc_schema_owned_by_parent_ = rowkey_doc_owned;
+    doc_rowkey_schema_owned_by_parent_ = doc_rowkey_owned;
     doc_id_type_ = doc_id_type;
     doc_id_source_col_id_ = doc_id_source_col_id;
     charset_type_ = static_cast<ObCharsetType>(charset_type);
@@ -1297,6 +1789,8 @@ int64_t ObFtsIndexBuildTask::get_serialize_param_size() const
   int8_t is_fts_doc_word_succ = static_cast<int8_t>(is_fts_doc_word_succ_);
   int8_t is_retryable_ddl = static_cast<int8_t>(is_retryable_ddl_);
   int8_t use_doc_id = static_cast<int8_t>(use_doc_id_);
+  int8_t rowkey_doc_owned = static_cast<int8_t>(rowkey_doc_schema_owned_by_parent_);
+  int8_t doc_rowkey_owned = static_cast<int8_t>(doc_rowkey_schema_owned_by_parent_);
   int64_t charset_type = static_cast<int64_t>(charset_type_);
 
   return create_index_arg_.get_serialize_size() + ObDDLTask::get_serialize_param_size()
@@ -1323,7 +1817,9 @@ int64_t ObFtsIndexBuildTask::get_serialize_param_size() const
       + serialization::encoded_length_i64(rowkey_doc_schema_version_)
       + serialization::encoded_length_i64(charset_type)
       + serialization::encoded_length(doc_id_type_)
-      + serialization::encoded_length(doc_id_source_col_id_);
+      + serialization::encoded_length(doc_id_source_col_id_)
+      + serialization::encoded_length_i8(rowkey_doc_owned)
+      + serialization::encoded_length_i8(doc_rowkey_owned);
 }
 
 int ObFtsIndexBuildTask::get_task_status(int64_t task_id, uint64_t aux_table_id, bool& is_succ)
@@ -1408,6 +1904,8 @@ int ObFtsIndexBuildTask::refresh_task_context(const share::ObDDLTaskStatus statu
             doc_rowkey_aux_table_id_ = task.get_doc_rowkey_aux_table_id();
             domain_index_aux_table_id_ = task.get_domain_index_aux_table_id();
             fts_doc_word_aux_table_id_ = task.get_fts_doc_word_aux_table_id();
+            rowkey_doc_schema_owned_by_parent_ = task.is_rowkey_doc_schema_owned_by_parent();
+            doc_rowkey_schema_owned_by_parent_ = task.is_doc_rowkey_schema_owned_by_parent();
           }
           break;
         }
@@ -1556,19 +2054,37 @@ int ObFtsIndexBuildTask::submit_drop_fts_index_task()
   bool is_index_exist = true;
   bool has_aux_table = (domain_index_aux_table_id_ != OB_INVALID_ID);
   uint64_t index_table_id = has_aux_table ? domain_index_aux_table_id_ : index_table_id_;
+  const bool use_strict_fts_cleanup = is_fts_task()
+      && ObDocIDType::INVALID != doc_id_type_
+      && OB_INVALID_ID != doc_id_source_col_id_;
 
   if (OB_ISNULL(GCTX.schema_service_)) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(GCTX.schema_service_->get_runtime_schema_guard(schema_guard))) {
-  } else if (OB_INVALID_ID != rowkey_doc_aux_table_id_ &&
+  } else if (use_strict_fts_cleanup
+             && OB_FAIL(collect_fts_cleanup_index_ids(schema_guard,
+                                                       drop_index_arg.index_ids_))) {
+  } else if (!use_strict_fts_cleanup
+             && rowkey_doc_schema_owned_by_parent_
+             && OB_INVALID_ID != rowkey_doc_aux_table_id_ &&
              OB_FAIL(drop_index_arg.index_ids_.push_back(rowkey_doc_aux_table_id_))) {
-  } else if (OB_INVALID_ID != doc_rowkey_aux_table_id_ &&
+  } else if (!use_strict_fts_cleanup
+             && doc_rowkey_schema_owned_by_parent_
+             && OB_INVALID_ID != doc_rowkey_aux_table_id_ &&
              OB_FAIL(drop_index_arg.index_ids_.push_back(doc_rowkey_aux_table_id_))) {
-  } else if (OB_INVALID_ID != domain_index_aux_table_id_ &&
+  } else if ((!is_fts_task()
+              || ObDocIDType::INVALID == doc_id_type_
+              || OB_INVALID_ID == doc_id_source_col_id_)
+             && OB_INVALID_ID != domain_index_aux_table_id_ &&
              OB_FAIL(drop_index_arg.index_ids_.push_back(domain_index_aux_table_id_))) {
-  } else if (OB_INVALID_ID != fts_doc_word_aux_table_id_ &&
+  } else if ((!is_fts_task()
+              || ObDocIDType::INVALID == doc_id_type_
+              || OB_INVALID_ID == doc_id_source_col_id_)
+             && OB_INVALID_ID != fts_doc_word_aux_table_id_ &&
              OB_FAIL(drop_index_arg.index_ids_.push_back(fts_doc_word_aux_table_id_))) {
   } else if (drop_index_arg.index_ids_.count() <= 0) {
+    drop_index_task_submitted_ = true;
+    drop_index_task_id_ = -1;
     LOG_INFO("no table need to be drop, skip", K(ret)); // no table exist, skip drop
   } else if (schema_guard.get_table_schema( object_id_, data_table_schema)) {
     drop_index_task_submitted_ = true;

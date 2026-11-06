@@ -1418,7 +1418,9 @@ OB_SERIALIZE_MEMBER((ObCreateAuxIndexArg, ObDDLArg),
 OB_SERIALIZE_MEMBER(ObCreateAuxIndexRes,
                     aux_table_id_,
                     ddl_task_id_,
-                    schema_generated_);
+                    schema_generated_,
+                    newly_created_schema_,
+                    mapping_schema_owned_by_parent_);
 
 
 DEF_TO_STRING(ObAlterIndexArg)

@@ -116,8 +116,12 @@ int ObIndexBuilder::drop_index_on_failed(const ObDropIndexArg &arg, obcall::ObDr
     bool has_index_task = false;
     typedef common::ObSEArray<share::schema::ObTableSchema, 4> TableSchemaArray;
     SMART_VAR(TableSchemaArray, new_index_schemas) {
+      if (OB_FAIL(schema_guard.get_schema_version(refreshed_schema_version))) {
+      } else if (OB_FAIL(trans.start(&ddl_service_.get_sql_proxy(), refreshed_schema_version))) {
+      }
       for (int64_t i = 0; OB_SUCC(ret) && i < arg.index_ids_.count(); ++i) {
         bool is_index_exist = false;
+        bool has_other_mapping_consumer = false;
         const int64_t index_id = arg.index_ids_.at(i);
         const share::schema::ObTableSchema *index_table_schema= nullptr;
         if (OB_FAIL(schema_guard.check_table_exist(index_id, is_index_exist))) {
@@ -126,6 +130,16 @@ int ObIndexBuilder::drop_index_on_failed(const ObDropIndexArg &arg, obcall::ObDr
         } else if (OB_FAIL(schema_guard.get_table_schema( index_id, index_table_schema))) {
         } else if (OB_ISNULL(index_table_schema)) {
           ret = OB_ERR_UNEXPECTED;
+        } else if ((index_table_schema->is_doc_id_rowkey()
+                    || index_table_schema->is_rowkey_doc_id())
+                   && OB_FAIL(check_has_none_shared_index_tables_for_fts_or_multivalue_index_(
+                                  index_table_schema->get_data_table_id(),
+                                  schema_guard,
+                                  has_other_mapping_consumer,
+                                  &arg.index_ids_))) {
+        } else if (has_other_mapping_consumer) {
+          LOG_INFO("skip failed-task mapping cleanup because another consumer exists",
+              K(index_id), K(arg.task_id_));
         } else if (OB_FAIL(new_index_schemas.push_back(*index_table_schema))) {
         }
       }
@@ -133,8 +147,6 @@ int ObIndexBuilder::drop_index_on_failed(const ObDropIndexArg &arg, obcall::ObDr
       } else if (new_index_schemas.count() <= 0) {
         res.task_id_ = -1; // no need to drop
         LOG_INFO("target indexes to be drop is empty", K(ret));
-      } else if (OB_FAIL(schema_guard.get_schema_version(refreshed_schema_version))) {
-      } else if (OB_FAIL(trans.start(&ddl_service_.get_sql_proxy(), refreshed_schema_version))) {
       } else {
         bool has_exist = false;
         const ObTableSchema &new_index_schema = new_index_schemas.at(new_index_schemas.count() - 1);
@@ -161,7 +173,7 @@ int ObIndexBuilder::drop_index_on_failed(const ObDropIndexArg &arg, obcall::ObDr
         ret = (OB_SUCC(ret)) ? temp_ret : ret;
       }
     }
-    if (OB_SUCC(ret)) {
+    if (OB_SUCC(ret) && task_record.is_valid()) {
       int tmp_ret = OB_SUCCESS;
       if (OB_FAIL(ddl_service_.publish_schema())) {
       } else if (OB_TMP_FAIL(ObSysDDLSchedulerUtil::schedule_ddl_task(task_record))) {
@@ -566,7 +578,8 @@ int ObIndexBuilder::submit_build_index_task(
     const uint64_t data_format_version,
     common::ObIAllocator &allocator,
     ObDDLTaskRecord &task_record,
-    const int64_t new_fetched_snapshot)
+    const int64_t new_fetched_snapshot,
+    const bool initial_rowkey_doc_schema_newly_created)
 {
   int ret = OB_SUCCESS;
   ObTableLockOwnerID owner_id;
@@ -580,6 +593,7 @@ int ObIndexBuilder::submit_build_index_task(
                              &create_index_arg);
   param.data_format_version_ = data_format_version;
   param.new_snapshot_version_ = new_fetched_snapshot;
+  param.initial_rowkey_doc_schema_newly_created_ = initial_rowkey_doc_schema_newly_created;
   const bool is_fts_or_multivalue = share::schema::is_fts_or_multivalue_index(create_index_arg.index_type_);
   const bool is_vec_rowkey_vid_aux = share::schema::is_vec_rowkey_vid_type(create_index_arg.index_type_);
   param.ddl_need_retry_at_executor_ = (is_fts_or_multivalue || is_vec_rowkey_vid_aux) && !create_index_arg.is_offline_rebuild_;
@@ -1349,7 +1363,8 @@ int ObIndexBuilder::do_create_local_index(
                                                  data_format_version,
                                                  allocator,
                                                  task_record,
-                                                 new_fetched_snapshot))) {
+                                                 new_fetched_snapshot,
+                                                 is_generate_rowkey_doc))) {
       } else {
         res.index_table_id_ = index_schema.get_table_id();
         res.schema_version_ = index_schema.get_schema_version();
@@ -1769,51 +1784,87 @@ int ObIndexBuilder::set_local_index_partition_schema(const share::schema::ObTabl
   return ret;
 }
 
-int ObIndexBuilder::check_has_none_shared_index_tables_for_fts_or_multivalue_index_(const uint64_t data_table_id,
-    share::schema::ObSchemaGetterGuard &schema_guard,
-    bool &has_fts_or_multivalue_index)
+int ObIndexBuilder::has_mapping_consumer_excluding_(
+    const common::ObIArray<const ObTableSchema *> &index_schemas,
+    const common::ObIArray<int64_t> *excluded_index_ids,
+    bool &has_mapping_consumer)
 {
   int ret = OB_SUCCESS;
-  ObSEArray<const ObSimpleTableSchemaV2 *, OB_MAX_AUX_TABLE_PER_MAIN_TABLE> indexs;
-  has_fts_or_multivalue_index = false;
-  if (OB_UNLIKELY(OB_INVALID_ID == data_table_id)) {
-    ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(schema_guard.get_index_schemas_with_data_table_id(data_table_id, indexs))) {
-  } else {
-    for (int64_t i = 0; OB_SUCC(ret) && !has_fts_or_multivalue_index && i < indexs.count(); ++i) {
-      const ObSimpleTableSchemaV2 *index_schema = indexs.at(i);
+  has_mapping_consumer = false;
+  for (int64_t i = 0; OB_SUCC(ret) && !has_mapping_consumer
+                          && i < index_schemas.count(); ++i) {
+      const ObTableSchema *index_schema = index_schemas.at(i);
+      bool is_excluded = false;
+      if (nullptr != excluded_index_ids && nullptr != index_schema) {
+        for (int64_t j = 0; !is_excluded && j < excluded_index_ids->count(); ++j) {
+          is_excluded = index_schema->get_table_id()
+              == static_cast<uint64_t>(excluded_index_ids->at(j));
+        }
+      }
       if (OB_ISNULL(index_schema)) {
         ret = OB_ERR_UNEXPECTED;
+      } else if (is_excluded) {
+        continue;
       } else if (!index_schema->is_fts_index() && !index_schema->is_multivalue_index() && !index_schema->is_vec_spiv_index()) {
         continue; // The index isn't fulltext index / multivalue index, just skip.
       } else if (index_schema->get_index_status() == ObIndexStatus::INDEX_STATUS_INDEX_ERROR) {
         // The index is in drop state
         continue;
-      } else if (index_schema->is_fts_index_aux() || index_schema->is_fts_doc_word_aux()
-                 || index_schema->is_multivalue_index_aux() || index_schema->is_vec_spiv_index_aux()) {
-        const ObTableSchema *full_index_schema = nullptr;
-        if (OB_FAIL(schema_guard.get_table_schema(index_schema->get_table_id(), full_index_schema))) {
-        } else if (OB_ISNULL(full_index_schema)) {
-          ret = OB_ERR_UNEXPECTED;
-        } else if (index_schema->is_multivalue_index_aux() || index_schema->is_vec_spiv_index_aux()) {
+      } else if (index_schema->is_multivalue_index_aux() || index_schema->is_vec_spiv_index_aux()) {
           uint64_t doc_id_col_id = OB_INVALID_ID;
-          const int doc_id_ret = full_index_schema->get_docid_col_id(doc_id_col_id);
+          const int doc_id_ret = index_schema->get_docid_col_id(doc_id_col_id);
           if (OB_SUCCESS == doc_id_ret) {
-            has_fts_or_multivalue_index = true;
+            has_mapping_consumer = true;
           } else if (OB_ERR_INDEX_KEY_NOT_FOUND != doc_id_ret) {
             ret = doc_id_ret;
           }
-        } else {
+      } else if (index_schema->is_fts_index_aux() || index_schema->is_fts_doc_word_aux()) {
           ObDocIDType doc_id_type = ObDocIDType::INVALID;
           uint64_t doc_id_col_id = OB_INVALID_ID;
           uint64_t word_col_id = OB_INVALID_ID;
           if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
-                         *full_index_schema, doc_id_type, doc_id_col_id, word_col_id))) {
+                         *index_schema, doc_id_type, doc_id_col_id, word_col_id))) {
           } else {
-            has_fts_or_multivalue_index = ObDocIDType::TABLET_SEQUENCE == doc_id_type;
+            has_mapping_consumer = ObDocIDType::TABLET_SEQUENCE == doc_id_type;
           }
-        }
       }
+  }
+  return ret;
+}
+
+int ObIndexBuilder::check_has_none_shared_index_tables_for_fts_or_multivalue_index_(const uint64_t data_table_id,
+    share::schema::ObSchemaGetterGuard &schema_guard,
+    bool &has_fts_or_multivalue_index,
+    const common::ObIArray<int64_t> *excluded_index_ids)
+{
+  int ret = OB_SUCCESS;
+  ObSEArray<const ObSimpleTableSchemaV2 *, OB_MAX_AUX_TABLE_PER_MAIN_TABLE> indexs;
+  ObSEArray<const ObTableSchema *, OB_MAX_AUX_TABLE_PER_MAIN_TABLE> full_index_schemas;
+  has_fts_or_multivalue_index = false;
+  if (OB_UNLIKELY(OB_INVALID_ID == data_table_id)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_FAIL(schema_guard.get_index_schemas_with_data_table_id(data_table_id, indexs))) {
+  } else {
+    for (int64_t i = 0; OB_SUCC(ret) && i < indexs.count(); ++i) {
+      const ObSimpleTableSchemaV2 *index_schema = indexs.at(i);
+      const ObTableSchema *full_index_schema = nullptr;
+      if (OB_ISNULL(index_schema)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (!index_schema->is_fts_index()
+                 && !index_schema->is_multivalue_index()
+                 && !index_schema->is_vec_spiv_index()) {
+        continue;
+      } else if (OB_FAIL(schema_guard.get_table_schema(index_schema->get_table_id(),
+                                                        full_index_schema))) {
+      } else if (OB_ISNULL(full_index_schema)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(full_index_schemas.push_back(full_index_schema))) {
+      }
+    }
+    if (OB_SUCC(ret)) {
+      ret = has_mapping_consumer_excluding_(full_index_schemas,
+                                            excluded_index_ids,
+                                            has_fts_or_multivalue_index);
     }
   }
   return ret;

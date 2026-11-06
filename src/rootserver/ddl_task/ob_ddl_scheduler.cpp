@@ -1047,7 +1047,8 @@ int ObDDLScheduler::create_ddl_task(const ObCreateDDLTaskParam &param,
                                                 *param.allocator_,
                                                 task_record,
                                                 param.new_snapshot_version_,
-                                                param.ddl_need_retry_at_executor_))) {
+                                                param.ddl_need_retry_at_executor_,
+                                                param.initial_rowkey_doc_schema_newly_created_))) {
         }
         break;
       case DDL_CREATE_VEC_IVFFLAT_INDEX:
@@ -1572,7 +1573,8 @@ int ObDDLScheduler::create_build_fts_index_task(
     ObIAllocator &allocator,
     ObDDLTaskRecord &task_record,
     int64_t snapshot_version,
-    const bool ddl_need_retry_at_executor)
+    const bool ddl_need_retry_at_executor,
+    const bool initial_rowkey_doc_schema_newly_created)
 {
   int ret = OB_SUCCESS;
   int64_t task_id = 0;
@@ -1599,7 +1601,8 @@ int ObDDLScheduler::create_build_fts_index_task(
                                        parent_task_id,
                                        share::ObDDLTaskStatus::PREPARE,
                                        snapshot_version,
-                                       !ddl_need_retry_at_executor))) {
+                                       !ddl_need_retry_at_executor,
+                                       initial_rowkey_doc_schema_newly_created))) {
     } else if (OB_FAIL(index_task.set_trace_id(*ObCurTraceId::get_trace_id()))) {
     } else if (OB_FAIL(insert_task_record(proxy, index_task, allocator, task_record))) {
     }

@@ -186,7 +186,8 @@ ObCreateDDLTaskParam::ObCreateDDLTaskParam()
     aux_rowkey_doc_schema_(nullptr), aux_doc_rowkey_schema_(nullptr), fts_index_aux_schema_(nullptr), aux_doc_word_schema_(nullptr),
     vec_rowkey_vid_schema_(nullptr), vec_vid_rowkey_schema_(nullptr), vec_domain_index_schema_(nullptr), vec_index_id_schema_(nullptr), vec_snapshot_data_schema_(nullptr),
     vec_centroid_schema_(nullptr), vec_cid_vector_schema_(nullptr), vec_rowkey_cid_schema_(nullptr), vec_sq_meta_schema_(nullptr), vec_pq_centroid_schema_(nullptr), vec_pq_code_schema_(nullptr),
-    hybrid_vec_embedded_schema_(nullptr), data_format_version_(0), ddl_need_retry_at_executor_(false), is_pre_split_(false)
+    hybrid_vec_embedded_schema_(nullptr), data_format_version_(0), ddl_need_retry_at_executor_(false), is_pre_split_(false),
+    new_snapshot_version_(0), initial_rowkey_doc_schema_newly_created_(false)
 {
 }
 
@@ -208,7 +209,8 @@ ObCreateDDLTaskParam::ObCreateDDLTaskParam(const share::ObDDLType &type,
     vec_rowkey_vid_schema_(nullptr), vec_vid_rowkey_schema_(nullptr), vec_domain_index_schema_(nullptr), vec_index_id_schema_(nullptr), vec_snapshot_data_schema_(nullptr), 
     vec_centroid_schema_(nullptr), vec_cid_vector_schema_(nullptr), vec_rowkey_cid_schema_(nullptr), vec_sq_meta_schema_(nullptr), vec_pq_centroid_schema_(nullptr), vec_pq_code_schema_(nullptr), 
     hybrid_vec_embedded_schema_(nullptr), data_format_version_(0),
-    ddl_need_retry_at_executor_(ddl_need_retry_at_executor), is_pre_split_(false), new_snapshot_version_(0)
+    ddl_need_retry_at_executor_(ddl_need_retry_at_executor), is_pre_split_(false), new_snapshot_version_(0),
+    initial_rowkey_doc_schema_newly_created_(false)
 {
 }
 
@@ -2025,15 +2027,18 @@ int ObDDLTaskRecordOperator::update_parent_task_message(
     const uint64_t target_task_id,  // task id maybe is OB_INVALID_ID
     ObDDLUpdateParentTaskIDType update_type,
     ObIAllocator &allocator,
-    common::ObISQLClient &proxy)
+    common::ObISQLClient &proxy,
+    const bool newly_created_schema,
+    bool *mapping_schema_owned_by_parent)
 {
   int ret = OB_SUCCESS;
   ObDDLTaskRecord task_record;
+  if (nullptr != mapping_schema_owned_by_parent) {
+    *mapping_schema_owned_by_parent = false;
+  }
   if (OB_INVALID_ID == parent_task_id || OB_INVALID_ID == target_table_id) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_ISNULL(GCTX.sql_proxy_)) {
-    ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(get_ddl_task_record( parent_task_id, *GCTX.sql_proxy_, allocator, task_record))) {
+  } else if (OB_FAIL(get_ddl_task_record_for_update(parent_task_id, proxy, allocator, task_record))) {
   } else {
     if (task_record.ddl_type_ == DDL_CREATE_VEC_INDEX) {
       SMART_VAR(ObVecIndexBuildTask, task) {
@@ -2080,22 +2085,32 @@ int ObDDLTaskRecordOperator::update_parent_task_message(
       SMART_VAR(ObFtsIndexBuildTask, task) { 
         if (OB_FAIL(task.init(task_record))) {
         } else if (UPDATE_CREATE_INDEX_ID == update_type) {
-          if (index_schema.is_rowkey_doc_id()) {
-            task.set_rowkey_doc_aux_table_id(target_table_id);
-            task.set_rowkey_doc_aux_task_id(target_task_id);
-            task.set_rowkey_doc_task_submitted(true);
-          } else if (index_schema.is_doc_id_rowkey()) {
-            task.set_doc_rowkey_aux_table_id(target_table_id);
-            task.set_doc_rowkey_aux_task_id(target_task_id);
-            task.set_doc_rowkey_task_submitted(true);
-          } else if (index_schema.is_fts_index_aux()) {
-            task.set_fts_index_aux_table_id(target_table_id);
-            task.set_fts_index_aux_task_id(target_task_id);
-            task.set_fts_index_aux_task_submitted(true);
-          } else if (index_schema.is_fts_doc_word_aux()) {
-            task.set_fts_doc_word_aux_table_id(target_table_id);
-            task.set_fts_doc_word_aux_task_id(target_task_id);
-            task.set_fts_doc_word_task_submitted(true);
+          bool effective_mapping_ownership = false;
+          if (OB_FAIL(task.merge_mapping_schema_ownership(index_schema,
+                                                          target_table_id,
+                                                          newly_created_schema,
+                                                          effective_mapping_ownership))) {
+          } else {
+            if (nullptr != mapping_schema_owned_by_parent) {
+              *mapping_schema_owned_by_parent = effective_mapping_ownership;
+            }
+            if (index_schema.is_rowkey_doc_id()) {
+              task.set_rowkey_doc_aux_table_id(target_table_id);
+              task.set_rowkey_doc_aux_task_id(target_task_id);
+              task.set_rowkey_doc_task_submitted(true);
+            } else if (index_schema.is_doc_id_rowkey()) {
+              task.set_doc_rowkey_aux_table_id(target_table_id);
+              task.set_doc_rowkey_aux_task_id(target_task_id);
+              task.set_doc_rowkey_task_submitted(true);
+            } else if (index_schema.is_fts_index_aux()) {
+              task.set_fts_index_aux_table_id(target_table_id);
+              task.set_fts_index_aux_task_id(target_task_id);
+              task.set_fts_index_aux_task_submitted(true);
+            } else if (index_schema.is_fts_doc_word_aux()) {
+              task.set_fts_doc_word_aux_table_id(target_table_id);
+              task.set_fts_doc_word_aux_task_id(target_task_id);
+              task.set_fts_doc_word_task_submitted(true);
+            }
           }
         } else if (UPDATE_DROP_INDEX_TASK_ID == update_type) {
           task.set_drop_index_task_id(target_task_id);
@@ -2122,18 +2137,28 @@ int ObDDLTaskRecordOperator::update_parent_task_message(
       SMART_VAR(ObFtsIndexBuildTask, task) { 
         if (OB_FAIL(task.init(task_record))) {
         } else if (UPDATE_CREATE_INDEX_ID == update_type) {
-          if (index_schema.is_rowkey_doc_id()) {
-            task.set_rowkey_doc_aux_table_id(target_table_id);
-            task.set_rowkey_doc_aux_task_id(target_task_id);
-            task.set_rowkey_doc_task_submitted(true);
-          } else if (index_schema.is_doc_id_rowkey()) {
-            task.set_doc_rowkey_aux_table_id(target_table_id);
-            task.set_doc_rowkey_aux_task_id(target_task_id);
-            task.set_doc_rowkey_task_submitted(true);
-          } else if (index_schema.is_multivalue_index_aux()) {
-            task.set_fts_index_aux_table_id(target_table_id);
-            task.set_fts_index_aux_task_id(target_task_id);
-            task.set_fts_index_aux_task_submitted(true);
+          bool effective_mapping_ownership = false;
+          if (OB_FAIL(task.merge_mapping_schema_ownership(index_schema,
+                                                          target_table_id,
+                                                          newly_created_schema,
+                                                          effective_mapping_ownership))) {
+          } else {
+            if (nullptr != mapping_schema_owned_by_parent) {
+              *mapping_schema_owned_by_parent = effective_mapping_ownership;
+            }
+            if (index_schema.is_rowkey_doc_id()) {
+              task.set_rowkey_doc_aux_table_id(target_table_id);
+              task.set_rowkey_doc_aux_task_id(target_task_id);
+              task.set_rowkey_doc_task_submitted(true);
+            } else if (index_schema.is_doc_id_rowkey()) {
+              task.set_doc_rowkey_aux_table_id(target_table_id);
+              task.set_doc_rowkey_aux_task_id(target_task_id);
+              task.set_doc_rowkey_task_submitted(true);
+            } else if (index_schema.is_multivalue_index_aux()) {
+              task.set_fts_index_aux_table_id(target_table_id);
+              task.set_fts_index_aux_task_id(target_task_id);
+              task.set_fts_index_aux_task_submitted(true);
+            }
           }
         } else if (UPDATE_DROP_INDEX_TASK_ID == update_type) {
           task.set_drop_index_task_id(target_task_id);
@@ -2147,18 +2172,28 @@ int ObDDLTaskRecordOperator::update_parent_task_message(
       SMART_VAR(ObFtsIndexBuildTask, task) { 
         if (OB_FAIL(task.init(task_record))) {
         } else if (UPDATE_CREATE_INDEX_ID == update_type) {
-          if (index_schema.is_rowkey_doc_id()) {
-            task.set_rowkey_doc_aux_table_id(target_table_id);
-            task.set_rowkey_doc_aux_task_id(target_task_id);
-            task.set_rowkey_doc_task_submitted(true);
-          } else if (index_schema.is_doc_id_rowkey()) {
-            task.set_doc_rowkey_aux_table_id(target_table_id);
-            task.set_doc_rowkey_aux_task_id(target_task_id);
-            task.set_doc_rowkey_task_submitted(true);
-          } else if (index_schema.is_vec_spiv_index_aux()) {
-            task.set_fts_index_aux_table_id(target_table_id);
-            task.set_fts_index_aux_task_id(target_task_id);
-            task.set_fts_index_aux_task_submitted(true);
+          bool effective_mapping_ownership = false;
+          if (OB_FAIL(task.merge_mapping_schema_ownership(index_schema,
+                                                          target_table_id,
+                                                          newly_created_schema,
+                                                          effective_mapping_ownership))) {
+          } else {
+            if (nullptr != mapping_schema_owned_by_parent) {
+              *mapping_schema_owned_by_parent = effective_mapping_ownership;
+            }
+            if (index_schema.is_rowkey_doc_id()) {
+              task.set_rowkey_doc_aux_table_id(target_table_id);
+              task.set_rowkey_doc_aux_task_id(target_task_id);
+              task.set_rowkey_doc_task_submitted(true);
+            } else if (index_schema.is_doc_id_rowkey()) {
+              task.set_doc_rowkey_aux_table_id(target_table_id);
+              task.set_doc_rowkey_aux_task_id(target_task_id);
+              task.set_doc_rowkey_task_submitted(true);
+            } else if (index_schema.is_vec_spiv_index_aux()) {
+              task.set_fts_index_aux_table_id(target_table_id);
+              task.set_fts_index_aux_task_id(target_task_id);
+              task.set_fts_index_aux_task_submitted(true);
+            }
           }
         } else if (UPDATE_DROP_INDEX_TASK_ID == update_type) {
           task.set_drop_index_task_id(target_task_id);
@@ -2885,12 +2920,12 @@ int ObDDLTaskRecordOperator::get_create_index_task_cnt(
 }
 
 int ObDDLTaskRecordOperator::get_task_record(const ObSqlString &sql_string,
-                                             common::ObMySQLProxy &proxy,
+                                             common::ObISQLClient &proxy,
                                              common::ObIAllocator &allocator,
                                              common::ObIArray<ObDDLTaskRecord> &records)
 {
   int ret = OB_SUCCESS;
-  if (OB_UNLIKELY(!proxy.is_inited() || !sql_string.is_valid())) {
+  if (OB_UNLIKELY(!sql_string.is_valid())) {
     ret = OB_INVALID_ARGUMENT;
   } else {
     records.reset();
@@ -2933,6 +2968,32 @@ int ObDDLTaskRecordOperator::get_ddl_task_record(const int64_t task_id,
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(sql_string.assign_fmt(GET_DDL_TASK_SQL
                                            " WHERE task_id=%lu ", OB_ALL_DDL_TASK_STATUS_TNAME, task_id))) {
+  } else if (OB_FAIL(get_task_record(sql_string, proxy, allocator, task_records))) {
+  } else if (task_records.count() != 1) {
+    ret = OB_ENTRY_NOT_EXIST;
+  } else if (OB_FAIL(DDL_SIM(task_id, TASK_STATUS_OPERATOR_SLOW))) {
+  } else if (OB_FAIL(task_records.at(0, record))) {
+  } else if (!record.is_valid()) {
+    ret = OB_ERR_UNEXPECTED;
+  }
+  return ret;
+}
+
+int ObDDLTaskRecordOperator::get_ddl_task_record_for_update(
+    const int64_t task_id,
+    common::ObISQLClient &proxy,
+    common::ObIAllocator &allocator,
+    ObDDLTaskRecord &record)
+{
+  int ret = OB_SUCCESS;
+  ObSqlString sql_string;
+  ObArray<ObDDLTaskRecord> task_records;
+  if (OB_UNLIKELY(task_id <= 0)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_FAIL(sql_string.assign_fmt(GET_DDL_TASK_SQL
+                                           " WHERE task_id=%lu FOR UPDATE ",
+                                           OB_ALL_DDL_TASK_STATUS_TNAME,
+                                           task_id))) {
   } else if (OB_FAIL(get_task_record(sql_string, proxy, allocator, task_records))) {
   } else if (task_records.count() != 1) {
     ret = OB_ENTRY_NOT_EXIST;

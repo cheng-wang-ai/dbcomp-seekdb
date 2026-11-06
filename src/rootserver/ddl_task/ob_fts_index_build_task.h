@@ -42,7 +42,8 @@ public:
       const int64_t parent_task_id = 0,
       const int64_t task_status = share::ObDDLTaskStatus::PREPARE,
       const int64_t snapshot_version = 0,
-      const bool is_retryable_ddl = true);
+      const bool is_retryable_ddl = true,
+      const bool initial_rowkey_doc_schema_newly_created = false);
   int init(const ObDDLTaskRecord &task_record);
   virtual int process() override;
   virtual int cleanup_impl() override;
@@ -78,6 +79,8 @@ public:
       K(doc_rowkey_task_submitted_),
       K(domain_index_aux_task_submitted_),
       K(fts_doc_word_task_submitted_),
+      K(rowkey_doc_schema_owned_by_parent_),
+      K(doc_rowkey_schema_owned_by_parent_),
       K(rowkey_doc_task_id_),
       K(doc_rowkey_task_id_),
       K(domain_index_aux_task_id_),
@@ -115,6 +118,18 @@ public:
   void set_doc_rowkey_aux_task_id(const uint64_t id) { doc_rowkey_task_id_ = id; }
   void set_fts_index_aux_task_id(const uint64_t id) { domain_index_aux_task_id_ = id; }
   void set_fts_doc_word_aux_task_id(const uint64_t id) { fts_doc_word_task_id_ = id; }
+  void set_rowkey_doc_schema_owned_by_parent(const bool owned) { rowkey_doc_schema_owned_by_parent_ = owned; }
+  void set_doc_rowkey_schema_owned_by_parent(const bool owned) { doc_rowkey_schema_owned_by_parent_ = owned; }
+  bool is_rowkey_doc_schema_owned_by_parent() const { return rowkey_doc_schema_owned_by_parent_; }
+  bool is_doc_rowkey_schema_owned_by_parent() const { return doc_rowkey_schema_owned_by_parent_; }
+  int merge_mapping_schema_ownership(
+      const ObTableSchema &index_schema,
+      const uint64_t target_table_id,
+      const bool newly_created_schema,
+      bool &mapping_schema_owned_by_parent);
+  int apply_initial_rowkey_doc_provenance(
+      const ObTableSchema &index_schema,
+      const bool newly_created_schema);
 
   int update_task_message(common::ObISQLClient &proxy);
 
@@ -131,7 +146,8 @@ private:
       const share::ObIndexType index_type,
       bool &task_submitted,
       uint64_t &aux_table_id,
-      int64_t &task_id);
+      int64_t &task_id,
+      bool *mapping_schema_owned_by_parent = nullptr);
   int prepare_rowkey_doc_table();
   int prepare_aux_index_tables();
   int construct_create_index_arg(
@@ -168,6 +184,29 @@ private:
       bool &is_trans_end);
   virtual int refresh_task_context(const share::ObDDLTaskStatus status) override;
   int refresh_task_depend_map_context(const ObFtsIndexBuildTask &task);
+  int validate_persisted_task_state(const share::ObDDLTaskStatus status) const;
+  int validate_persisted_fts_aux_schemas(
+      share::schema::ObSchemaGetterGuard &schema_guard,
+      const share::ObDDLTaskStatus status) const;
+  static int validate_mapping_aux_schema(
+      const uint64_t data_table_id,
+      const uint64_t expected_table_id,
+      const bool expect_rowkey_doc,
+      const int64_t child_task_id,
+      const bool require_ready_dependency,
+      const share::schema::ObTableSchema *mapping_schema);
+  static int validate_fts_aux_schema_pair(
+      const uint64_t data_table_id,
+      const common::ObDocIDType expected_doc_id_type,
+      const uint64_t expected_doc_id_col_id,
+      const share::schema::ObTableSchema *inverse_schema,
+      const share::schema::ObTableSchema *docword_schema);
+  int validate_fts_aux_family_identity(
+      const share::schema::ObTableSchema *inverse_schema,
+      const share::schema::ObTableSchema *docword_schema) const;
+  int collect_fts_cleanup_index_ids(
+      share::schema::ObSchemaGetterGuard &schema_guard,
+      common::ObIArray<int64_t> &index_ids) const;
 
 private:
   typedef rootserver::ObDomainDependTaskStatus DependTaskStatus;
@@ -209,6 +248,8 @@ private:
   bool doc_rowkey_task_submitted_;
   bool domain_index_aux_task_submitted_;
   bool fts_doc_word_task_submitted_;
+  bool rowkey_doc_schema_owned_by_parent_;
+  bool doc_rowkey_schema_owned_by_parent_;
   int64_t rowkey_doc_task_id_;
   int64_t doc_rowkey_task_id_;
   int64_t domain_index_aux_task_id_;

@@ -1771,7 +1771,9 @@ public:
   ObCreateAuxIndexRes()
     : aux_table_id_(OB_INVALID_ID),
       ddl_task_id_(OB_INVALID_ID),
-      schema_generated_(false)
+      schema_generated_(false),
+      newly_created_schema_(false),
+      mapping_schema_owned_by_parent_(false)
   {}
   ~ObCreateAuxIndexRes() {}
   int assign(const ObCreateAuxIndexRes &other)
@@ -1780,6 +1782,8 @@ public:
     aux_table_id_ = other.aux_table_id_;
     ddl_task_id_ = other.ddl_task_id_;
     schema_generated_ = other.schema_generated_;
+    newly_created_schema_ = other.newly_created_schema_;
+    mapping_schema_owned_by_parent_ = other.mapping_schema_owned_by_parent_;
     return ret;
   }
   void reset()
@@ -1787,13 +1791,20 @@ public:
     aux_table_id_ = OB_INVALID_ID;
     ddl_task_id_ = OB_INVALID_ID;
     schema_generated_ = false;
+    newly_created_schema_ = false;
+    mapping_schema_owned_by_parent_ = false;
   }
-  TO_STRING_KV(K(aux_table_id_), K(ddl_task_id_), K(schema_generated_));
+  TO_STRING_KV(K(aux_table_id_), K(ddl_task_id_), K(schema_generated_),
+               K(newly_created_schema_), K(mapping_schema_owned_by_parent_));
 
 public:
   uint64_t aux_table_id_;
   int64_t ddl_task_id_;
   bool schema_generated_;
+  // Raw fact for this create_aux_index transaction.
+  bool newly_created_schema_;
+  // Effective exact-ID ownership after merging with the durable parent record.
+  bool mapping_schema_owned_by_parent_;
 };
 
 typedef ObCreateIndexArg ObAlterPrimaryArg;

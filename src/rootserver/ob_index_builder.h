@@ -53,6 +53,7 @@ struct ObCreateDDLTaskParam;
 
 class ObIndexBuilder
 {
+  friend class ObFtsDirectPkStage2ATest;
 public:
   explicit ObIndexBuilder(ObDDLService &ddl_service);
   virtual ~ObIndexBuilder();
@@ -117,7 +118,8 @@ public:
                               const uint64_t data_format_version,
                               common::ObIAllocator &allocator,
                               ObDDLTaskRecord &task_record,
-                              const int64_t new_fetched_snapshot = 0);
+                              const int64_t new_fetched_snapshot = 0,
+                              const bool initial_rowkey_doc_schema_newly_created = false);
   int submit_rebuild_index_task(common::ObMySQLTransaction &trans,
                                 const obcall::ObRebuildIndexArg &arg,
                                 const share::schema::ObTableSchema *data_schema,
@@ -175,7 +177,12 @@ private:
 
   int check_has_none_shared_index_tables_for_fts_or_multivalue_index_(const uint64_t data_table_id,
       share::schema::ObSchemaGetterGuard &schema_guard,
-      bool &has_fts_or_multivalue_index);
+                                                                     bool &has_fts_or_multivalue_index,
+                                                                     const common::ObIArray<int64_t> *excluded_index_ids = nullptr);
+  static int has_mapping_consumer_excluding_(
+      const common::ObIArray<const share::schema::ObTableSchema *> &index_schemas,
+      const common::ObIArray<int64_t> *excluded_index_ids,
+      bool &has_mapping_consumer);
   int check_has_none_shared_index_tables_for_vector_index_(const uint64_t data_table_id,
       share::schema::ObSchemaGetterGuard &schema_guard,
       bool &has_none_share_vector_index);

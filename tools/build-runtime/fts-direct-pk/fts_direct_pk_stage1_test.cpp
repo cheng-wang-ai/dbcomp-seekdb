@@ -23,6 +23,7 @@
 #include "share/ob_rpc_struct.h"
 #include "sql/resolver/ddl/ob_fts_index_builder_util.h"
 #include "rootserver/ob_domain_index_builder_util.h"
+#include "rootserver/ob_index_builder.h"
 #include "rootserver/ddl_task/ob_fts_index_build_task.h"
 #include "storage/ob_table_dml_param.h"
 
@@ -43,6 +44,13 @@ public:
     task.use_doc_id_ = common::ObDocIDType::TABLET_SEQUENCE == type;
   }
 
+  static void set_legacy_mapping_task_type(ObFtsIndexBuildTask &task,
+                                           const share::ObDDLType task_type)
+  {
+    task.task_type_ = task_type;
+    task.use_doc_id_ = true;
+  }
+
   static bool has_decision(const ObFtsIndexBuildTask &task,
                            const common::ObDocIDType type,
                            const uint64_t source_col_id)
@@ -50,6 +58,120 @@ public:
     return task.doc_id_type_ == type
         && task.doc_id_source_col_id_ == source_col_id
         && task.use_doc_id_ == (common::ObDocIDType::TABLET_SEQUENCE == type);
+  }
+
+  static void set_status_and_mapping_state(
+      ObFtsIndexBuildTask &task,
+      const share::ObDDLTaskStatus status,
+      const bool rowkey_submitted,
+      const bool doc_rowkey_submitted,
+      const uint64_t rowkey_id = OB_INVALID_ID,
+      const uint64_t doc_rowkey_id = OB_INVALID_ID,
+      const int64_t rowkey_task_id = 0,
+      const int64_t doc_rowkey_task_id = 0,
+      const bool rowkey_owned = false,
+      const bool doc_rowkey_owned = false)
+  {
+    task.task_status_ = status;
+    task.rowkey_doc_task_submitted_ = rowkey_submitted;
+    task.doc_rowkey_task_submitted_ = doc_rowkey_submitted;
+    task.rowkey_doc_aux_table_id_ = rowkey_id;
+    task.doc_rowkey_aux_table_id_ = doc_rowkey_id;
+    task.rowkey_doc_task_id_ = rowkey_task_id;
+    task.doc_rowkey_task_id_ = doc_rowkey_task_id;
+    task.rowkey_doc_schema_owned_by_parent_ = rowkey_owned;
+    task.doc_rowkey_schema_owned_by_parent_ = doc_rowkey_owned;
+  }
+
+  static int validate_state(const ObFtsIndexBuildTask &task)
+  {
+    return task.validate_persisted_task_state(
+        static_cast<share::ObDDLTaskStatus>(task.task_status_));
+  }
+
+  static int validate_mapping_schema(
+      const uint64_t data_table_id,
+      const uint64_t expected_table_id,
+      const bool expect_rowkey_doc,
+      const int64_t child_task_id,
+      const bool require_ready_dependency,
+      const share::schema::ObTableSchema *mapping_schema)
+  {
+    return ObFtsIndexBuildTask::validate_mapping_aux_schema(
+        data_table_id, expected_table_id, expect_rowkey_doc,
+        child_task_id, require_ready_dependency, mapping_schema);
+  }
+
+  static int merge_mapping_ownership(
+      ObFtsIndexBuildTask &task,
+      const share::schema::ObTableSchema &schema,
+      const uint64_t table_id,
+      const bool newly_created,
+      bool &effective_owned)
+  {
+    return task.merge_mapping_schema_ownership(
+        schema, table_id, newly_created, effective_owned);
+  }
+
+  static int apply_initial_rowkey_doc_provenance(
+      ObFtsIndexBuildTask &task,
+      const share::schema::ObTableSchema &schema,
+      const bool newly_created)
+  {
+    return task.apply_initial_rowkey_doc_provenance(schema, newly_created);
+  }
+
+  static bool mapping_ownership(const ObFtsIndexBuildTask &task,
+                                const bool rowkey)
+  {
+    return rowkey ? task.rowkey_doc_schema_owned_by_parent_
+                  : task.doc_rowkey_schema_owned_by_parent_;
+  }
+
+  static int validate_pair(
+      const uint64_t data_table_id,
+      const common::ObDocIDType type,
+      const uint64_t doc_id_col_id,
+      const share::schema::ObTableSchema *inverse,
+      const share::schema::ObTableSchema *docword)
+  {
+    return ObFtsIndexBuildTask::validate_fts_aux_schema_pair(
+        data_table_id, type, doc_id_col_id, inverse, docword);
+  }
+
+  static void set_family_identity(ObFtsIndexBuildTask &task,
+                                  const uint64_t data_table_id,
+                                  const char *index_name)
+  {
+    task.object_id_ = data_table_id;
+    task.create_index_arg_.index_type_ = share::schema::INDEX_TYPE_FTS_INDEX_LOCAL;
+    task.create_index_arg_.index_name_ = ObString::make_string(index_name);
+  }
+
+  static int validate_family_identity(
+      const ObFtsIndexBuildTask &task,
+      const share::schema::ObTableSchema *inverse,
+      const share::schema::ObTableSchema *docword)
+  {
+    return task.validate_fts_aux_family_identity(inverse, docword);
+  }
+
+  static bool has_dependency(const ObFtsIndexBuildTask &task,
+                             const uint64_t table_id,
+                             const int64_t task_id)
+  {
+    ObFtsIndexBuildTask::DependTaskStatus status;
+    return OB_SUCCESS == task.dependent_task_result_map_.get_refactored(table_id, status)
+        && status.task_id_ == task_id;
+  }
+
+  static int has_mapping_consumer_excluding(
+      const common::ObIArray<const share::schema::ObTableSchema *> &schemas,
+      const common::ObIArray<int64_t> *excluded_ids,
+      bool &has_consumer)
+  {
+    return ObIndexBuilder::has_mapping_consumer_excluding_(
+        schemas, excluded_ids, has_consumer);
   }
 };
 
@@ -465,6 +587,7 @@ void init_mapping_pair(ObTableSchema &rowkey_doc,
 {
   init_aux_schema(rowkey_doc, INDEX_TYPE_ROWKEY_DOC_ID_LOCAL);
   init_aux_schema(doc_rowkey, INDEX_TYPE_DOC_ID_ROWKEY_LOCAL);
+  doc_rowkey.set_table_id(500102);
   add_column(rowkey_doc, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk", 1);
   add_column(rowkey_doc, allocator, OB_APP_MIN_COLUMN_ID + 2, ObVarcharType,
              GENERATED_DOC_ID_COLUMN_FLAG, "doc_id");
@@ -772,6 +895,332 @@ void test_stage2a_decision_roundtrips()
     require(rootserver::ObFtsDirectPkStage2ATest::has_decision(
                 decoded, ObDocIDType::HIDDEN_INC_PK, OB_HIDDEN_PK_INCREMENT_COLUMN_ID),
             "hidden task decision identity");
+  }
+}
+
+void test_durable_task_validation_and_provenance()
+{
+  ObArenaAllocator allocator;
+  {
+    rootserver::ObFtsIndexBuildTask task;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        task, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID);
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::PREPARE, false, false);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native PREPARE permits not-yet-reached mapping no-ops");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::PREPARE, true, true);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native PREPARE retry preserves already persisted no-ops");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT, false, false);
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native WAIT_ROWKEY requires durable rowkey no-op");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA, true, false);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native GENERATE_DOC accepts independently persisted no-ops");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT, true, true);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native WAIT_AUX requires both durable no-ops");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::FAIL, false, false);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native FAIL preserves the reached-stage no-op state");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::FAIL, false, false,
+        610001, OB_INVALID_ID, 77, 0, true, false);
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
+            "native state rejects fabricated mapping identity and ownership");
+  }
+  {
+    ObTableSchema rowkey_doc(&allocator);
+    ObTableSchema doc_rowkey(&allocator);
+    init_mapping_pair(rowkey_doc, doc_rowkey, allocator);
+    const uint64_t rowkey_id = rowkey_doc.get_table_id();
+    const uint64_t doc_rowkey_id = doc_rowkey.get_table_id();
+    rootserver::ObFtsIndexBuildTask sequence_state;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        sequence_state, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        sequence_state, share::ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT,
+        false, false);
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_state(
+                sequence_state),
+            "sequence WAIT_ROWKEY rejects absent mapping persistence");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        sequence_state, share::ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT,
+        false, false, rowkey_id);
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_state(
+                sequence_state),
+            "sequence WAIT_ROWKEY requires the durable submitted marker");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        sequence_state, share::ObDDLTaskStatus::WAIT_ROWKEY_DOC_TABLE_COMPLEMENT,
+        true, false, rowkey_id, OB_INVALID_ID, 0, 0);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(
+                sequence_state),
+            "reused AVAILABLE rowkey mapping needs no positive child task ID");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        sequence_state, share::ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT,
+        true, false, rowkey_id, OB_INVALID_ID, 0, 0);
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_state(
+                sequence_state),
+            "sequence WAIT_AUX rejects absent doc-rowkey persistence");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        sequence_state, share::ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT,
+        true, true, rowkey_id, doc_rowkey_id, 0, 0);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(
+                sequence_state),
+            "reused AVAILABLE mapping pair needs no positive child task IDs");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, rowkey_id, true, 0, true, nullptr),
+            "required persisted mapping schema cannot be absent");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, rowkey_id, true, 0, true, &rowkey_doc)
+            && OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, doc_rowkey_id, false, 0, true, &doc_rowkey),
+            "non-readable mappings cannot lose their child task dependency");
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, rowkey_id, true, 910001, true, &rowkey_doc)
+            && OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, doc_rowkey_id, false, 910002, true, &doc_rowkey),
+            "positive child tasks retain non-readable mapping dependencies");
+    rowkey_doc.set_index_status(INDEX_STATUS_AVAILABLE);
+    doc_rowkey.set_index_status(INDEX_STATUS_AVAILABLE);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, rowkey_id, true, 0, true, &rowkey_doc)
+            && OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, doc_rowkey_id, false, 0, true, &doc_rowkey),
+            "reused AVAILABLE mapping schemas validate exact ID, base, and role");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, rowkey_id + 99, true, 0, true, &rowkey_doc)
+            && OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500001, doc_rowkey_id, true, 0, true, &doc_rowkey)
+            && OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_mapping_schema(
+                500999, rowkey_id, true, 0, true, &rowkey_doc),
+            "persisted mapping schema rejects wrong ID, role, or base");
+    rootserver::ObFtsIndexBuildTask initial;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        initial, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::apply_initial_rowkey_doc_provenance(
+                initial, rowkey_doc, true)
+            && rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(initial, true),
+            "proven newly generated initial rowkey-doc schema is owned");
+    rootserver::ObFtsIndexBuildTask direct_initial;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        direct_initial, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID);
+    require(OB_INVALID_ARGUMENT == rootserver::ObFtsDirectPkStage2ATest::apply_initial_rowkey_doc_provenance(
+                direct_initial, rowkey_doc, true),
+            "native direct task cannot claim initial mapping provenance");
+    rootserver::ObFtsIndexBuildTask multivalue_initial;
+    rootserver::ObFtsDirectPkStage2ATest::set_legacy_mapping_task_type(
+        multivalue_initial, share::DDL_CREATE_MULTIVALUE_INDEX);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::apply_initial_rowkey_doc_provenance(
+                multivalue_initial, rowkey_doc, true)
+            && rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(
+                multivalue_initial, true),
+            "multivalue task preserves proven initial mapping provenance");
+    rootserver::ObFtsIndexBuildTask spiv_initial;
+    rootserver::ObFtsDirectPkStage2ATest::set_legacy_mapping_task_type(
+        spiv_initial, share::DDL_CREATE_VEC_SPIV_INDEX);
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::apply_initial_rowkey_doc_provenance(
+                spiv_initial, rowkey_doc, true)
+            && rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(
+                spiv_initial, true),
+            "SPIV task preserves proven initial mapping provenance");
+
+    rootserver::ObFtsIndexBuildTask task;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        task, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    bool effective = false;
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::merge_mapping_ownership(
+                task, rowkey_doc, rowkey_id, true, effective)
+            && effective
+            && rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(task, true),
+            "new mapping schema establishes parent ownership");
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        task, share::ObDDLTaskStatus::PREPARE, false, false,
+        rowkey_id, OB_INVALID_ID, 0, 0, true, false);
+    effective = false;
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::merge_mapping_ownership(
+                task, rowkey_doc, rowkey_id, false, effective)
+            && effective,
+            "same-ID retry preserves durable mapping ownership");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::merge_mapping_ownership(
+                task, rowkey_doc, rowkey_id + 99, false, effective),
+            "mapping ownership never migrates to a different retry ID");
+
+    rootserver::ObFtsIndexBuildTask external;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        external, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    effective = true;
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::merge_mapping_ownership(
+                external, doc_rowkey, doc_rowkey.get_table_id(), false, effective)
+            && !effective
+            && !rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(external, false),
+            "external AVAILABLE or pending mapping remains unowned");
+  }
+  {
+    rootserver::ObFtsIndexBuildTask source;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        source, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
+        source, share::ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT, true, true,
+        620001, 620002, 0, 0, true, false);
+    source.set_fts_index_aux_table_id(620003);
+    source.set_fts_index_aux_task_id(820003);
+    source.set_fts_index_aux_task_submitted(true);
+    const int64_t size = source.get_serialize_param_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    require(nullptr != buffer, "allocate durable provenance task buffer");
+    int64_t pos = 0;
+    require(OB_SUCCESS == source.serialize_params_to_message(buffer, size, pos)
+            && size == pos,
+            "serialize durable mapping provenance");
+    rootserver::ObFtsIndexBuildTask decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize_params_from_message(buffer, size, pos)
+            && size == pos,
+            "deserialize durable mapping provenance");
+    require(rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(decoded, true)
+            && !rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(decoded, false),
+            "mapping ownership flags roundtrip independently");
+    require(rootserver::ObFtsDirectPkStage2ATest::has_dependency(
+                decoded, 620003, 820003),
+            "positive child task reloads under its exact aux table ID");
+
+    rootserver::ObFtsIndexBuildTask legacy_decoded;
+    pos = 0;
+    require(OB_SUCCESS == legacy_decoded.deserialize_params_from_message(
+                buffer, size - 2, pos)
+            && size - 2 == pos,
+            "older task payload without provenance flags remains readable");
+    require(!rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(
+                legacy_decoded, true)
+            && !rootserver::ObFtsDirectPkStage2ATest::mapping_ownership(
+                legacy_decoded, false),
+            "missing provenance defaults conservatively to unowned");
+  }
+  {
+    ObTableSchema inverse(&allocator);
+    ObTableSchema docword(&allocator);
+    init_persisted_family(inverse, docword, allocator,
+                          ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                          "durable_pair");
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_pair(
+                500001,
+                ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                OB_APP_MIN_COLUMN_ID,
+                &inverse,
+                &docword),
+            "durable inverse/docword pair validates actual identity");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_pair(
+                500999,
+                ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                OB_APP_MIN_COLUMN_ID,
+                &inverse,
+                &docword),
+            "durable pair rejects the wrong base owner");
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_pair(
+                500001,
+                ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                OB_APP_MIN_COLUMN_ID,
+                nullptr,
+                nullptr),
+            "post-drop FAIL cleanup tolerates already absent owned auxiliaries");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_pair(
+                500001,
+                ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK,
+                OB_APP_MIN_COLUMN_ID,
+                &inverse,
+                &docword),
+            "durable pair rejects a mismatched saved doc-id type");
+    rootserver::ObFtsIndexBuildTask family_task;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        family_task, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID);
+    rootserver::ObFtsDirectPkStage2ATest::set_family_identity(
+        family_task, 500001, "durable_pair");
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_family_identity(
+                family_task, &inverse, &docword),
+            "saved original FTS name binds the durable family");
+
+    ObTableSchema sibling_inverse(&allocator);
+    ObTableSchema sibling_docword(&allocator);
+    ObTableSchema direct_inverse(&allocator);
+    ObTableSchema direct_docword(&allocator);
+    init_persisted_family(sibling_inverse, sibling_docword, allocator,
+                          ObDocIDType::TABLET_SEQUENCE,
+                          "same_alter_sequence_sibling");
+    init_persisted_family(direct_inverse, direct_docword, allocator,
+                          ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                          "same_alter_direct_sibling");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_family_identity(
+                family_task, &direct_inverse, &direct_docword),
+            "same-base same-type sibling family cannot replace saved IDs");
+    inverse.set_table_id(640001);
+    docword.set_table_id(640002);
+    sibling_inverse.set_table_id(640003);
+    sibling_docword.set_table_id(640004);
+    direct_inverse.set_table_id(640005);
+    direct_docword.set_table_id(640006);
+    ObArray<const ObTableSchema *> consumers;
+    require(OB_SUCCESS == consumers.push_back(&inverse)
+            && OB_SUCCESS == consumers.push_back(&docword)
+            && OB_SUCCESS == consumers.push_back(&sibling_inverse)
+            && OB_SUCCESS == consumers.push_back(&sibling_docword)
+            && OB_SUCCESS == consumers.push_back(&direct_inverse)
+            && OB_SUCCESS == consumers.push_back(&direct_docword),
+            "append same-ALTER consumer fixtures");
+    ObArray<int64_t> current_failure_ids;
+    require(OB_SUCCESS == current_failure_ids.push_back(640001)
+            && OB_SUCCESS == current_failure_ids.push_back(640002),
+            "exclude current failed FTS family");
+    bool has_consumer = false;
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::has_mapping_consumer_excluding(
+                consumers, &current_failure_ids, has_consumer)
+            && has_consumer,
+            "same-ALTER sequence sibling protects newly shared mappings");
+    require(OB_SUCCESS == current_failure_ids.push_back(640003)
+            && OB_SUCCESS == current_failure_ids.push_back(640004),
+            "exclude both sequence families");
+    has_consumer = true;
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::has_mapping_consumer_excluding(
+                consumers, &current_failure_ids, has_consumer)
+            && !has_consumer,
+            "direct siblings do not consume sequence mappings");
+    current_failure_ids.pop_back();
+    current_failure_ids.pop_back();
+    sibling_inverse.set_index_status(INDEX_STATUS_INDEX_ERROR);
+    sibling_docword.set_index_status(INDEX_STATUS_INDEX_ERROR);
+    has_consumer = true;
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::has_mapping_consumer_excluding(
+                consumers, &current_failure_ids, has_consumer)
+            && !has_consumer,
+            "INDEX_ERROR sequence siblings do not retain shared mappings");
+  }
+  {
+    obcall::ObCreateAuxIndexRes source;
+    source.aux_table_id_ = 630001;
+    source.ddl_task_id_ = 830001;
+    source.schema_generated_ = true;
+    source.newly_created_schema_ = true;
+    source.mapping_schema_owned_by_parent_ = true;
+    const int64_t size = source.get_serialize_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    int64_t pos = 0;
+    require(nullptr != buffer
+            && OB_SUCCESS == source.serialize(buffer, size, pos)
+            && size == pos,
+            "serialize raw and effective create-aux provenance");
+    obcall::ObCreateAuxIndexRes decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize(buffer, size, pos)
+            && size == pos
+            && decoded.newly_created_schema_
+            && decoded.mapping_schema_owned_by_parent_,
+            "create-aux provenance roundtrips");
   }
 }
 
@@ -1122,6 +1571,7 @@ int main()
   oceanbase::share::schema::test_retrieve_complete_fts_family();
   oceanbase::share::schema::test_schema_param_roundtrips();
   oceanbase::share::schema::test_stage2a_decision_roundtrips();
+  oceanbase::share::schema::test_durable_task_validation_and_provenance();
   oceanbase::share::schema::test_stage2a_selector();
   oceanbase::share::schema::test_stage2a_aux_marker_transport();
   oceanbase::share::schema::test_stage2a_explicit_adjust();
