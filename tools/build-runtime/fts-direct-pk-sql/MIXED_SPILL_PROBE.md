@@ -3,16 +3,23 @@
 Status: **helper and mock tests only; no live SQL or spill has been executed by
 this change**.
 
-Integration prerequisite: the exact currently available isolated runner does
-not yet establish synchronous observer logging for this probe. The helper does
-not mutate that setting and therefore deliberately fails closed unless the
-owned instance already reports `enable_async_syslog=False` (or equivalent
-`OFF`/`0`). Runner integration must add that startup prerequisite before a live
-spill run can pass; this helper does not modify the shared runner.
+The runtime runner invokes this gate only with `CHECK_FTS_DIRECT_PK_SQL=1`
+and `FTS_DIRECT_PK_EXPECTED_MODE=direct`. After the unchanged fixed timed
+workload and existing correctness probes, it preserves a bounded copy of the
+first process's logs, stops the owned instance with `--require-match`, then
+restarts the same binary/data directory/port with the original parameters plus
+`enable_async_syslog=false`. The initial benchmark startup is unchanged.
 
-`mixed_spill_probe.py` is an isolated QA gate for the accepted mixed-family
-spill claim. It is deliberately callable and is not wired into the runtime
-runner or CI.
+The probe independently requires `enable_async_syslog=False` (or equivalent
+`OFF`/`0`) before any database creation or mutation. The restart and probe have
+separate logs and external deadlines. The runner allows 480 seconds for the
+main probe, leaving room under its 600-second wrapper for two 30-second restore
+attempts and 30-second owned-database cleanup. Its EXIT trap collects evidence
+and destroys the isolated instance on success or failure. Legacy mode does
+not restart or invoke this gate.
+
+This integration is shell-fixture tested; an activated live CI run is still
+required before claiming mixed-family spill coverage.
 
 ## Positive claim
 

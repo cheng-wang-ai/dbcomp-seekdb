@@ -927,6 +927,33 @@ PY
             --expected-mode legacy --timeout 120 --overall-timeout 540 \
             --output "$output_dir/fts-functional-match-calibration.json" \
             > "$output_dir/fts-functional-match-calibration.log" 2>&1
+        if [[ "$fts_direct_pk_expected_mode" == "direct" ]]; then
+          # Preserve the original process logs before the isolated spill restart.
+          # The fixed timed workload and its startup parameters stay unchanged.
+          (output_dir="$output_dir/fts-before-spill-restart"; collect_logs)
+          timeout --kill-after=15s 120s \
+            python3 "$sdb_script" stop --base-dir "$fts_base_dir" --require-match \
+              > "$output_dir/fts-mixed-spill-stop.log" 2>&1
+          timeout --kill-after=15s 120s \
+            python3 "$sdb_script" start --binary "$binary" --base-dir "$fts_base_dir" \
+              --port "$mysql_port" --parameter memory_budget=2G \
+              --parameter datafile_size=2G --parameter log_disk_size=2G \
+              --parameter cpu_count=2 --parameter enable_async_syslog=false \
+              > "$output_dir/fts-mixed-spill-start.log" 2>&1
+          timeout --kill-after=15s 210s \
+            python3 "$sdb_script" wait-ready --client "$client" --base-dir "$fts_base_dir" \
+              --host 127.0.0.1 --port "$mysql_port" --user root --timeout 180 \
+              > "$output_dir/fts-mixed-spill-ready.log" 2>&1
+          # Leave room for both restoration attempts and owned-database cleanup.
+          timeout --kill-after=15s 600s \
+            python3 "$script_dir/fts-direct-pk-sql/mixed_spill_probe.py" \
+              --obclient "$client" --binary "$binary" --base-dir "$fts_base_dir" \
+              --runner-temp "$RUNNER_TEMP" --source-root "$repo_root" \
+              --source-sha "$(git rev-parse HEAD)" --host 127.0.0.1 \
+              --port "$mysql_port" --user root --timeout 120 --overall-timeout 480 \
+              --output "$output_dir/fts-mixed-spill.json" \
+              > "$output_dir/fts-mixed-spill.log" 2>&1
+        fi
       fi
       if [[ "$check_fts_aux_reuse" == "1" ]]; then
         python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_probe.py" \

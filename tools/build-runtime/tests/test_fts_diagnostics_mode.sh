@@ -23,10 +23,28 @@ echo fixture
 EOF
 cat > "$repo/.github/script/seekdb/sdb.py" <<'PY'
 #!/usr/bin/env python3
-import os, pathlib, sys
-with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "lifecycle", "a") as f:
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ["RUNNER_TEMP"])
+with open(root / "sdb-argv.jsonl", "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+with open(root / "lifecycle", "a") as f:
     f.write(sys.argv[1] + "\n")
+phase = None
+if sys.argv[1] == "stop":
+    assert "--require-match" in sys.argv
+    phase = "spill-stop"
+elif sys.argv[1] == "start" and "enable_async_syslog=false" in sys.argv:
+    phase = "spill-start"
+elif sys.argv[1] == "wait-ready" and (root / "sync-started").exists():
+    phase = "spill-ready"
+if phase:
+    with open(root / "probe-order", "a") as f:
+        f.write(phase + "\n")
+    if os.environ.get("FAIL_DIRECT_PROBE") == phase:
+        raise SystemExit(8)
 if sys.argv[1] == "start":
+    if phase == "spill-start":
+        (root / "sync-started").touch()
     base = pathlib.Path(sys.argv[sys.argv.index("--base-dir") + 1])
     (base / "log").mkdir(parents=True, exist_ok=True)
     if os.environ.get("INITIAL_UNAVAILABLE") != "1":
@@ -86,6 +104,23 @@ out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
 if os.environ.get("FAIL_DIRECT_PROBE") == "calibration":
     raise SystemExit(9)
 PY
+cat > "$helper/fts-direct-pk-sql/mixed_spill_probe.py" <<'PY'
+import json, os, pathlib, subprocess, sys
+root = pathlib.Path(os.environ["RUNNER_TEMP"])
+assert (root / "sync-started").exists()
+assert sys.argv[sys.argv.index("--overall-timeout") + 1] == "480"
+assert sys.argv[sys.argv.index("--runner-temp") + 1] == str(root)
+assert sys.argv[sys.argv.index("--base-dir") + 1] == str(root / "seekdb-direct-runtime/fts-instance")
+source = sys.argv[sys.argv.index("--source-root") + 1]
+assert sys.argv[sys.argv.index("--source-sha") + 1] == subprocess.check_output(
+    ["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+with open(root / "probe-order", "a") as f:
+    f.write("spill\n")
+out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
+if os.environ.get("FAIL_DIRECT_PROBE") == "spill":
+    raise SystemExit(9)
+PY
 : > "$repo/deps/3rd/u01/obclient/bin/obclient"
 : > "$repo/deps/3rd/u01/obclient/bin/mysqltest"
 chmod +x "$repo/build_release/src/observer/seekdb" \
@@ -103,29 +138,58 @@ run_fixture normal
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 1
 test "$(cat "$tmp/runner/probe-order")" = $'benchmark\ncorrectness'
 for expected_mode in legacy direct; do
-for failure in none correctness build like copy calibration; do
+failures=(none correctness build like copy calibration)
+if [[ "$expected_mode" == "direct" ]]; then
+  failures+=(spill-stop spill-start spill-ready spill)
+fi
+for failure in "${failures[@]}"; do
   rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
   set +e
   RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
     CHECK_FTS_DIRECT_PK_SQL=1 FTS_DIAGNOSTICS_MODE=normal DIAGNOSTIC_PHASE=fts \
     FTS_DIRECT_PK_EXPECTED_MODE="$expected_mode" \
     FAIL_DIRECT_PROBE="$failure" \
-    bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-direct-$failure"
+    bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-$expected_mode-$failure"
   status=$?
   set -e
   expected=$'benchmark\ncorrectness\ndirect-correctness'
   if [[ "$failure" != "correctness" ]]; then expected+=$'\ndirect-build'; fi
   if [[ "$failure" != "correctness" && "$failure" != "build" ]]; then expected+=$'\ndirect-like'; fi
-  if [[ "$failure" == "none" || "$failure" == "copy" || "$failure" == "calibration" ]]; then expected+=$'\ndirect-copy'; fi
-  if [[ "$failure" == "none" || "$failure" == "calibration" ]]; then expected+=$'\nfunctional-calibration'; fi
+  if [[ "$failure" == "none" || "$failure" == "copy" || "$failure" == "calibration" || "$failure" == spill* ]]; then expected+=$'\ndirect-copy'; fi
+  if [[ "$failure" == "none" || "$failure" == "calibration" || "$failure" == spill* ]]; then expected+=$'\nfunctional-calibration'; fi
+  if [[ "$expected_mode" == "direct" && ( "$failure" == "none" || "$failure" == spill* ) ]]; then
+    expected+=$'\nspill-stop'
+    if [[ "$failure" != "spill-stop" ]]; then expected+=$'\nspill-start'; fi
+    if [[ "$failure" == "none" || "$failure" == "spill-ready" || "$failure" == "spill" ]]; then expected+=$'\nspill-ready'; fi
+    if [[ "$failure" == "none" || "$failure" == "spill" ]]; then expected+=$'\nspill'; fi
+    grep -q 'PENDING_DDL_SCHEMA_RETRY' \
+      "$tmp/output-$expected_mode-$failure/fts-before-spill-restart/runtime-files/runtime-home/fts-instance/log/seekdb.log"
+  fi
   test "$(cat "$tmp/runner/probe-order")" = "$expected"
   test "$(tail -1 "$tmp/runner/lifecycle")" = destroy
+  python3 - "$tmp/runner/sdb-argv.jsonl" "$expected_mode" "$failure" <<'PY'
+import json, pathlib, sys
+commands = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+starts = [command for command in commands if command[0] == "start"]
+assert "enable_async_syslog=false" not in starts[0]
+should_restart = sys.argv[2] == "direct" and sys.argv[3] in {"none", "spill-start", "spill-ready", "spill"}
+assert len(starts) == (2 if should_restart else 1)
+if should_restart:
+    assert starts[1] == starts[0] + ["--parameter", "enable_async_syslog=false"]
+PY
   if [[ "$failure" == "none" ]]; then
     test "$status" -eq 0
-    test -s "$tmp/output-direct-none/fts-direct-pk-build.json"
-    test -s "$tmp/output-direct-none/fts-direct-pk-like.json"
-    test -s "$tmp/output-direct-none/fts-direct-pk-copy.json"
-    test -s "$tmp/output-direct-none/fts-functional-match-calibration.json"
+    test -s "$tmp/output-$expected_mode-none/fts-direct-pk-build.json"
+    test -s "$tmp/output-$expected_mode-none/fts-direct-pk-like.json"
+    test -s "$tmp/output-$expected_mode-none/fts-direct-pk-copy.json"
+    test -s "$tmp/output-$expected_mode-none/fts-functional-match-calibration.json"
+    if [[ "$expected_mode" == "direct" ]]; then
+      test -s "$tmp/output-direct-none/fts-mixed-spill.json"
+    else
+      test ! -e "$tmp/output-legacy-none/fts-mixed-spill.json"
+    fi
+  elif [[ "$failure" == spill-* ]]; then
+    test "$status" -eq 8
   else
     test "$status" -eq 9
   fi
