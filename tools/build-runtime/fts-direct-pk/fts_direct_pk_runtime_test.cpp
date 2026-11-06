@@ -485,6 +485,8 @@ void test_functional_domain_expr_alignment()
               && nullptr == ctdef.get_func_domain_id_expr(2),
           "reject functional expression index outside child range");
 
+  require(OB_SUCCESS == ctdef.func_domain_id_exprs_.init(2),
+          "initialize per-child functional domain expressions");
   require(OB_SUCCESS == ctdef.func_domain_id_exprs_.push_back(&signed_expr),
           "append first functional domain expression");
   require(nullptr == ctdef.get_func_domain_id_expr(0)
@@ -744,7 +746,9 @@ void test_ir_scan_function_lookup_rowkey_validation()
   func_lookup_ctdef.func_lookup_cnt_ = 1;
   func_lookup_ctdef.children_ = children;
   func_lookup_ctdef.children_cnt_ = ARRAYSIZEOF(children);
-  require(OB_SUCCESS == main_lookup_ctdef.rowkey_exprs_.push_back(&native_pk_expr)
+  require(OB_SUCCESS == main_lookup_ctdef.rowkey_exprs_.init(1)
+              && OB_SUCCESS == docid_lookup_ctdef.rowkey_exprs_.init(1)
+              && OB_SUCCESS == main_lookup_ctdef.rowkey_exprs_.push_back(&native_pk_expr)
               && OB_SUCCESS == docid_lookup_ctdef.rowkey_exprs_.push_back(&native_pk_expr),
           "build direct IR plus mapping and main lookup rowkeys");
   require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_ir_scan_function_lookup(
@@ -826,7 +830,8 @@ void test_match_child_shapes_and_sources()
   canonical_domain_expr.datum_meta_ = domain_expr.datum_meta_;
   relevance_expr.datum_meta_ = make_meta(ObDoubleType, CS_TYPE_BINARY);
   canonical_relevance_expr.datum_meta_ = relevance_expr.datum_meta_;
-  require(OB_SUCCESS == sort_ctdef.result_output_.push_back(&domain_expr)
+  require(OB_SUCCESS == sort_ctdef.result_output_.init(2)
+              && OB_SUCCESS == sort_ctdef.result_output_.push_back(&domain_expr)
               && OB_SUCCESS == sort_ctdef.result_output_.push_back(&relevance_expr),
           "build match child top output");
   require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
@@ -902,7 +907,9 @@ void test_match_child_shapes_and_sources()
   match_ctdef.children_cnt_ = 1;
   match_ctdef.inv_scan_domain_id_col_ = &canonical_domain_expr;
   match_ctdef.relevance_proj_col_ = &canonical_relevance_expr;
-  require(OB_SUCCESS == match_ctdef.children_domain_id_exprs_.push_back(&domain_expr)
+  require(OB_SUCCESS == match_ctdef.children_domain_id_exprs_.init(1)
+              && OB_SUCCESS == match_ctdef.children_relevance_exprs_.init(1)
+              && OB_SUCCESS == match_ctdef.children_domain_id_exprs_.push_back(&domain_expr)
               && OB_SUCCESS == match_ctdef.children_relevance_exprs_.push_back(&relevance_expr),
           "build aligned match expression arrays");
   require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_match_expr_arrays(match_ctdef),
@@ -948,7 +955,9 @@ void test_match_score_canonical_domain_projection()
   first_part.relevance_proj_col_ = &first_relevance;
   second_part.inv_scan_domain_id_col_ = &second_domain;
   second_part.relevance_proj_col_ = &second_relevance;
-  require(OB_SUCCESS == first_part.result_output_.push_back(&first_domain)
+  require(OB_SUCCESS == first_part.result_output_.init(2)
+              && OB_SUCCESS == second_part.result_output_.init(2)
+              && OB_SUCCESS == first_part.result_output_.push_back(&first_domain)
               && OB_SUCCESS == first_part.result_output_.push_back(&first_relevance)
               && OB_SUCCESS == second_part.result_output_.push_back(&second_domain)
               && OB_SUCCESS == second_part.result_output_.push_back(&second_relevance),
@@ -956,7 +965,8 @@ void test_match_score_canonical_domain_projection()
   sql::ObDASBaseCtDef *score_children[] = {&first_part, &second_part};
   score_ctdef.children_ = score_children;
   score_ctdef.children_cnt_ = 2;
-  require(OB_SUCCESS == score_ctdef.result_output_.push_back(&first_domain)
+  require(OB_SUCCESS == score_ctdef.result_output_.init(3)
+              && OB_SUCCESS == score_ctdef.result_output_.push_back(&first_domain)
               && OB_SUCCESS == score_ctdef.result_output_.push_back(&first_relevance)
               && OB_SUCCESS == score_ctdef.result_output_.push_back(&second_relevance),
           "build aggregate output with one canonical domain");

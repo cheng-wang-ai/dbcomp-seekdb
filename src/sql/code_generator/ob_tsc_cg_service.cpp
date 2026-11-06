@@ -4277,7 +4277,9 @@ int ObTscCgService::generate_functional_lookup_ctdef(const ObLogTableScan &op,
     tmp_func_lookup_ctdef->doc_id_lookup_cnt_ = any_sequence ? 1 : 0;
     tmp_func_lookup_ctdef->children_cnt_ = tmp_func_lookup_ctdef->main_lookup_cnt_
         + tmp_func_lookup_ctdef->func_lookup_cnt_ + tmp_func_lookup_ctdef->doc_id_lookup_cnt_;
-    if (OB_ISNULL(tmp_func_lookup_ctdef->children_
+    if (OB_FAIL(tmp_func_lookup_ctdef->func_domain_id_exprs_.init(
+            tmp_func_lookup_ctdef->func_lookup_cnt_))) {
+    } else if (OB_ISNULL(tmp_func_lookup_ctdef->children_
         = OB_NEW_ARRAY(ObDASBaseCtDef *, &ctdef_alloc, tmp_func_lookup_ctdef->children_cnt_))) {
       ret = OB_ALLOCATE_MEMORY_FAILED;
     } else {
@@ -4640,6 +4642,10 @@ int ObTscCgService::generate_match_ctdef(const ObLogTableScan &op,
         ObDASIREsMatchCtDef *es_match_ctdef = nullptr;
         if (OB_FAIL(ObDASTaskFactory::alloc_das_ctdef(DAS_OP_IR_ES_MATCH, ctdef_alloc, es_match_ctdef))) {
         } else if (OB_FAIL(es_match_ctdefs.push_back(es_match_ctdef))) {
+        } else if (OB_FAIL(es_match_ctdef->children_domain_id_exprs_.init(
+                       ir_scan_ctdefs_idx.count()))) {
+        } else if (OB_FAIL(es_match_ctdef->children_relevance_exprs_.init(
+                       ir_scan_ctdefs_idx.count()))) {
         } else if (OB_ISNULL(es_match_ctdef->children_
             = OB_NEW_ARRAY(ObDASBaseCtDef *, &ctdef_alloc, ir_scan_ctdefs_idx.count()))) {
           ret = OB_ALLOCATE_MEMORY_FAILED;
