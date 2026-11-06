@@ -75,3 +75,11 @@ product selector. No live direct result is claimed yet. Each probe
 has a 600-second external cap, in addition to per-command timeouts. Timeout or
 any nonzero result fails the diagnostic; the owned server is disposed by the
 existing lifecycle cleanup. Default runs are unchanged.
+
+The same opt-in also runs `functional_match_calibration_probe.py` last, as an
+inline-index legacy control in both expected modes. It checks ordinary dual
+MATCH with either main index and ES single/dual-field score composition. Its
+540-second main budget plus at most 30-second cleanup fit inside the external
+600-second cap. Unsupported syntax/plans remain coverage boundaries; failures
+propagate. These source-derived SQL cases have not yet passed a live engine.
+See `FUNCTIONAL_MATCH_CALIBRATION.md` for the exact scope and evidence limits.

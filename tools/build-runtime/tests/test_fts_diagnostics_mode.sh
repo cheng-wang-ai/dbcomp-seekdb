@@ -75,6 +75,17 @@ if os.environ.get("FAIL_DIRECT_PROBE") == kind:
     raise SystemExit(9)
 PY
 done
+cat > "$helper/fts-direct-pk-sql/functional_match_calibration_probe.py" <<'PY'
+import json, os, pathlib, sys
+with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-order", "a") as f:
+    f.write("functional-calibration\n")
+assert sys.argv[sys.argv.index("--expected-mode") + 1] == "legacy"
+assert sys.argv[sys.argv.index("--overall-timeout") + 1] == "540"
+out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
+if os.environ.get("FAIL_DIRECT_PROBE") == "calibration":
+    raise SystemExit(9)
+PY
 : > "$repo/deps/3rd/u01/obclient/bin/obclient"
 : > "$repo/deps/3rd/u01/obclient/bin/mysqltest"
 chmod +x "$repo/build_release/src/observer/seekdb" \
@@ -92,7 +103,7 @@ run_fixture normal
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 1
 test "$(cat "$tmp/runner/probe-order")" = $'benchmark\ncorrectness'
 for expected_mode in legacy direct; do
-for failure in none correctness build like copy; do
+for failure in none correctness build like copy calibration; do
   rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
   set +e
   RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
@@ -105,7 +116,8 @@ for failure in none correctness build like copy; do
   expected=$'benchmark\ncorrectness\ndirect-correctness'
   if [[ "$failure" != "correctness" ]]; then expected+=$'\ndirect-build'; fi
   if [[ "$failure" != "correctness" && "$failure" != "build" ]]; then expected+=$'\ndirect-like'; fi
-  if [[ "$failure" == "none" || "$failure" == "copy" ]]; then expected+=$'\ndirect-copy'; fi
+  if [[ "$failure" == "none" || "$failure" == "copy" || "$failure" == "calibration" ]]; then expected+=$'\ndirect-copy'; fi
+  if [[ "$failure" == "none" || "$failure" == "calibration" ]]; then expected+=$'\nfunctional-calibration'; fi
   test "$(cat "$tmp/runner/probe-order")" = "$expected"
   test "$(tail -1 "$tmp/runner/lifecycle")" = destroy
   if [[ "$failure" == "none" ]]; then
@@ -113,6 +125,7 @@ for failure in none correctness build like copy; do
     test -s "$tmp/output-direct-none/fts-direct-pk-build.json"
     test -s "$tmp/output-direct-none/fts-direct-pk-like.json"
     test -s "$tmp/output-direct-none/fts-direct-pk-copy.json"
+    test -s "$tmp/output-direct-none/fts-functional-match-calibration.json"
   else
     test "$status" -eq 9
   fi

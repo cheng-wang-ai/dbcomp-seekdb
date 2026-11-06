@@ -920,6 +920,13 @@ PY
             --expected-mode "$fts_direct_pk_expected_mode" --copy-mode fork --timeout 120 --task-timeout 60 \
             --output "$output_dir/fts-direct-pk-copy.json" \
             > "$output_dir/fts-direct-pk-copy.log" 2>&1
+        # Inline indexes remain a legacy control even when native probes are enabled.
+        timeout --kill-after=15s 600s \
+          python3 "$script_dir/fts-direct-pk-sql/functional_match_calibration_probe.py" \
+            --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+            --expected-mode legacy --timeout 120 --overall-timeout 540 \
+            --output "$output_dir/fts-functional-match-calibration.json" \
+            > "$output_dir/fts-functional-match-calibration.log" 2>&1
       fi
       if [[ "$check_fts_aux_reuse" == "1" ]]; then
         python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_probe.py" \
