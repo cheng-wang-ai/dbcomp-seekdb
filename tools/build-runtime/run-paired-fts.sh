@@ -238,14 +238,11 @@ if (( available_bytes <= required_bytes )); then
 fi
 
 mkdir -p "$output_dir/base-before" "$saved_base_dir"
-# The workflow's earlier run remains a preflight. Measured A/B/A phases all
-# use the same destroy/verify/cache-normalize/fresh-instance preparation.
-run_fresh_fts "base-before" "$binary" "$output_dir/base-before"
-record_binary "base-before" "$binary" "$source_ref" "$output_dir/base-before"
+record_binary "source-build" "$binary" "$source_ref" "$output_dir/source-build"
 install -m 0755 "$binary" "$saved_base_binary"
 record_binary "saved-base" "$saved_base_binary" "$source_ref" "$output_dir/saved-base"
 verify_stopped
-record_resources "base-before-complete"
+record_resources "source-elf-saved"
 
 git -C "$repo_root" checkout --detach "$candidate_ref"
 test "$(git -C "$repo_root" rev-parse HEAD)" = "$candidate_ref"
@@ -264,12 +261,35 @@ if (( build_status != 0 )); then
 fi
 record_binary "candidate" "$binary" "$candidate_ref" "$candidate_dir"
 candidate_sha256="$(awk '{print $1}' "$candidate_dir/binary.sha256")"
+record_resources "candidate-build-complete"
+
+# The workflow's earlier run remains a preflight. Build the candidate before
+# starting any measured phase, then keep the original fresh-instance A/B/A.
+git -C "$repo_root" checkout --detach "$source_ref"
+test "$(git -C "$repo_root" rev-parse HEAD)" = "$source_ref"
+record_binary "base-before" "$saved_base_binary" "$source_ref" "$output_dir/base-before"
+run_fresh_fts "base-before" "$saved_base_binary" "$output_dir/base-before"
+python3 "$comparator" --strategy "$candidate_strategy" \
+  --baseline-correctness \
+  "$base_before_dir/fts-correctness.json" \
+  "$output_dir/base-before/fts-correctness.json" \
+  --output "$output_dir/baseline-calibration-before-candidate.json"
+
+git -C "$repo_root" checkout --detach "$candidate_ref"
+test "$(git -C "$repo_root" rev-parse HEAD)" = "$candidate_ref"
+record_binary "candidate" "$binary" "$candidate_ref" "$candidate_dir"
 run_fresh_fts "candidate" "$binary" "$candidate_dir"
 
 git -C "$repo_root" checkout --detach "$source_ref"
 test "$(git -C "$repo_root" rev-parse HEAD)" = "$source_ref"
 record_binary "base-after" "$saved_base_binary" "$source_ref" "$base_after_dir"
 run_fresh_fts "base-after" "$saved_base_binary" "$base_after_dir"
+python3 "$comparator" --strategy "$candidate_strategy" \
+  --baseline-correctness \
+  "$base_before_dir/fts-correctness.json" \
+  "$output_dir/base-before/fts-correctness.json" \
+  "$base_after_dir/fts-correctness.json" \
+  --output "$output_dir/baseline-calibration-final.json"
 
 python3 "$comparator" \
   --strategy "$candidate_strategy" \

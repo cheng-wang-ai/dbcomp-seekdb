@@ -7,7 +7,7 @@ paired="$script_dir/run-paired-fts.sh"
 comparator="$script_dir/compare-paired-fts.py"
 grep -Fq -- '--output "$output_dir/fts-correctness.json" --timeout 180 --extended' \
   "$script_dir/run-seekdb-diagnostics.sh"
-fixture_root="$(mktemp -d /tmp/paired-fts-fixture.XXXXXX)"
+fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/paired-fts-fixture.XXXXXX")"
 trap 'rm -rf "$fixture_root"' EXIT
 repo="$fixture_root/repo"
 fake_bin="$fixture_root/bin"
@@ -55,12 +55,21 @@ cat > "$repo/build.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 head="$(git rev-parse HEAD)"
+if [[ -n "${PAIRED_FIXTURE_EVENT_TRACE:-}" ]]; then
+  printf 'build-start:%s\n' "$head" >> "$PAIRED_FIXTURE_EVENT_TRACE"
+fi
+if [[ "${PAIRED_FIXTURE_FAIL_BUILD:-0}" == 1 ]]; then
+  exit 42
+fi
 mkdir -p build_release/src/observer
 cat > build_release/src/observer/seekdb <<SCRIPT
 #!/usr/bin/env bash
 echo "fixture seekdb revision $head"
 SCRIPT
 chmod +x build_release/src/observer/seekdb
+if [[ -n "${PAIRED_FIXTURE_EVENT_TRACE:-}" ]]; then
+  printf 'build-complete:%s\n' "$head" >> "$PAIRED_FIXTURE_EVENT_TRACE"
+fi
 EOF
 chmod +x "$repo/build.sh"
 cat > "$repo/.github/script/seekdb/sdb.py" <<'EOF'
@@ -199,6 +208,9 @@ mkdir -p "$destination"
 if [[ -n "${PAIRED_FIXTURE_TRACE:-}" ]]; then
   printf '%s\n' "$FTS_CORRECTNESS_LABEL" >> "$PAIRED_FIXTURE_TRACE"
 fi
+if [[ -n "${PAIRED_FIXTURE_EVENT_TRACE:-}" ]]; then
+  printf 'run:%s\n' "$FTS_CORRECTNESS_LABEL" >> "$PAIRED_FIXTURE_EVENT_TRACE"
+fi
 if [[ "${FTS_CORRECTNESS_LABEL:-}" == candidate ]]; then
   value=8
 else
@@ -277,6 +289,11 @@ cat > "$destination/fts-correctness.json" <<JSON
     "initial": {"database": {"ok": true, "rows": [["1", "1.0"]]}},
     "post_update": {"database": {"ok": true, "rows": [["6", "1.2"]]}},
     "post_delete": {"repeated": {"ok": true, "rows": [["3", "0.7"]]}}
+  },
+  "fts_stability": {
+    "initial": {"passed": true, "expected_row_count": 6, "actual_row_count": 6, "score_tolerance": 0.000001, "synchronization": {"analyze": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": []}, "plan_cache_flush": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": []}, "row_count": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": [["6"]]}}, "queries": {"database": {"passed": true, "first": {"ok": true, "rows": [["1", "1.0"]]}, "repeat": {"ok": true, "rows": [["1", "1.0"]]}}}},
+    "post_update": {"passed": true, "expected_row_count": 6, "actual_row_count": 6, "score_tolerance": 0.000001, "synchronization": {"analyze": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": []}, "plan_cache_flush": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": []}, "row_count": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": [["6"]]}}, "queries": {"database": {"passed": true, "first": {"ok": true, "rows": [["6", "1.2"]]}, "repeat": {"ok": true, "rows": [["6", "1.2"]]}}}},
+    "post_delete": {"passed": true, "expected_row_count": 5, "actual_row_count": 5, "score_tolerance": 0.000001, "synchronization": {"analyze": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": []}, "plan_cache_flush": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": []}, "row_count": {"ok": true, "returncode": 0, "error_code": null, "raw_rows": [["5"]]}}, "queries": {"repeated": {"passed": true, "first": {"ok": true, "rows": [["3", "0.7"]]}, "repeat": {"ok": true, "rows": [["3", "0.7"]]}}}}
   },
   "count_queries": {
     "initial": $count_stage,
@@ -366,11 +383,13 @@ run_valid_candidate() {
   local output="$fixture_root/$label-output"
   local github_output="$fixture_root/$label-github-output.txt"
   local runtime_trace="$fixture_root/$label-runtime-trace.txt"
+  local event_trace="$fixture_root/$label-event-trace.txt"
   git -C "$repo" switch -q --detach "$source_ref"
   (cd "$repo" && bash build.sh)
   PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
     GITHUB_OUTPUT="$github_output" \
     PAIRED_FIXTURE_TRACE="$runtime_trace" \
+    PAIRED_FIXTURE_EVENT_TRACE="$event_trace" \
     PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
     bash "$paired" "$repo" "$source_ref" "$candidate" "$base_before" "$output"
 
@@ -384,6 +403,19 @@ assert pathlib.Path(sys.argv[1]).read_text().splitlines() == [
     "base-before", "candidate", "base-after",
 ], "all three comparison phases must use the same fresh-runtime path"
 PY
+  python3 - "$event_trace" "$candidate" <<'PY'
+import pathlib
+import sys
+
+events = pathlib.Path(sys.argv[1]).read_text().splitlines()
+assert events == [
+    "build-start:" + sys.argv[2],
+    "build-complete:" + sys.argv[2],
+    "run:base-before",
+    "run:candidate",
+    "run:base-after",
+], "candidate build must finish before every measured comparison phase"
+PY
   python3 - "$output/comparison.json" <<'PY'
 import json
 import sys
@@ -393,7 +425,97 @@ assert result["valid"] is True
 assert result["accepted"] is True
 assert result["correctness"]["passed"] is True
 PY
+  python3 - "$output/baseline-calibration-before-candidate.json" \
+    "$output/baseline-calibration-final.json" <<'PY'
+import json
+import pathlib
+import sys
+
+first = json.loads(pathlib.Path(sys.argv[1]).read_text())
+final = json.loads(pathlib.Path(sys.argv[2]).read_text())
+assert first["valid"] is True and first["probe_count"] == 2
+assert final["valid"] is True and final["probe_count"] == 3
+assert first["timing_included"] is False and final["timing_included"] is False
+PY
   test "$(git -C "$repo" rev-parse HEAD)" = "$candidate"
+}
+
+expect_preflight_drift_without_candidate_measurement() {
+  local candidate="$1" label="$2"
+  local drifted_preflight="$fixture_root/$label-preflight"
+  local output="$fixture_root/$label-output"
+  local runtime_trace="$fixture_root/$label-runtime-trace.txt"
+  local event_trace="$fixture_root/$label-event-trace.txt"
+  cp -a "$base_before" "$drifted_preflight"
+  python3 - "$drifted_preflight/fts-correctness.json" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+probe = json.loads(path.read_text())
+probe["fts"]["initial"]["database"]["rows"][0][1] = "1.1"
+query = probe["fts_stability"]["initial"]["queries"]["database"]
+query["first"]["rows"][0][1] = "1.1"
+query["repeat"]["rows"][0][1] = "1.1"
+path.write_text(json.dumps(probe))
+PY
+  git -C "$repo" switch -q --detach "$source_ref"
+  (cd "$repo" && bash build.sh)
+  set +e
+  PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
+    PAIRED_FIXTURE_TRACE="$runtime_trace" \
+    PAIRED_FIXTURE_EVENT_TRACE="$event_trace" \
+    PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
+    bash "$paired" "$repo" "$source_ref" "$candidate" "$drifted_preflight" "$output" \
+      > "$fixture_root/$label.log" 2>&1
+  local status=$?
+  set -e
+  test "$status" -eq 2
+  test "$(cat "$runtime_trace")" = "base-before"
+  python3 - "$event_trace" "$candidate" <<'PY'
+import pathlib
+import sys
+
+assert pathlib.Path(sys.argv[1]).read_text().splitlines() == [
+    "build-start:" + sys.argv[2],
+    "build-complete:" + sys.argv[2],
+    "run:base-before",
+]
+PY
+  test ! -e "$output/candidate-ready"
+  python3 - "$output/baseline-calibration-before-candidate.json" <<'PY'
+import json
+import pathlib
+import sys
+
+result = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert result["valid"] is False
+assert "baseline_oracle_unstable" in result["errors"][0]
+PY
+}
+
+expect_build_failure_without_measurement() {
+  local candidate="$1" label="$2"
+  local output="$fixture_root/$label-output"
+  local runtime_trace="$fixture_root/$label-runtime-trace.txt"
+  local event_trace="$fixture_root/$label-event-trace.txt"
+  git -C "$repo" switch -q --detach "$source_ref"
+  (cd "$repo" && bash build.sh)
+  set +e
+  PATH="$fake_bin:$PATH" RUNNER_TEMP="$runner_temp" \
+    PAIRED_FIXTURE_FAIL_BUILD=1 \
+    PAIRED_FIXTURE_TRACE="$runtime_trace" \
+    PAIRED_FIXTURE_EVENT_TRACE="$event_trace" \
+    PAIRED_RUNTIME_HELPER="$runtime_helper" PAIRED_COMPARATOR="$comparator" \
+    bash "$paired" "$repo" "$source_ref" "$candidate" "$base_before" "$output" \
+      > "$fixture_root/$label.log" 2>&1
+  local status=$?
+  set -e
+  test "$status" -eq 42
+  test ! -e "$runtime_trace"
+  test "$(cat "$event_trace")" = "build-start:$candidate"
+  grep -q 'candidate incremental build failed with status 42' "$fixture_root/$label.log"
 }
 
 expect_rejected "$old_candidate_ref" old-candidate \
@@ -410,6 +532,8 @@ expect_rejected "$cardinality_count_limit_candidate_ref" cardinality-count-limit
   'cardinality_count_limit requires source 152d76954b8c3e2f35a9987c37c2d2327d52ab42'
 grep -q '^candidate_strategy=cardinality_count_limit$' \
   "$fixture_root/cardinality-count-limit-wrong-source.log"
+expect_build_failure_without_measurement "$candidate_ref" candidate-build-failure
+expect_preflight_drift_without_candidate_measurement "$candidate_ref" preflight-rank-drift
 run_valid_candidate "$candidate_ref" encoded-sort encoded_sort
 run_valid_candidate "$byte_equal_candidate_ref" byte-equal byte_equal
 run_valid_candidate "$charset_handler_cache_candidate_ref" charset-handler-cache charset_handler_cache

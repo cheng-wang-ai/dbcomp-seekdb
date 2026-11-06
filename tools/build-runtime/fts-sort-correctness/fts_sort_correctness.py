@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -25,6 +26,7 @@ DB_PREFIX = "fts_sort_probe_"
 DB_RE = re.compile(r"^fts_sort_probe_[0-9a-f]{16}$")
 # Do not include "newsort": EXPLAIN may echo the hint text, which is not proof.
 PLAN_MARKERS = ("encode_sortkey", "encoded sort")
+PROBE_SCORE_TOLERANCE = 1e-6
 
 
 def sql_hex(value: str) -> str:
@@ -343,6 +345,75 @@ def fts_query(client: Client, db: str, term: str,
         "USING utf8mb4)) ORDER BY %s DESC,id ASC" % (term_hex, db, term_hex, score_expr)
     )
     return comparable_outcome(client.run(sql, check=False))
+
+
+def scored_outcomes_are_stable(first: dict[str, Any],
+                               repeat: dict[str, Any]) -> bool:
+    if first.get("ok") is not True or repeat.get("ok") is not True:
+        return False
+    first_rows, repeat_rows = first.get("rows"), repeat.get("rows")
+    if not isinstance(first_rows, list) or not isinstance(repeat_rows, list) \
+            or len(first_rows) != len(repeat_rows):
+        return False
+    for first_row, repeat_row in zip(first_rows, repeat_rows):
+        if not isinstance(first_row, list) or not isinstance(repeat_row, list) \
+                or len(first_row) != 2 or len(repeat_row) != 2 \
+                or first_row[0] != repeat_row[0]:
+            return False
+        try:
+            first_score = float(first_row[1])
+            repeat_score = float(repeat_row[1])
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(first_score) or not math.isfinite(repeat_score) \
+                or not math.isclose(first_score, repeat_score,
+                                    rel_tol=PROBE_SCORE_TOLERANCE,
+                                    abs_tol=PROBE_SCORE_TOLERANCE):
+            return False
+    return True
+
+
+def scored_stage(client: Client, db: str,
+                 queries: Iterable[tuple[str, str, bool]],
+                 expected_row_count: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    synchronization = {
+        "analyze": count_outcome(client.run(
+            f"ANALYZE TABLE `{db}`.docs", check=False)),
+        "plan_cache_flush": count_outcome(client.run(
+            "ALTER SYSTEM FLUSH PLAN CACHE", check=False)),
+        "row_count": count_outcome(client.run(
+            f"SELECT COUNT(*) FROM `{db}`.docs", check=False)),
+    }
+    actual_row_count = None
+    count_rows = synchronization["row_count"]["raw_rows"]
+    try:
+        if len(count_rows) == 1 and len(count_rows[0]) == 1:
+            actual_row_count = int(count_rows[0][0])
+    except (TypeError, ValueError):
+        actual_row_count = None
+
+    results: dict[str, Any] = {}
+    query_evidence: dict[str, Any] = {}
+    for name, term, boolean_mode in queries:
+        first = fts_query(client, db, term, boolean_mode=boolean_mode)
+        repeat = fts_query(client, db, term, boolean_mode=boolean_mode)
+        stable = scored_outcomes_are_stable(first, repeat)
+        results[name] = first
+        query_evidence[name] = {
+            "passed": stable, "first": first, "repeat": repeat,
+        }
+    synchronized = all(item["ok"] for item in synchronization.values()) \
+        and actual_row_count == expected_row_count
+    evidence = {
+        "passed": synchronized and all(
+            item["passed"] for item in query_evidence.values()),
+        "expected_row_count": expected_row_count,
+        "actual_row_count": actual_row_count,
+        "score_tolerance": PROBE_SCORE_TOLERANCE,
+        "synchronization": synchronization,
+        "queries": query_evidence,
+    }
+    return results, evidence
 
 
 COUNT_QUERY_NAMES = (
@@ -750,25 +821,29 @@ def fts_probe(client: Client, db: str) -> dict[str, Any]:
     client.run(
         f"INSERT INTO `{db}`.count_cutoffs VALUES "
         "(1,0.10),(2,0.20),(3,0.30),(4,0.40),(5,0.50),(6,0.60),(7,0.70),(8,0.80)")
-    stages: dict[str, Any] = {
-        "initial": {term: fts_query(client, db, term)
-                    for term in ("database", "全文索引", "repeated", "café")}
-    }
-    stages["initial"]["boolean_database"] = fts_query(
-        client, db, "+database", boolean_mode=True)
+    initial_queries = tuple(
+        (term, term, False) for term in ("database", "全文索引", "repeated", "café")
+    ) + (("boolean_database", "+database", True),)
+    stages: dict[str, Any] = {}
+    stability: dict[str, Any] = {}
+    stages["initial"], stability["initial"] = scored_stage(
+        client, db, initial_queries, 6)
     count_stages = {"initial": count_stage(client, db)}
     long_tokenization = long_query_tokenization(client)
     count_explains = count_explain_matrix(client, db)
     partitioned = partitioned_count_probe(client, db)
     client.run(f"UPDATE `{db}`.docs SET body='database updated search' WHERE id=6")
-    stages["post_update"] = {term: fts_query(client, db, term)
-                             for term in ("database", "unrelated")}
+    stages["post_update"], stability["post_update"] = scored_stage(
+        client, db,
+        tuple((term, term, False) for term in ("database", "unrelated")), 6)
     count_stages["post_update"] = count_stage(client, db)
     client.run(f"DELETE FROM `{db}`.docs WHERE id=4")
-    stages["post_delete"] = {term: fts_query(client, db, term)
-                             for term in ("database", "repeated")}
+    stages["post_delete"], stability["post_delete"] = scored_stage(
+        client, db,
+        tuple((term, term, False) for term in ("database", "repeated")), 5)
     count_stages["post_delete"] = count_stage(client, db)
-    return {"scored_queries": stages, "count_queries": count_stages,
+    return {"scored_queries": stages, "scored_query_stability": stability,
+            "count_queries": count_stages,
             "count_explain": count_explains, "partitioned_count": partitioned,
             "long_query_tokenization": long_tokenization}
 
@@ -1146,6 +1221,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         report["invalid_utf8"] = invalid_utf8_probe(client)
         fts_report = fts_probe(client, db)
         report["fts"] = fts_report["scored_queries"]
+        report["fts_stability"] = fts_report["scored_query_stability"]
         report["count_queries"] = fts_report["count_queries"]
         report["count_explain"] = fts_report["count_explain"]
         report["partitioned_count"] = fts_report["partitioned_count"]
@@ -1187,6 +1263,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         invalid_ok = report["invalid_utf8"]["equal"]
         fts_ok = all(result["ok"] for stage in report["fts"].values()
                      for result in stage.values())
+        fts_stability_ok = set(report["fts_stability"]) == {
+            "initial", "post_update", "post_delete"} and all(
+                stage.get("passed") is True
+                for stage in report["fts_stability"].values())
         counts_ok = positive_counts_are_valid(report["count_queries"])
         long_tokenization = report["long_query_tokenization"]
         long_tokenization_ok = long_tokenization.get("ok") is True \
@@ -1214,6 +1294,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         else:
             report["coverage"].append("partitioned_fts_count")
         report["status"] = "passed" if ordering_ok and invalid_ok and fts_ok \
+            and fts_stability_ok \
             and counts_ok and long_tokenization_ok and explain_ok \
             and partition_ok and extended_ok else "failed"
         exit_code = 0 if report["status"] == "passed" else 2

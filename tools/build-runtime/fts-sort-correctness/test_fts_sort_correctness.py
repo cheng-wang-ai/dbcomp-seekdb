@@ -31,6 +31,21 @@ class RecordingClient:
         return {"ok": True, "returncode": 0, "rows": []}
 
 
+class StageClient(RecordingClient):
+    def __init__(self, row_count=6, failed_sql=None):
+        super().__init__()
+        self.row_count = row_count
+        self.failed_sql = failed_sql
+
+    def run(self, sql, check=True):
+        self.sql.append(sql)
+        if self.failed_sql and self.failed_sql in sql:
+            return {"ok": False, "returncode": 1, "rows": [],
+                    "error": {"code": 4000}}
+        rows = [[str(self.row_count)]] if sql.startswith("SELECT COUNT(*)") else []
+        return {"ok": True, "returncode": 0, "rows": rows}
+
+
 class RunningChild:
     def __init__(self):
         self.terminated = False
@@ -187,6 +202,62 @@ class ProbeTests(unittest.TestCase):
         sql = probe.count_argument_sql("safe")
         self.assertTrue(sql.startswith("SELECT COUNT(1) FROM `safe`.`docs` WHERE MATCH(body)"))
         self.assertNotIn("COUNT(*)", sql)
+
+    def test_scored_stage_synchronizes_counts_and_repeats_each_query(self):
+        client = StageClient(row_count=6)
+        stable = {"ok": True, "rows": [["1", "1.0"], ["2", "0.5"]]}
+        with mock.patch.object(probe, "fts_query", side_effect=[stable, stable] * 2) \
+                as query:
+            results, evidence = probe.scored_stage(
+                client, "safe", (("database", "database", False),
+                                 ("boolean_database", "+database", True)), 6)
+        self.assertEqual(query.call_count, 4)
+        self.assertEqual(list(results), ["database", "boolean_database"])
+        self.assertTrue(evidence["passed"])
+        self.assertEqual(evidence["actual_row_count"], 6)
+        self.assertEqual(client.sql, [
+            "ANALYZE TABLE `safe`.docs",
+            "ALTER SYSTEM FLUSH PLAN CACHE",
+            "SELECT COUNT(*) FROM `safe`.docs",
+        ])
+        self.assertTrue(all(item["passed"] for item in evidence["queries"].values()))
+
+    def test_scored_stage_fails_closed_on_count_or_repeat_drift(self):
+        first = {"ok": True, "rows": [["1", "1.0"]]}
+        changed = {"ok": True, "rows": [["1", "1.00001"]]}
+        with mock.patch.object(probe, "fts_query", side_effect=[first, changed]):
+            _, evidence = probe.scored_stage(
+                StageClient(row_count=5), "safe",
+                (("database", "database", False),), 6)
+        self.assertFalse(evidence["passed"])
+        self.assertEqual(evidence["actual_row_count"], 5)
+        self.assertFalse(evidence["queries"]["database"]["passed"])
+
+    def test_scored_stage_fails_closed_when_plan_flush_fails(self):
+        stable = {"ok": True, "rows": [["1", "1.0"]]}
+        with mock.patch.object(probe, "fts_query", side_effect=[stable, stable]):
+            _, evidence = probe.scored_stage(
+                StageClient(failed_sql="FLUSH PLAN CACHE"), "safe",
+                (("database", "database", False),), 6)
+        self.assertFalse(evidence["passed"])
+        self.assertFalse(evidence["synchronization"]["plan_cache_flush"]["ok"])
+
+    def test_fts_probe_requires_initial_update_delete_counts_6_6_5(self):
+        client = RecordingClient()
+        evidence = {"passed": True}
+        with mock.patch.object(probe, "scored_stage",
+                               side_effect=[({}, evidence), ({}, evidence), ({}, evidence)]) \
+                as scored, \
+             mock.patch.object(probe, "count_stage", return_value={}), \
+             mock.patch.object(probe, "long_query_tokenization", return_value={}), \
+             mock.patch.object(probe, "count_explain_matrix", return_value={}), \
+             mock.patch.object(probe, "partitioned_count_probe", return_value={}):
+            result = probe.fts_probe(client, "safe")
+        self.assertEqual([call.args[3] for call in scored.call_args_list], [6, 6, 5])
+        self.assertIn("UPDATE `safe`.docs", "\n".join(client.sql))
+        self.assertIn("DELETE FROM `safe`.docs", "\n".join(client.sql))
+        self.assertEqual(set(result["scored_query_stability"]),
+                         {"initial", "post_update", "post_delete"})
 
     def test_prepared_count_reuses_one_connection_for_two_terms(self):
         client = RecordingClient()
@@ -436,6 +507,7 @@ class ProbeTests(unittest.TestCase):
         ordering = {"equal": True, "passed": True}
         fts = {
             "scored_queries": {"initial": {"term": {"ok": True}}},
+            "scored_query_stability": {},
             "count_queries": {}, "count_explain": {},
             "partitioned_count": {"supported": False,
                                   "boundary": "explicit_error_1235_not_supported"},

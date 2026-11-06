@@ -115,6 +115,34 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
         "tokens": [{"token{:03d}".format(index): 1} for index in range(257)],
         "doc_len": 257,
     }
+    fts = {
+        "initial": {"database": outcome([["1", score], ["2", "0.5"]])},
+        "post_update": {"database": outcome([["6", "1.2"]])},
+        "post_delete": {"repeated": outcome([["3", "0.7"]])},
+    }
+    fts_stability = {}
+    for stage, queries in fts.items():
+        expected_count = 5 if stage == "post_delete" else 6
+        fts_stability[stage] = {
+            "passed": True,
+            "expected_row_count": expected_count,
+            "actual_row_count": expected_count,
+            "score_tolerance": 1e-6,
+            "synchronization": {
+                "analyze": {"ok": True, "returncode": 0, "error_code": None,
+                            "raw_rows": []},
+                "plan_cache_flush": {"ok": True, "returncode": 0,
+                                     "error_code": None, "raw_rows": []},
+                "row_count": {"ok": True, "returncode": 0, "error_code": None,
+                              "raw_rows": [[str(expected_count)]]},
+            },
+            "queries": {
+                name: {"passed": True,
+                       "first": json.loads(json.dumps(value)),
+                       "repeat": json.loads(json.dumps(value))}
+                for name, value in queries.items()
+            },
+        }
     return {
         "schema_version": 2,
         "label": label,
@@ -139,11 +167,8 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
             "equal_values_binary": equal_paths(equal_values),
         },
         "invalid_utf8": {"false": invalid, "true": invalid, "equal": True},
-        "fts": {
-            "initial": {"database": outcome([["1", score], ["2", "0.5"]])},
-            "post_update": {"database": outcome([["6", "1.2"]])},
-            "post_delete": {"repeated": outcome([["3", "0.7"]])},
-        },
+        "fts": fts,
+        "fts_stability": fts_stability,
         "count_queries": count_queries,
         "long_query_tokenization": {
             "ok": True, "returncode": 0, "error_code": None,
@@ -188,15 +213,31 @@ def probe(label, score="1.0", spill_hash="a" * 64, mvcc_evidence=True):
 
 
 class ComparatorTest(unittest.TestCase):
+    def run_calibration(self, probes, strategy="encoded_sort"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = []
+            for index, content in enumerate(probes):
+                path = root / "baseline-{}.json".format(index)
+                path.write_text(json.dumps(content), encoding="utf-8")
+                paths.append(path)
+            output = root / "calibration.json"
+            command = [sys.executable, str(SCRIPT), "--strategy", strategy,
+                       "--baseline-correctness", *(str(path) for path in paths),
+                       "--output", str(output)]
+            result = subprocess.run(command, text=True, capture_output=True, check=False)
+            return result, json.loads(output.read_text(encoding="utf-8"))
+
     def run_comparator(self, *, candidate_report=None, base_before_probe=None,
                        candidate_probe=None, base_after_probe=None,
+                       base_after_report=None,
                        strategy="encoded_sort"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             reports = {
                 "base-before": report(),
                 "candidate": candidate_report or report(candidate=True),
-                "base-after": report(),
+                "base-after": base_after_report or report(),
             }
             probes = {
                 "base-before": base_before_probe or probe("base-before"),
@@ -615,10 +656,99 @@ class ComparatorTest(unittest.TestCase):
     def test_rejects_probe_hit_mismatch(self):
         changed = probe("candidate")
         changed["fts"]["post_delete"]["repeated"]["rows"][0][0] = "4"
+        changed["fts_stability"]["post_delete"]["queries"]["repeated"] \
+            ["first"]["rows"][0][0] = "4"
+        changed["fts_stability"]["post_delete"]["queries"]["repeated"] \
+            ["repeat"]["rows"][0][0] = "4"
         result, comparison = self.run_comparator(candidate_probe=changed)
         self.assertEqual(result.returncode, 2)
         self.assertFalse(comparison["valid"])
         self.assertIn("FTS/post_delete hit IDs mismatch", comparison["errors"][0])
+
+    def test_rejects_unstable_repeated_scored_query(self):
+        changed = probe("candidate")
+        changed["fts_stability"]["initial"]["queries"]["database"] \
+            ["repeat"]["rows"][0][1] = "1.00001"
+        changed["fts_stability"]["initial"]["queries"]["database"]["passed"] = False
+        changed["fts_stability"]["initial"]["passed"] = False
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("scored-query stability failed", comparison["errors"][0])
+
+    def test_rejects_wrong_actual_stage_count(self):
+        changed = probe("candidate")
+        stage = changed["fts_stability"]["post_delete"]
+        stage["actual_row_count"] = 6
+        stage["synchronization"]["row_count"]["raw_rows"] = [["6"]]
+        stage["passed"] = False
+        result, comparison = self.run_comparator(candidate_probe=changed)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("actual COUNT is 6, expected 5", comparison["errors"][0])
+
+    def test_reports_baseline_oracle_instability_before_candidate_difference(self):
+        candidate = probe("candidate")
+        candidate["fts"]["post_delete"]["repeated"]["rows"][0][0] = "4"
+        candidate["fts_stability"]["post_delete"]["queries"]["repeated"] \
+            ["first"]["rows"][0][0] = "4"
+        candidate["fts_stability"]["post_delete"]["queries"]["repeated"] \
+            ["repeat"]["rows"][0][0] = "4"
+        after = probe("base-after")
+        after["fts"]["initial"]["database"]["rows"][0][1] = "1.1"
+        after["fts_stability"]["initial"]["queries"]["database"] \
+            ["first"]["rows"][0][1] = "1.1"
+        after["fts_stability"]["initial"]["queries"]["database"] \
+            ["repeat"]["rows"][0][1] = "1.1"
+        result, comparison = self.run_comparator(
+            candidate_probe=candidate, base_after_probe=after)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("baseline_oracle_unstable", comparison["errors"][0])
+        self.assertIn("base_after", comparison["errors"][0])
+
+    def test_baseline_calibration_accepts_two_then_three_probes_without_timing(self):
+        preflight = probe("base-before")
+        a1 = probe("base-before")
+        a2 = probe("base-after")
+        for probes in ((preflight, a1), (preflight, a1, a2)):
+            with self.subTest(probe_count=len(probes)):
+                result, calibration = self.run_calibration(probes)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(calibration["valid"])
+                self.assertEqual(calibration["probe_count"], len(probes))
+                self.assertFalse(calibration["timing_included"])
+
+    def test_baseline_calibration_rejects_preflight_rank_drift(self):
+        preflight = probe("base-before", score="1.1")
+        a1 = probe("base-before")
+        a2 = probe("base-after")
+        result, calibration = self.run_calibration((preflight, a1, a2))
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(calibration["valid"])
+        self.assertIn("baseline_oracle_unstable", calibration["errors"][0])
+
+    def test_baseline_calibration_rejects_missing_preflight_stability(self):
+        preflight = probe("base-before")
+        preflight.pop("fts_stability")
+        result, calibration = self.run_calibration(
+            (preflight, probe("base-before")))
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(calibration["valid"])
+        self.assertIn("baseline_oracle_unstable", calibration["errors"][0])
+
+    def test_malformed_candidate_does_not_mask_baseline_oracle_instability(self):
+        candidate = probe("candidate")
+        candidate["status"] = "failed"
+        candidate.pop("fts")
+        after = probe("base-after")
+        after["fts"]["initial"]["database"]["rows"][0][1] = "1.1"
+        after["fts_stability"]["initial"]["queries"]["database"] \
+            ["first"]["rows"][0][1] = "1.1"
+        after["fts_stability"]["initial"]["queries"]["database"] \
+            ["repeat"]["rows"][0][1] = "1.1"
+        result, comparison = self.run_comparator(
+            candidate_probe=candidate, base_after_probe=after)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("baseline_oracle_unstable", comparison["errors"][0])
+        self.assertNotIn("candidate", comparison["errors"][0])
 
     def test_rejects_nonfinite_benchmark_metric(self):
         result, comparison = self.run_comparator(candidate_report=report(nonfinite=True))
@@ -643,6 +773,17 @@ class ComparatorTest(unittest.TestCase):
         self.assertFalse(comparison["material_regression_gate"]["passed"])
         self.assertTrue(comparison["material_regressions_over_5_percent"])
         self.assertEqual(comparison["gate_policy"]["valid_but_unaccepted_exit"], 1)
+
+    def test_unstable_timing_baseline_has_explicit_oracle_reason(self):
+        result, comparison = self.run_comparator(
+            base_after_report=report(candidate=True))
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(comparison["valid"])
+        self.assertFalse(comparison["accepted"])
+        self.assertFalse(comparison["stability"]["passed"])
+        self.assertEqual(comparison["stability"]["reason"],
+                         "baseline_oracle_unstable")
+        self.assertIn("baseline_oracle_unstable", comparison["rejection_reasons"])
 
 
 if __name__ == "__main__":

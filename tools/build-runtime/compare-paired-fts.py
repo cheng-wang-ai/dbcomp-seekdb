@@ -2,6 +2,7 @@
 """Compare same-runner base/candidate/base FTS benchmark reports."""
 
 import argparse
+import copy
 import json
 import math
 import re
@@ -96,7 +97,7 @@ def load_report(path):
     return result
 
 
-def load_probe(path):
+def load_probe(path, name):
     with path.open(encoding="utf-8") as input_file:
         probe = json.load(input_file)
     if not isinstance(probe, dict):
@@ -106,6 +107,15 @@ def load_probe(path):
     if probe.get("extended") is not True:
         raise ValueError("correctness probe did not run extended QA: {}".format(path))
     if probe.get("status") != "passed":
+        stability = probe.get("fts_stability")
+        if isinstance(stability, dict) and any(
+            not isinstance(stage, dict) or stage.get("passed") is not True
+            for stage in stability.values()
+        ):
+            reason = "{} scored-query stability failed".format(name)
+            if name in {"base_before", "base_after"}:
+                reason = "baseline_oracle_unstable: " + reason
+            raise ValueError(reason)
         raise ValueError("correctness probe did not pass: {}".format(path))
     cleanup = probe.get("cleanup")
     if not isinstance(cleanup, dict) or cleanup.get("dropped") is not True:
@@ -212,6 +222,68 @@ def comparable_fts(probe, name):
         stage: comparable_queries(queries, name, "FTS/{}".format(stage))
         for stage, queries in fts.items()
     }
+
+
+def comparable_fts_stability(probe, normalized_fts, name):
+    stability = probe.get("fts_stability")
+    expected_counts = {"initial": 6, "post_update": 6, "post_delete": 5}
+    if not isinstance(stability, dict) or set(stability) != set(expected_counts):
+        raise ValueError("{} scored-query stability stages are incomplete".format(name))
+    normalized = {}
+    for stage, expected_count in expected_counts.items():
+        evidence = stability[stage]
+        if not isinstance(evidence, dict):
+            raise ValueError("{} scored-query stability is invalid for {}".format(
+                name, stage))
+        if evidence.get("score_tolerance") != PROBE_SCORE_TOLERANCE:
+            raise ValueError("{} {} scored-query tolerance is not {}".format(
+                name, stage, PROBE_SCORE_TOLERANCE))
+        actual_count = evidence.get("actual_row_count")
+        if evidence.get("expected_row_count") != expected_count \
+                or actual_count != expected_count:
+            raise ValueError("{} {} actual COUNT is {}, expected {}".format(
+                name, stage, actual_count, expected_count))
+        synchronization = evidence.get("synchronization")
+        expected_sync = {"analyze", "plan_cache_flush", "row_count"}
+        if not isinstance(synchronization, dict) \
+                or set(synchronization) != expected_sync:
+            raise ValueError("{} {} synchronization evidence is incomplete".format(
+                name, stage))
+        for operation, outcome in synchronization.items():
+            if not isinstance(outcome, dict) or outcome.get("ok") is not True \
+                    or outcome.get("returncode") != 0 \
+                    or not isinstance(outcome.get("raw_rows"), list):
+                raise ValueError("{} {} synchronization failed for {}".format(
+                    name, stage, operation))
+        if synchronization["row_count"]["raw_rows"] != [[str(expected_count)]]:
+            raise ValueError("{} {} COUNT evidence does not match {}".format(
+                name, stage, expected_count))
+        queries = evidence.get("queries")
+        if not isinstance(queries, dict) or set(queries) != set(normalized_fts[stage]):
+            raise ValueError("{} {} repeated scored queries are incomplete".format(
+                name, stage))
+        first_results = {}
+        repeat_results = {}
+        for query, query_evidence in queries.items():
+            if not isinstance(query_evidence, dict) \
+                    or query_evidence.get("passed") is not True:
+                raise ValueError("{} scored-query stability failed for {}/{}".format(
+                    name, stage, query))
+            first_results[query] = query_evidence.get("first")
+            repeat_results[query] = query_evidence.get("repeat")
+        first = comparable_queries(first_results, name, "FTS stability first/{}".format(stage))
+        repeat = comparable_queries(
+            repeat_results, name, "FTS stability repeat/{}".format(stage))
+        try:
+            compare_query_maps(first, repeat, "FTS stability/{}".format(stage), name)
+            compare_query_maps(
+                normalized_fts[stage], first, "FTS stability primary/{}".format(stage), name)
+        except ValueError as exc:
+            raise ValueError("{} scored-query stability failed: {}".format(name, exc))
+        if evidence.get("passed") is not True:
+            raise ValueError("{} scored-query stability failed for {}".format(name, stage))
+        normalized[stage] = {"actual_row_count": actual_count, "queries": first}
+    return normalized
 
 
 def comparable_count_outcome(result, name, scope, positive=False, expected_rows=1):
@@ -474,7 +546,7 @@ def compare_query_maps(baseline, current, scope, name):
                 raise ValueError("{} rank mismatch for {} in {}".format(scope, query, name))
 
 
-def compare_probe_results(probes, strategy):
+def compare_probe_results(probes, strategy, baseline_only=False):
     normalized = {}
     expected_labels = {
         "base_before": "base-before",
@@ -494,14 +566,17 @@ def compare_probe_results(probes, strategy):
         raise ValueError("boolean_count_daat requires long-query TOKENIZE evidence in all probes")
     if any(tokenize_evidence_present) and not all(tokenize_evidence_present):
         raise ValueError("long-query TOKENIZE evidence is present in only some probes")
-    for name, probe in probes.items():
+    def normalize(name):
+        probe = probes[name]
         if probe.get("label") != expected_labels[name]:
             raise ValueError("unexpected correctness probe label for {}".format(name))
         validate_extended_parameters(probe, name)
+        fts = comparable_fts(probe, name)
         normalized[name] = {
             "ordering": comparable_ordering(probe, name),
             "invalid_utf8": comparable_invalid_utf8(probe, name),
-            "fts": comparable_fts(probe, name),
+            "fts": fts,
+            "fts_stability": comparable_fts_stability(probe, fts, name),
             "spill": comparable_spill(probe, name),
             "concurrent_fts": comparable_concurrent_fts(probe, name),
         }
@@ -512,11 +587,19 @@ def compare_probe_results(probes, strategy):
         if all(tokenize_evidence_present):
             normalized[name]["long_query_tokenization"] = \
                 comparable_long_query_tokenization(probe, name)
+
+    for name in ("base_before", "base_after"):
+        try:
+            normalize(name)
+        except ValueError as exc:
+            raise ValueError("baseline_oracle_unstable: {}".format(exc))
     baseline = normalized["base_before"]
     expected_stages = {"initial", "post_update", "post_delete"}
     if set(baseline["fts"]) != expected_stages:
-        raise ValueError("correctness probe does not cover initial/update/delete FTS stages")
-    for name in ("candidate", "base_after"):
+        raise ValueError(
+            "baseline_oracle_unstable: correctness probe does not cover "
+            "initial/update/delete FTS stages")
+    def compare_to_baseline(name):
         current = normalized[name]
         if current["ordering"] != baseline["ordering"]:
             raise ValueError("ordering mismatch between base_before and {}".format(name))
@@ -547,6 +630,15 @@ def compare_probe_results(probes, strategy):
         if all(tokenize_evidence_present) \
                 and current["long_query_tokenization"] != baseline["long_query_tokenization"]:
             raise ValueError("long-query TOKENIZE mismatch between base_before and {}".format(name))
+
+    try:
+        compare_to_baseline("base_after")
+    except ValueError as exc:
+        raise ValueError("baseline_oracle_unstable: {}".format(exc))
+    if baseline_only:
+        return {"passed": True}
+    normalize("candidate")
+    compare_to_baseline("candidate")
     unsupported_explain_values = {}
     if all(count_evidence_present):
         for query in NEW_INELIGIBLE_COUNT_EXPLAINS:
@@ -597,6 +689,8 @@ def compare_probe_results(probes, strategy):
         "score_tolerance": PROBE_SCORE_TOLERANCE,
         "stages": sorted(baseline["fts"]),
         "verified": {"low_memory_spill": True, "mvcc_concurrency": True,
+                     "repeated_scored_queries": True,
+                     "statistics_and_plan_cache_synchronized": True,
                      "utf8mb4_unicode_ci_legacy_ordering": True,
                      "utf8mb4_unicode_ci_encoded_unsupported_1235": True,
                      "utf8mb4_unicode_ci_equal_values_both_paths": True,
@@ -634,20 +728,76 @@ def equal_values(reports, metric, kind):
     return next(iter(values.values()))
 
 
+def calibrate_baseline_correctness(paths, strategy):
+    if len(paths) not in {2, 3}:
+        raise ValueError("baseline calibration requires preflight, A1, and optional A2")
+    probes = [load_probe(path, "base_before" if index < 2 else "base_after")
+              for index, path in enumerate(paths)]
+    expected_labels = ["base-before", "base-before", "base-after"][:len(probes)]
+    for index, (probe, expected) in enumerate(zip(probes, expected_labels)):
+        if probe.get("label") != expected:
+            raise ValueError(
+                "baseline_oracle_unstable: baseline probe {} label is {}, expected {}".format(
+                    index, probe.get("label"), expected))
+    comparisons = []
+    for index, current in enumerate(probes[1:], start=1):
+        logical_before = copy.deepcopy(probes[0])
+        logical_after = copy.deepcopy(current)
+        logical_before["label"] = "base-before"
+        logical_after["label"] = "base-after"
+        compare_probe_results(
+            {"base_before": logical_before, "base_after": logical_after},
+            strategy, baseline_only=True)
+        comparisons.append({"left": 0, "right": index, "passed": True})
+    return {
+        "passed": True,
+        "probe_count": len(probes),
+        "labels": expected_labels,
+        "comparisons": comparisons,
+        "timing_included": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-before", type=Path, required=True)
-    parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--base-after", type=Path, required=True)
-    parser.add_argument("--base-before-correctness", type=Path, required=True)
-    parser.add_argument("--candidate-correctness", type=Path, required=True)
-    parser.add_argument("--base-after-correctness", type=Path, required=True)
+    parser.add_argument("--base-before", type=Path)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--base-after", type=Path)
+    parser.add_argument("--base-before-correctness", type=Path)
+    parser.add_argument("--candidate-correctness", type=Path)
+    parser.add_argument("--base-after-correctness", type=Path)
+    parser.add_argument("--baseline-correctness", type=Path, nargs="+")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--strategy", choices=("encoded_sort", "byte_equal",
                         "charset_handler_cache", "boolean_count_taat",
                         "boolean_count_daat", "cardinality_count_limit"),
                         default="encoded_sort")
     args = parser.parse_args()
+    if args.baseline_correctness:
+        calibration = {"valid": False, "errors": []}
+        status = 0
+        try:
+            calibration.update(calibrate_baseline_correctness(
+                args.baseline_correctness, args.strategy))
+            calibration["valid"] = True
+        except (json.JSONDecodeError, KeyError, OSError, ValueError) as exc:
+            calibration["errors"].append(str(exc))
+            status = 2
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(
+            json.dumps(calibration, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return status
+    required = {
+        "base_before": args.base_before,
+        "candidate": args.candidate,
+        "base_after": args.base_after,
+        "base_before_correctness": args.base_before_correctness,
+        "candidate_correctness": args.candidate_correctness,
+        "base_after_correctness": args.base_after_correctness,
+    }
+    missing = [name for name, value in required.items() if value is None]
+    if missing:
+        parser.error("normal comparison requires: {}".format(", ".join(missing)))
     result = {
         "valid": False,
         "accepted": False,
@@ -661,14 +811,15 @@ def main():
     try:
         reports = {
             "base_before": load_report(args.base_before),
-            "candidate": load_report(args.candidate),
             "base_after": load_report(args.base_after),
         }
         probes = {
-            "base_before": load_probe(args.base_before_correctness),
-            "candidate": load_probe(args.candidate_correctness),
-            "base_after": load_probe(args.base_after_correctness),
+            "base_before": load_probe(args.base_before_correctness, "base_before"),
+            "base_after": load_probe(args.base_after_correctness, "base_after"),
         }
+        compare_probe_results(probes, args.strategy, baseline_only=True)
+        reports["candidate"] = load_report(args.candidate)
+        probes["candidate"] = load_probe(args.candidate_correctness, "candidate")
         correctness = compare_probe_results(probes, args.strategy)
         for name, report in reports.items():
             for metric in (*CONFIG, *HITS, "select1_avg_ms", *PERFORMANCE):
@@ -706,16 +857,26 @@ def main():
         beneficial = category_gain >= 0.05 and category_gain > 2 * category_drift
         no_material_regressions = not regressions
         accepted = stable and beneficial and no_material_regressions
+        rejection_reasons = []
+        if not stable:
+            rejection_reasons.append("baseline_oracle_unstable")
+        if not beneficial:
+            rejection_reasons.append("candidate_benefit_insufficient")
+        if not no_material_regressions:
+            rejection_reasons.append("candidate_material_regression")
         result.update({
             "valid": True, "accepted": accepted, "config": config, "hits": hits,
             "correctness": correctness,
             "stability": {"passed": stable, "maximum_metric_drift": max(drift.values()),
-                          "select1_drift": select_drift, "measured_equal_category_drift": category_drift},
+                          "reason": None if stable else "baseline_oracle_unstable",
+                          "select1_drift": select_drift,
+                          "measured_equal_category_drift": category_drift},
             "benefit": {"passed": beneficial, "equal_category_improvement": category_gain,
                         "required_minimum": 0.05, "required_over_drift": 2 * category_drift,
                         "select1_improvement": select_gain},
             "categories": categories, "material_regressions_over_5_percent": regressions,
             "material_regression_gate": {"passed": no_material_regressions},
+            "rejection_reasons": rejection_reasons,
         })
         if not accepted:
             status = 1
