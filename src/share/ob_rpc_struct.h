@@ -23,6 +23,7 @@
 #include "common/ob_common_types.h"
 #include "common/ob_store_format.h"
 #include "common/ob_tablet_id.h"
+#include "object/ob_object.h"
 #include "share/ob_ddl_common.h"
 #include "share/statement/ob_stmt_type.h"
 #include "share/ob_debug_sync.h"
@@ -1710,13 +1711,32 @@ struct ObCreateAuxIndexArg : public ObDDLArg
 public:
   ObCreateAuxIndexArg()
     : data_table_id_(OB_INVALID_ID),
-      snapshot_version_(0)
+      snapshot_version_(0),
+      fts_doc_id_type_(common::ObDocIDType::INVALID),
+      fts_doc_id_source_col_id_(OB_INVALID_ID)
   {}
   ~ObCreateAuxIndexArg() {}
+  bool is_fts_doc_id_decision_valid() const
+  {
+    const bool has_type = common::ObDocIDType::INVALID != fts_doc_id_type_;
+    const bool has_id = OB_INVALID_ID != fts_doc_id_source_col_id_;
+    const bool valid_decision = (!has_type && !has_id)
+        || (has_type && has_id
+            && ((common::ObDocIDType::TABLET_SEQUENCE == fts_doc_id_type_
+                 && fts_doc_id_source_col_id_ > common::OB_APP_MIN_COLUMN_ID)
+                || (common::ObDocIDType::HIDDEN_INC_PK == fts_doc_id_type_
+                    && common::OB_HIDDEN_PK_INCREMENT_COLUMN_ID == fts_doc_id_source_col_id_)
+                || ((common::ObDocIDType::DIRECT_SIGNED_BIGINT_PK == fts_doc_id_type_
+                     || common::ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == fts_doc_id_type_)
+                    && fts_doc_id_source_col_id_ >= common::OB_APP_MIN_COLUMN_ID
+                    && common::OB_HIDDEN_PK_INCREMENT_COLUMN_ID != fts_doc_id_source_col_id_)));
+    return valid_decision;
+  }
   bool is_valid() const
   {
     return data_table_id_ != OB_INVALID_ID &&
-           create_index_arg_.is_valid();
+           create_index_arg_.is_valid() &&
+           is_fts_doc_id_decision_valid();
   }
   void reset()
   {
@@ -1724,14 +1744,24 @@ public:
     data_table_id_ = OB_INVALID_ID;
     create_index_arg_.reset();
     snapshot_version_ = 0;
+    fts_doc_id_type_ = common::ObDocIDType::INVALID;
+    fts_doc_id_source_col_id_ = OB_INVALID_ID;
   }
-  TO_STRING_KV(K(data_table_id_), K(create_index_arg_), K(snapshot_version_));
+  bool has_fts_doc_id_decision() const
+  {
+    return common::ObDocIDType::INVALID != fts_doc_id_type_
+        && OB_INVALID_ID != fts_doc_id_source_col_id_;
+  }
+  TO_STRING_KV(K(data_table_id_), K(create_index_arg_), K(snapshot_version_),
+               K(fts_doc_id_type_), K(fts_doc_id_source_col_id_));
 
 public:
 
   uint64_t data_table_id_;
   ObCreateIndexArg create_index_arg_;
   int64_t snapshot_version_;
+  common::ObDocIDType fts_doc_id_type_;
+  uint64_t fts_doc_id_source_col_id_;
 };
 
 struct ObCreateAuxIndexRes final

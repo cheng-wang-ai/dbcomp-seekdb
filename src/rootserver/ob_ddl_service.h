@@ -1669,7 +1669,9 @@ private:
       ObIArray<ObColumnSchemaV2*> &gen_columns,
       ObDDLSQLTransaction &trans,
       const uint64_t data_format_version,
-      ObTableSchema &index_schema);
+      ObTableSchema &index_schema,
+      const common::ObDocIDType fts_doc_id_type = common::ObDocIDType::INVALID,
+      const uint64_t fts_doc_id_source_col_id = common::OB_INVALID_ID);
   int create_aux_index_task_(
       const ObTableSchema *data_schema,
       const ObTableSchema *idx_schema,

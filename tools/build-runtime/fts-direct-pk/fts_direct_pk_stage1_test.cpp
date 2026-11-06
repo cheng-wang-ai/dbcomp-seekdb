@@ -20,7 +20,40 @@
 #include "lib/allocator/page_arena.h"
 #include "share/schema/ob_column_schema.h"
 #include "share/schema/ob_table_schema.h"
+#include "share/ob_rpc_struct.h"
+#include "sql/resolver/ddl/ob_fts_index_builder_util.h"
+#include "rootserver/ddl_task/ob_fts_index_build_task.h"
 #include "storage/ob_table_dml_param.h"
+
+namespace oceanbase
+{
+namespace rootserver
+{
+
+class ObFtsDirectPkStage2ATest
+{
+public:
+  static void set_decision(ObFtsIndexBuildTask &task,
+                           const common::ObDocIDType type,
+                           const uint64_t source_col_id)
+  {
+    task.doc_id_type_ = type;
+    task.doc_id_source_col_id_ = source_col_id;
+    task.use_doc_id_ = common::ObDocIDType::TABLET_SEQUENCE == type;
+  }
+
+  static bool has_decision(const ObFtsIndexBuildTask &task,
+                           const common::ObDocIDType type,
+                           const uint64_t source_col_id)
+  {
+    return task.doc_id_type_ == type
+        && task.doc_id_source_col_id_ == source_col_id
+        && task.use_doc_id_ == (common::ObDocIDType::TABLET_SEQUENCE == type);
+  }
+};
+
+} // namespace rootserver
+} // namespace oceanbase
 
 namespace oceanbase
 {
@@ -54,6 +87,18 @@ void init_aux_schema(ObTableSchema &schema, const ObIndexType index_type)
   schema.set_collation_type(CS_TYPE_UTF8MB4_BIN);
   require(OB_SUCCESS == schema.set_table_name(ObString::make_string("__idx_500001_fts_stage1")),
           "set aux table name");
+}
+
+void init_base_schema(ObTableSchema &schema)
+{
+  schema.set_table_id(500001);
+  schema.set_database_id(500000);
+  schema.set_schema_version(1);
+  schema.set_table_type(USER_TABLE);
+  schema.set_charset_type(CHARSET_UTF8MB4);
+  schema.set_collation_type(CS_TYPE_UTF8MB4_BIN);
+  require(OB_SUCCESS == schema.set_table_name(ObString::make_string("fts_stage2a_base")),
+          "set base table name");
 }
 
 void add_column(ObTableSchema &schema,
@@ -353,6 +398,432 @@ void test_schema_param_roundtrips()
                          "unsigned_pk");
 }
 
+void test_stage2a_decision_roundtrips()
+{
+  ObArenaAllocator allocator;
+  {
+    obcall::ObCreateAuxIndexArg optional;
+    require(optional.is_fts_doc_id_decision_valid(), "both-invalid RPC decision preserves legacy path");
+    const int64_t size = optional.get_serialize_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    require(nullptr != buffer, "allocate legacy RPC decision buffer");
+    int64_t pos = 0;
+    require(OB_SUCCESS == optional.serialize(buffer, size, pos) && size == pos,
+            "serialize both-invalid legacy RPC decision");
+    obcall::ObCreateAuxIndexArg decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize(buffer, size, pos) && size == pos,
+            "deserialize both-invalid legacy RPC decision");
+    require(decoded.is_fts_doc_id_decision_valid()
+            && !decoded.has_fts_doc_id_decision(),
+            "both-invalid RPC roundtrip remains on legacy path");
+    optional.fts_doc_id_type_ = ObDocIDType::DIRECT_SIGNED_BIGINT_PK;
+    require(!optional.is_fts_doc_id_decision_valid(), "type-only RPC decision is rejected");
+    optional.reset();
+    optional.fts_doc_id_source_col_id_ = OB_APP_MIN_COLUMN_ID;
+    require(!optional.is_fts_doc_id_decision_valid(), "ID-only RPC decision is rejected");
+  }
+  {
+    obcall::ObCreateAuxIndexArg source;
+    source.fts_doc_id_type_ = ObDocIDType::DIRECT_SIGNED_BIGINT_PK;
+    source.fts_doc_id_source_col_id_ = OB_APP_MIN_COLUMN_ID;
+    require(source.is_fts_doc_id_decision_valid(), "both-valid RPC decision is accepted");
+    const int64_t size = source.get_serialize_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    require(nullptr != buffer, "allocate RPC decision buffer");
+    int64_t pos = 0;
+    require(OB_SUCCESS == source.serialize(buffer, size, pos) && size == pos,
+            "serialize RPC decision");
+    obcall::ObCreateAuxIndexArg decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize(buffer, size, pos) && size == pos,
+            "deserialize RPC decision");
+    require(decoded.fts_doc_id_type_ == source.fts_doc_id_type_
+            && decoded.fts_doc_id_source_col_id_ == source.fts_doc_id_source_col_id_,
+            "RPC decision identity");
+  }
+  {
+    rootserver::ObFtsIndexBuildTask source;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        source, ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID);
+    const int64_t size = source.get_serialize_param_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    require(nullptr != buffer, "allocate task decision buffer");
+    int64_t pos = 0;
+    require(OB_SUCCESS == source.serialize_params_to_message(buffer, size, pos) && size == pos,
+            "serialize task decision");
+    rootserver::ObFtsIndexBuildTask decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize_params_from_message(buffer, size, pos) && size == pos,
+            "deserialize task decision");
+    require(rootserver::ObFtsDirectPkStage2ATest::has_decision(
+                decoded, ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID),
+            "task decision identity");
+  }
+  {
+    rootserver::ObFtsIndexBuildTask source;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        source, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2);
+    const int64_t size = source.get_serialize_param_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    require(nullptr != buffer, "allocate sequence task decision buffer");
+    int64_t pos = 0;
+    require(OB_SUCCESS == source.serialize_params_to_message(buffer, size, pos) && size == pos,
+            "serialize sequence task decision");
+    rootserver::ObFtsIndexBuildTask decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize_params_from_message(buffer, size, pos) && size == pos,
+            "deserialize sequence task decision");
+    require(rootserver::ObFtsDirectPkStage2ATest::has_decision(
+                decoded, ObDocIDType::TABLET_SEQUENCE, OB_APP_MIN_COLUMN_ID + 2),
+            "sequence task decision identity");
+  }
+  {
+    rootserver::ObFtsIndexBuildTask source;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        source, ObDocIDType::HIDDEN_INC_PK, OB_HIDDEN_PK_INCREMENT_COLUMN_ID);
+    const int64_t size = source.get_serialize_param_size();
+    char *buffer = static_cast<char *>(allocator.alloc(size));
+    require(nullptr != buffer, "allocate hidden task decision buffer");
+    int64_t pos = 0;
+    require(OB_SUCCESS == source.serialize_params_to_message(buffer, size, pos) && size == pos,
+            "serialize hidden task decision");
+    rootserver::ObFtsIndexBuildTask decoded;
+    pos = 0;
+    require(OB_SUCCESS == decoded.deserialize_params_from_message(buffer, size, pos) && size == pos,
+            "deserialize hidden task decision");
+    require(rootserver::ObFtsDirectPkStage2ATest::has_decision(
+                decoded, ObDocIDType::HIDDEN_INC_PK, OB_HIDDEN_PK_INCREMENT_COLUMN_ID),
+            "hidden task decision identity");
+  }
+}
+
+void test_stage2a_selector()
+{
+  ObArenaAllocator allocator;
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "signed_pk", 1);
+    require_valid_schema(schema, "signed selector fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "select signed direct doc ID");
+    require(ObDocIDType::DIRECT_SIGNED_BIGINT_PK == type
+            && OB_APP_MIN_COLUMN_ID == source_col_id,
+            "signed direct selector identity");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObUInt64Type, 0, "unsigned_pk", 1);
+    require_valid_schema(schema, "unsigned selector fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "select unsigned direct doc ID");
+    require(ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == type
+            && OB_APP_MIN_COLUMN_ID == source_col_id,
+            "unsigned direct selector identity");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObUInt64Type, 0, "unsigned_pk", 1);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID + 2, ObVarcharType,
+               GENERATED_DOC_ID_COLUMN_FLAG, "existing_doc_id");
+    require_valid_schema(schema, "generated precedence fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "select existing generated doc ID");
+    require(ObDocIDType::TABLET_SEQUENCE == type
+            && OB_APP_MIN_COLUMN_ID + 2 == source_col_id,
+            "generated doc ID precedes direct eligibility");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0,
+               "nullable_pk", 1, true);
+    require_valid_schema(schema, "nullable fallback fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "fallback nullable PK");
+    require(ObDocIDType::TABLET_SEQUENCE == type && OB_INVALID_ID == source_col_id,
+            "nullable PK remains sequence fallback");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk_one", 1);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObIntType, 0, "pk_two", 2);
+    require_valid_schema(schema, "composite fallback fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "fallback composite PK");
+    require(ObDocIDType::TABLET_SEQUENCE == type && OB_INVALID_ID == source_col_id,
+            "composite PK remains sequence fallback");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    schema.set_part_level(PARTITION_LEVEL_ONE);
+    add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "partitioned_pk", 1);
+    require_valid_schema(schema, "partitioned fallback fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "fallback partitioned PK");
+    require(ObDocIDType::TABLET_SEQUENCE == type && OB_INVALID_ID == source_col_id,
+            "partitioned PK remains sequence fallback");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    init_base_schema(schema);
+    schema.set_table_organization_mode(TOM_HEAP_ORGANIZED);
+    add_column(schema, allocator, OB_HIDDEN_PK_INCREMENT_COLUMN_ID,
+               ObUInt64Type, 0, "hidden_pk", 1);
+    require_valid_schema(schema, "hidden selector fixture is valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t source_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                schema, type, source_col_id),
+            "select hidden PK");
+    require(ObDocIDType::HIDDEN_INC_PK == type
+            && OB_HIDDEN_PK_INCREMENT_COLUMN_ID == source_col_id,
+            "hidden PK precedes direct eligibility");
+  }
+}
+
+void test_stage2a_aux_marker_transport()
+{
+  ObArenaAllocator allocator;
+  ObTableSchema base_schema(&allocator);
+  init_base_schema(base_schema);
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "signed_pk", 1);
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+             GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word", 0);
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID + 2, ObUInt64Type,
+             GENERATED_FTS_WORD_COUNT_COLUMN_FLAG, "word_count", 0);
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID + 3, ObUInt64Type,
+             GENERATED_FTS_DOC_LENGTH_COLUMN_FLAG, "doc_length", 0);
+  require_valid_schema(base_schema, "aux marker base fixture is valid");
+
+  obcall::ObCreateIndexArg arg;
+  arg.index_type_ = INDEX_TYPE_FTS_INDEX_LOCAL;
+  obcall::ObColumnSortItem word_item;
+  word_item.column_name_ = ObString::make_string("word");
+  obcall::ObColumnSortItem doc_id_item;
+  doc_id_item.column_name_ = ObString::make_string("signed_pk");
+  require(OB_SUCCESS == arg.index_columns_.push_back(word_item), "append word index item");
+  require(OB_SUCCESS == arg.index_columns_.push_back(doc_id_item), "append direct index item");
+  require(OB_SUCCESS == arg.store_columns_.push_back(ObString::make_string("word_count")),
+          "append word count store column");
+  require(OB_SUCCESS == arg.store_columns_.push_back(ObString::make_string("doc_length")),
+          "append doc length store column");
+
+  ObTableSchema aux_schema(&allocator);
+  init_aux_schema(aux_schema, INDEX_TYPE_FTS_INDEX_LOCAL);
+  require(OB_SUCCESS == ObFtsIndexBuilderUtil::set_fts_index_table_columns(
+              arg, base_schema, aux_schema),
+          "copy direct PK into real FTS aux schema");
+  require_valid_schema(aux_schema, "copied direct aux fixture is valid");
+  require(OB_SUCCESS == ObFtsIndexBuilderUtil::mark_fts_direct_doc_id_column(
+              aux_schema, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID),
+          "mark copied direct PK");
+  const ObColumnSchemaV2 *base_pk = base_schema.get_column_schema(OB_APP_MIN_COLUMN_ID);
+  const ObColumnSchemaV2 *aux_pk = aux_schema.get_column_schema(OB_APP_MIN_COLUMN_ID);
+  require(nullptr != base_pk && nullptr != aux_pk
+          && !base_pk->is_fts_direct_doc_id_column()
+          && aux_pk->is_fts_direct_doc_id_column(),
+          "marker provenance stays on aux copy only");
+
+  ObTableSchema conflicting_aux_schema(&allocator);
+  init_aux_schema(conflicting_aux_schema, INDEX_TYPE_FTS_INDEX_LOCAL);
+  require(OB_SUCCESS == ObFtsIndexBuilderUtil::set_fts_index_table_columns(
+              arg, base_schema, conflicting_aux_schema),
+          "copy direct PK into conflicting FTS aux schema");
+  add_column(conflicting_aux_schema,
+             allocator,
+             OB_HIDDEN_PK_INCREMENT_COLUMN_ID,
+             ObUInt64Type,
+             0,
+             "conflicting_hidden_pk",
+             3);
+  require_valid_schema(conflicting_aux_schema, "conflicting aux fixture is structurally valid");
+  require(OB_SCHEMA_ERROR == ObFtsIndexBuilderUtil::mark_fts_direct_doc_id_column(
+              conflicting_aux_schema,
+              ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+              OB_APP_MIN_COLUMN_ID),
+          "reject conflicting typed marker roles before persistence");
+  require(!conflicting_aux_schema.get_column_schema(OB_APP_MIN_COLUMN_ID)
+               ->is_fts_direct_doc_id_column(),
+          "failed marker validation rolls back the direct flag");
+
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID + 4, ObVarcharType,
+             GENERATED_DOC_ID_COLUMN_FLAG, "later_generated_doc_id");
+  ObDocIDType mutable_base_type = ObDocIDType::INVALID;
+  uint64_t mutable_base_source_col_id = OB_INVALID_ID;
+  require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
+              base_schema, mutable_base_type, mutable_base_source_col_id)
+          && ObDocIDType::TABLET_SEQUENCE == mutable_base_type,
+          "mutable base may later select generated sequence ID");
+  uint64_t persisted_doc_id_col_id = OB_INVALID_ID;
+  uint64_t persisted_word_col_id = OB_INVALID_ID;
+  ObDocIDType persisted_type = ObDocIDType::INVALID;
+  require(OB_SUCCESS == aux_schema.get_fulltext_typed_col_ids(
+              persisted_doc_id_col_id, persisted_type, persisted_word_col_id)
+          && ObDocIDType::DIRECT_SIGNED_BIGINT_PK == persisted_type
+          && OB_APP_MIN_COLUMN_ID == persisted_doc_id_col_id,
+          "persisted aux decision is stable after base mutation");
+}
+
+void test_stage2a_explicit_adjust()
+{
+  ObArenaAllocator allocator;
+  ObTableSchema base_schema(&allocator);
+  init_base_schema(base_schema);
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "signed_pk", 1);
+  add_column(base_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType, 0, "body");
+  require_valid_schema(base_schema, "explicit direct adjust fixture is valid");
+
+  const ObIndexType mapping_types[] = {
+      INDEX_TYPE_ROWKEY_DOC_ID_LOCAL,
+      INDEX_TYPE_DOC_ID_ROWKEY_LOCAL,
+  };
+  for (const ObIndexType mapping_type : mapping_types) {
+    obcall::ObCreateIndexArg mapping_arg;
+    mapping_arg.index_type_ = mapping_type;
+    ObArray<ObColumnSchemaV2 *> mapping_gen_columns;
+    require(OB_SCHEMA_ERROR == ObFtsIndexBuilderUtil::adjust_fts_args(
+                mapping_arg,
+                base_schema,
+                allocator,
+                mapping_gen_columns,
+                ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                OB_APP_MIN_COLUMN_ID),
+            "direct decision rejects mapping auxiliary");
+  }
+
+  obcall::ObCreateIndexArg mismatch_arg;
+  mismatch_arg.index_type_ = INDEX_TYPE_FTS_INDEX_LOCAL;
+  obcall::ObColumnSortItem mismatch_item;
+  mismatch_item.column_name_ = ObString::make_string("body");
+  require(OB_SUCCESS == mismatch_arg.index_columns_.push_back(mismatch_item),
+          "append mismatch FTS source column");
+  ObArray<ObColumnSchemaV2 *> mismatch_gen_columns;
+  require(OB_SCHEMA_ERROR == ObFtsIndexBuilderUtil::adjust_fts_args(
+              mismatch_arg,
+              base_schema,
+              allocator,
+              mismatch_gen_columns,
+              ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK,
+              OB_APP_MIN_COLUMN_ID),
+          "reject explicit direct type mismatch");
+
+  obcall::ObCreateIndexArg direct_arg;
+  direct_arg.index_type_ = INDEX_TYPE_FTS_INDEX_LOCAL;
+  obcall::ObColumnSortItem body_item;
+  body_item.column_name_ = ObString::make_string("body");
+  require(OB_SUCCESS == direct_arg.index_columns_.push_back(body_item),
+          "append direct FTS source column");
+  ObArray<ObColumnSchemaV2 *> gen_columns;
+  require(OB_SUCCESS == ObFtsIndexBuilderUtil::adjust_fts_args(
+              direct_arg,
+              base_schema,
+              allocator,
+              gen_columns,
+              ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+              OB_APP_MIN_COLUMN_ID),
+          "adjust explicit signed direct FTS args");
+  const ObColumnSchemaV2 *base_pk = base_schema.get_column_schema(OB_APP_MIN_COLUMN_ID);
+  require(nullptr != base_pk && !base_pk->is_fts_direct_doc_id_column(),
+          "explicit adjust does not mark base PK");
+  require(2 == direct_arg.index_columns_.count() && 2 == direct_arg.store_columns_.count(),
+          "direct FTS uses inverse/docword four-column layout");
+  for (int64_t i = 0; i < gen_columns.count(); ++i) {
+    require(nullptr != gen_columns.at(i) && !gen_columns.at(i)->is_doc_id_column(),
+            "direct adjust never generates sequence DOC_ID");
+  }
+
+  {
+    ObTableSchema sequence_schema(&allocator);
+    init_base_schema(sequence_schema);
+    add_column(sequence_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "sequence_pk", 1);
+    add_column(sequence_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType, 0, "sequence_body");
+    require_valid_schema(sequence_schema, "explicit sequence adjust fixture is valid");
+    obcall::ObCreateIndexArg sequence_arg;
+    sequence_arg.index_type_ = INDEX_TYPE_FTS_INDEX_LOCAL;
+    obcall::ObColumnSortItem sequence_body_item;
+    sequence_body_item.column_name_ = ObString::make_string("sequence_body");
+    require(OB_SUCCESS == sequence_arg.index_columns_.push_back(sequence_body_item),
+            "append sequence FTS source column");
+    ObArray<ObColumnSchemaV2 *> sequence_gen_columns;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::adjust_fts_args(
+                sequence_arg,
+                sequence_schema,
+                allocator,
+                sequence_gen_columns,
+                ObDocIDType::TABLET_SEQUENCE,
+                OB_INVALID_ID),
+            "explicit sequence decision may generate a new DOC_ID");
+    bool generated_doc_id = false;
+    for (int64_t i = 0; i < sequence_gen_columns.count(); ++i) {
+      generated_doc_id = generated_doc_id
+          || (nullptr != sequence_gen_columns.at(i)
+              && sequence_gen_columns.at(i)->is_doc_id_column());
+    }
+    require(generated_doc_id, "sequence adjust generates DOC_ID");
+  }
+
+  {
+    ObTableSchema hidden_schema(&allocator);
+    init_base_schema(hidden_schema);
+    hidden_schema.set_table_organization_mode(TOM_HEAP_ORGANIZED);
+    add_column(hidden_schema,
+               allocator,
+               OB_HIDDEN_PK_INCREMENT_COLUMN_ID,
+               ObUInt64Type,
+               0,
+               "hidden_pk",
+               1);
+    add_column(hidden_schema, allocator, OB_APP_MIN_COLUMN_ID, ObVarcharType, 0, "hidden_body");
+    require_valid_schema(hidden_schema, "explicit hidden adjust fixture is valid");
+    obcall::ObCreateIndexArg hidden_arg;
+    hidden_arg.index_type_ = INDEX_TYPE_FTS_INDEX_LOCAL;
+    obcall::ObColumnSortItem hidden_body_item;
+    hidden_body_item.column_name_ = ObString::make_string("hidden_body");
+    require(OB_SUCCESS == hidden_arg.index_columns_.push_back(hidden_body_item),
+            "append hidden FTS source column");
+    ObArray<ObColumnSchemaV2 *> hidden_gen_columns;
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::adjust_fts_args(
+                hidden_arg,
+                hidden_schema,
+                allocator,
+                hidden_gen_columns,
+                ObDocIDType::HIDDEN_INC_PK,
+                OB_HIDDEN_PK_INCREMENT_COLUMN_ID),
+            "explicit hidden decision remains supported");
+    require(2 == hidden_arg.index_columns_.count() && 2 == hidden_arg.store_columns_.count(),
+            "hidden FTS keeps inverse/docword four-column layout");
+    for (int64_t i = 0; i < hidden_gen_columns.count(); ++i) {
+      require(nullptr != hidden_gen_columns.at(i)
+              && !hidden_gen_columns.at(i)->is_doc_id_column(),
+              "hidden adjust never generates sequence DOC_ID");
+    }
+  }
+}
+
 } // namespace
 
 } // namespace schema
@@ -364,6 +835,10 @@ int main()
   oceanbase::share::schema::test_legacy_boundaries();
   oceanbase::share::schema::test_direct_schema_boundaries();
   oceanbase::share::schema::test_schema_param_roundtrips();
+  oceanbase::share::schema::test_stage2a_decision_roundtrips();
+  oceanbase::share::schema::test_stage2a_selector();
+  oceanbase::share::schema::test_stage2a_aux_marker_transport();
+  oceanbase::share::schema::test_stage2a_explicit_adjust();
   std::puts("fts_direct_pk_stage1_test: PASS");
   return 0;
 }

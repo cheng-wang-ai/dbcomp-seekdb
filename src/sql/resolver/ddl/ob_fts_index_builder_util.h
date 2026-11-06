@@ -45,6 +45,10 @@ public:
   // Check if we can use rowkey instead of doc id.
   // if we want to add more types, make this one condition of them.
   static int determine_docid_type(const ObTableSchema &table_schema, ObDocIDType &doc_id_type);
+  static int determine_fts_docid_type(
+      const ObTableSchema &table_schema,
+      ObDocIDType &doc_id_type,
+      uint64_t &source_col_id);
   static int check_need_doc_id(
       const ObTableSchema &table_schema,
       bool &need_doc_id);
@@ -95,6 +99,13 @@ public:
       ObTableSchema &data_schema, // not const since will add column to data schema
       ObIAllocator &allocator,
       ObIArray<schema::ObColumnSchemaV2 *> &gen_columns);
+  static int adjust_fts_args(
+      obcall::ObCreateIndexArg &index_arg,
+      ObTableSchema &data_schema,
+      ObIAllocator &allocator,
+      ObIArray<schema::ObColumnSchemaV2 *> &gen_columns,
+      const ObDocIDType doc_id_type,
+      const uint64_t source_col_id);
   static int set_fts_rowkey_doc_table_columns(
       const obcall::ObCreateIndexArg &arg,
       const share::schema::ObTableSchema &data_schema,
@@ -107,6 +118,10 @@ public:
       const obcall::ObCreateIndexArg &arg,
       const share::schema::ObTableSchema &data_schema,
       share::schema::ObTableSchema &index_schema);
+  static int mark_fts_direct_doc_id_column(
+      share::schema::ObTableSchema &index_schema,
+      const ObDocIDType doc_id_type,
+      const uint64_t source_col_id);
   static int get_doc_id_col(
       const ObTableSchema &data_schema,
       const schema::ObColumnSchemaV2 *&doc_id_col);

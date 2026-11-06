@@ -68,6 +68,8 @@ ObFtsIndexBuildTask::ObFtsIndexBuildTask()
     dependent_task_result_map_(),
     is_retryable_ddl_(true),
     use_doc_id_(true),
+    doc_id_type_(ObDocIDType::INVALID),
+    doc_id_source_col_id_(OB_INVALID_ID),
     rowkey_doc_schema_version_(0),
     charset_type_(CHARSET_INVALID)
 {
@@ -91,7 +93,8 @@ int ObFtsIndexBuildTask::init(
     const bool is_retryable_ddl)
 {
   int ret = OB_SUCCESS;
-  ObDocIDType docid_type = ObDocIDType::INVALID;
+  uint64_t unused_fts_col_id = OB_INVALID_ID;
+  ObDocIDType legacy_doc_id_type = ObDocIDType::INVALID;
   if (OB_UNLIKELY(is_inited_)) {
     ret = OB_INIT_TWICE;
   } else if (OB_ISNULL(local_management_service_ = ::oceanbase::share::server_service<::oceanbase::rootserver::ObLocalManagementService>())) {
@@ -108,9 +111,27 @@ int ObFtsIndexBuildTask::init(
                          task_status > ObDDLTaskStatus::SUCCESS ||
                          snapshot_version < 0)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(*data_table_schema, docid_type))) {
+  } else if (share::schema::is_fts_index(create_index_arg.index_type_)
+             && OB_FAIL(index_schema->get_fulltext_typed_col_ids(
+                 doc_id_source_col_id_, doc_id_type_, unused_fts_col_id))) {
+  } else if (share::schema::is_fts_index(create_index_arg.index_type_)
+             && ((ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+                  && doc_id_source_col_id_ <= OB_APP_MIN_COLUMN_ID)
+                 || (ObDocIDType::HIDDEN_INC_PK == doc_id_type_
+                     && OB_HIDDEN_PK_INCREMENT_COLUMN_ID != doc_id_source_col_id_)
+                 || ((ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type_
+                      || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type_)
+                     && (doc_id_source_col_id_ < OB_APP_MIN_COLUMN_ID
+                         || OB_INVALID_ID == doc_id_source_col_id_
+                         || OB_HIDDEN_PK_INCREMENT_COLUMN_ID == doc_id_source_col_id_))
+                 || ObDocIDType::INVALID == doc_id_type_)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (!share::schema::is_fts_index(create_index_arg.index_type_)
+             && OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(*data_table_schema, legacy_doc_id_type))) {
   } else {
-    use_doc_id_ = (docid_type == ObDocIDType::TABLET_SEQUENCE);
+    use_doc_id_ = share::schema::is_fts_index(create_index_arg.index_type_)
+        ? (doc_id_type_ == ObDocIDType::TABLET_SEQUENCE)
+        : (legacy_doc_id_type == ObDocIDType::TABLET_SEQUENCE);
   }
 
   if (OB_FAIL(ret)) {
@@ -462,6 +483,10 @@ int ObFtsIndexBuildTask::prepare_aux_table(
       
       arg.data_table_id_ = data_table_id;
       arg.task_id_ = task_id_;
+      if (share::schema::is_fts_index(create_index_arg_.index_type_)) {
+        arg.fts_doc_id_type_ = doc_id_type_;
+        arg.fts_doc_id_source_col_id_ = doc_id_source_col_id_;
+      }
       if (task_submitted) {
         // do nothing
       } else if (OB_FAIL(construct_create_index_arg(index_type, index_arg))) {
@@ -1046,6 +1071,14 @@ int ObFtsIndexBuildTask::serialize_params_to_message(
                                                buf_len,
                                                pos,
                                                charset_type))) {
+  } else if (OB_FAIL(serialization::encode(buf,
+                                           buf_len,
+                                           pos,
+                                           doc_id_type_))) {
+  } else if (OB_FAIL(serialization::encode(buf,
+                                           buf_len,
+                                           pos,
+                                           doc_id_source_col_id_))) {
   }
   return ret;
 }
@@ -1070,6 +1103,8 @@ int ObFtsIndexBuildTask::deserialize_params_from_message(
   int8_t is_retryable_ddl = true;
   int8_t use_doc_id = true;
   int64_t charset_type = 0;
+  ObDocIDType doc_id_type = ObDocIDType::INVALID;
+  uint64_t doc_id_source_col_id = OB_INVALID_ID;
   SMART_VAR(obcall::ObCreateIndexArg, tmp_arg) {
     if (OB_UNLIKELY(nullptr == buf ||
                     data_len <= 0)) {
@@ -1166,6 +1201,15 @@ int ObFtsIndexBuildTask::deserialize_params_from_message(
                                                  data_len,
                                                  pos,
                                                  &charset_type))) {
+    } else if (pos >= data_len) {
+    } else if (OB_FAIL(serialization::decode(buf,
+                                            data_len,
+                                            pos,
+                                            doc_id_type))) {
+    } else if (OB_FAIL(serialization::decode(buf,
+                                            data_len,
+                                            pos,
+                                            doc_id_source_col_id))) {
     }
 
     if (OB_SUCC(ret) && !dependent_task_result_map_.created()
@@ -1214,7 +1258,27 @@ int ObFtsIndexBuildTask::deserialize_params_from_message(
     is_fts_doc_word_succ_ = is_fts_doc_word_succ;
     is_retryable_ddl_ = is_retryable_ddl;
     use_doc_id_ = use_doc_id;
+    doc_id_type_ = doc_id_type;
+    doc_id_source_col_id_ = doc_id_source_col_id;
     charset_type_ = static_cast<ObCharsetType>(charset_type);
+    const bool has_type = ObDocIDType::INVALID != doc_id_type_;
+    const bool has_id = OB_INVALID_ID != doc_id_source_col_id_;
+    const bool valid_decision = (!has_type && !has_id)
+        || (has_type && has_id
+            && ((ObDocIDType::TABLET_SEQUENCE == doc_id_type_
+                 && use_doc_id_
+                 && doc_id_source_col_id_ > OB_APP_MIN_COLUMN_ID)
+                || (ObDocIDType::HIDDEN_INC_PK == doc_id_type_
+                    && !use_doc_id_
+                    && OB_HIDDEN_PK_INCREMENT_COLUMN_ID == doc_id_source_col_id_)
+                || ((ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type_
+                     || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type_)
+                    && !use_doc_id_
+                    && doc_id_source_col_id_ >= OB_APP_MIN_COLUMN_ID
+                    && OB_HIDDEN_PK_INCREMENT_COLUMN_ID != doc_id_source_col_id_)));
+    if (OB_SUCC(ret) && !valid_decision) {
+      ret = OB_SCHEMA_ERROR;
+    }
   }
   return ret;
 }
@@ -1257,7 +1321,9 @@ int64_t ObFtsIndexBuildTask::get_serialize_param_size() const
       + serialization::encoded_length_i8(is_retryable_ddl)
       + serialization::encoded_length_i8(use_doc_id)
       + serialization::encoded_length_i64(rowkey_doc_schema_version_)
-      + serialization::encoded_length_i64(charset_type);
+      + serialization::encoded_length_i64(charset_type)
+      + serialization::encoded_length(doc_id_type_)
+      + serialization::encoded_length(doc_id_source_col_id_);
 }
 
 int ObFtsIndexBuildTask::get_task_status(int64_t task_id, uint64_t aux_table_id, bool& is_succ)

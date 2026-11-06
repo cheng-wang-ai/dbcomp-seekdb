@@ -4656,7 +4656,9 @@ int ObDDLService::generate_aux_index_schema_(ObSchemaGetterGuard &schema_guard,
     ObIArray<ObColumnSchemaV2*> &gen_columns,
     ObDDLSQLTransaction &trans,
     const uint64_t data_format_version,
-    ObTableSchema &index_schema)
+    ObTableSchema &index_schema,
+    const ObDocIDType fts_doc_id_type,
+    const uint64_t fts_doc_id_source_col_id)
 {
   int ret = OB_SUCCESS;
   if (!create_index_arg.is_valid() ||
@@ -4682,6 +4684,14 @@ int ObDDLService::generate_aux_index_schema_(ObSchemaGetterGuard &schema_guard,
                                               global_index_without_column_info,
                                               true/*generate_id*/,
                                               index_schema))) {
+    }
+    if (OB_SUCC(ret)
+        && (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == fts_doc_id_type
+            || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == fts_doc_id_type)) {
+      ret = ObFtsIndexBuilderUtil::mark_fts_direct_doc_id_column(
+          index_schema, fts_doc_id_type, fts_doc_id_source_col_id);
+    }
+    if (OB_FAIL(ret)) {
     } else if (ObVectorIndexUtil::should_set_max_lob_inrow_threshold_for_async_index(
                    nonconst_data_schema, index_schema.get_index_type(), index_schema.get_index_params())
                && FALSE_IT(nonconst_data_schema.set_lob_inrow_threshold(OB_MAX_LOB_INROW_THRESHOLD_FOR_VEC_ASYNC_INDEX))) {
@@ -4835,6 +4845,15 @@ int ObDDLService::create_aux_index(
     } else if (OB_FAIL(nonconst_data_schema.assign(*data_schema))) {
     } else if (OB_FAIL(create_index_arg.assign(arg.create_index_arg_))) {
     } else if (share::schema::is_fts_index(create_index_arg.index_type_)
+      && arg.has_fts_doc_id_decision()
+      && OB_FAIL(ObFtsIndexBuilderUtil::adjust_fts_args(create_index_arg,
+                                                        nonconst_data_schema,
+                                                        allocator,
+                                                        gen_columns,
+                                                        arg.fts_doc_id_type_,
+                                                        arg.fts_doc_id_source_col_id_))) {
+    } else if (share::schema::is_fts_index(create_index_arg.index_type_)
+      && !arg.has_fts_doc_id_decision()
       && OB_FAIL(ObFtsIndexBuilderUtil::adjust_fts_args(create_index_arg,
                                                         nonconst_data_schema,
                                                         allocator,
@@ -4864,6 +4883,20 @@ int ObDDLService::create_aux_index(
         ret = OB_ERR_UNEXPECTED;
       } else if (FALSE_IT(index_table_id = idx_schema->get_table_id())) {
       } else if (FALSE_IT(index_status = idx_schema->get_index_status())) {
+      }
+      if (OB_SUCC(ret) && arg.has_fts_doc_id_decision()
+          && share::schema::is_fts_index(create_index_arg.index_type_)) {
+        uint64_t persisted_doc_id_col_id = OB_INVALID_ID;
+        uint64_t unused_fts_col_id = OB_INVALID_ID;
+        ObDocIDType persisted_doc_id_type = ObDocIDType::INVALID;
+        if (OB_FAIL(idx_schema->get_fulltext_typed_col_ids(
+                persisted_doc_id_col_id, persisted_doc_id_type, unused_fts_col_id))) {
+        } else if (persisted_doc_id_col_id != arg.fts_doc_id_source_col_id_
+                   || persisted_doc_id_type != arg.fts_doc_id_type_) {
+          ret = OB_SCHEMA_ERROR;
+        }
+      }
+      if (OB_FAIL(ret)) {
       } else if (ObIndexStatus::INDEX_STATUS_AVAILABLE == index_status) {
       // 1. index schema exists && index available, fetch index table id
         result.schema_generated_ = true;
@@ -4899,7 +4932,9 @@ int ObDDLService::create_aux_index(
                                              gen_columns,
                                              trans,
                                              data_format_version,
-                                             index_schema))) {
+                                             index_schema,
+                                             arg.fts_doc_id_type_,
+                                             arg.fts_doc_id_source_col_id_))) {
       } else if (FALSE_IT(result.schema_generated_ = true)) {
       } else if (FALSE_IT(result.aux_table_id_ = index_schema.get_table_id())) {
       } else if (index_schema.is_vec_delta_buffer_type() || index_schema.is_hybrid_vec_index_log_type() || index_schema.is_vec_index_id_type()) {

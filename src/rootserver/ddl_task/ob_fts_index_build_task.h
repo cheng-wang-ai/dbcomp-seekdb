@@ -27,6 +27,7 @@ namespace rootserver
 
 class ObFtsIndexBuildTask : public ObDDLTask
 {
+  friend class ObFtsDirectPkStage2ATest;
 public:
   ObFtsIndexBuildTask();
   virtual ~ObFtsIndexBuildTask();
@@ -90,6 +91,8 @@ public:
       K(create_index_arg_),
       K(is_retryable_ddl_),
       K(use_doc_id_),
+      K(doc_id_type_),
+      K(doc_id_source_col_id_),
       K(rowkey_doc_schema_version_),
       K(charset_type_));
 
@@ -119,20 +122,20 @@ private:
   bool is_fts_task() const { return task_type_ == share::DDL_CREATE_FTS_INDEX; }
   bool is_multivalue_task() const { return task_type_ == share::DDL_CREATE_MULTIVALUE_INDEX; }
   bool is_spiv_task() const { return task_type_ == share::DDL_CREATE_VEC_SPIV_INDEX; }
-  bool is_domain_index_aux(const ObIndexType index_type) const { return share::schema::is_fts_index_aux(index_type) ||
+  bool is_domain_index_aux(const share::ObIndexType index_type) const { return share::schema::is_fts_index_aux(index_type) ||
                            share::schema::is_multivalue_index_aux(index_type) || share::schema::is_vec_spiv_index_aux(index_type); }
-  bool is_domain_index(const ObIndexType index_type) const { return share::schema::is_fts_index(index_type) ||
+  bool is_domain_index(const share::ObIndexType index_type) const { return share::schema::is_fts_index(index_type) ||
                        share::schema::is_multivalue_index(index_type) || share::schema::is_vec_spiv_index(index_type); }
   int get_next_status(share::ObDDLTaskStatus &next_status);
   int prepare_aux_table(
-      const ObIndexType index_type,
+      const share::ObIndexType index_type,
       bool &task_submitted,
       uint64_t &aux_table_id,
       int64_t &task_id);
   int prepare_rowkey_doc_table();
   int prepare_aux_index_tables();
   int construct_create_index_arg(
-      const ObIndexType index_type,
+      const share::ObIndexType index_type,
       obcall::ObCreateIndexArg &arg);
   int construct_rowkey_doc_arg(obcall::ObCreateIndexArg &arg);
   int construct_doc_rowkey_arg(obcall::ObCreateIndexArg &arg);
@@ -223,6 +226,8 @@ private:
   common::hash::ObHashMap<uint64_t, rootserver::ObDomainDependTaskStatus> dependent_task_result_map_;
   bool is_retryable_ddl_;
   bool use_doc_id_;
+  common::ObDocIDType doc_id_type_;
+  uint64_t doc_id_source_col_id_;
   int64_t rowkey_doc_schema_version_;
   ObCharsetType charset_type_;
 };
