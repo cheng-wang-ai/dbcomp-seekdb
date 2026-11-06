@@ -236,7 +236,7 @@ class ForkPairTests(unittest.TestCase):
 
     def test_three_fork_pairs_are_fresh_and_directional(self):
         calls = []
-        def setup(_client, _catalog, _db, scenario, label, _timeout):
+        def setup(_client, _catalog, _db, scenario, label, _timeout, _mode="legacy"):
             calls.append(label)
             source = probe.like.named_scenario(scenario, f"s_{label}")
             target = probe.like.named_scenario(scenario, f"t_{label}")

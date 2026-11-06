@@ -510,7 +510,8 @@ def parse_selected_fts_plan(rows: list[list[str]], table: str,
 
 
 def verify_query_routes(client: Client, mode: str, structure: dict[str, Any],
-                        witnesses: list[dict[str, Any]]) -> dict[str, Any]:
+                        witnesses: list[dict[str, Any]],
+                        expected_tables: tuple[str, str] = (SIGNED.table, UNSIGNED.table)) -> dict[str, Any]:
     report: dict[str, Any] = {
         "proof_kind": "bounded_conjunctive_evidence", "query_routing_verified": False,
         "persisted_native_verified": False, "mapping_absence_verified": False,
@@ -522,7 +523,9 @@ def verify_query_routes(client: Client, mode: str, structure: dict[str, Any],
     try:
         if not structure.get("verified"):
             raise CoverageBoundary("query route requires positive persisted-schema evidence")
-        if len(witnesses) != 2 or {w.get("table") for w in witnesses} != {SIGNED.table, UNSIGNED.table}:
+        if (len(expected_tables) != 2 or len(set(expected_tables)) != 2
+                or len(witnesses) != 2
+                or {w.get("table") for w in witnesses} != set(expected_tables)):
             raise CoverageBoundary("both independent query witnesses are required")
         report["persisted_native_verified"] = mode == "direct"
         report["mapping_absence_verified"] = mode == "direct"
@@ -683,13 +686,16 @@ def check_persisted_family(mode: str, expected_type: int,
             "doc_id_type": expected_type if mode == "direct" else VARCHAR_TYPE}
 
 
-def verify_aux_structure(client: Client, db: str, mode: str) -> dict[str, Any]:
+def verify_aux_structure(client: Client, db: str, mode: str,
+                         scenarios: tuple[Scenario, Scenario] = (SIGNED, UNSIGNED)) -> dict[str, Any]:
     result: dict[str, Any] = {
         "mode": mode, "verified": False, "scope": "persisted_schema_only",
         "index_used": "unverified", "query_routing_verified": False, "tables": [],
     }
     try:
-        for scenario in (SIGNED, UNSIGNED):
+        if len(scenarios) != 2 or len({scenario.table for scenario in scenarios}) != 2:
+            raise ProbeFailure("catalog inspection requires two distinct owned probe tables")
+        for scenario in scenarios:
             rows = catalog_query(client,
                 "SELECT b.table_id FROM oceanbase.__all_database d "
                 "JOIN oceanbase.__all_table b ON b.database_id=d.database_id "

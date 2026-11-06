@@ -10,6 +10,7 @@ fts_profile_phase="${FTS_PROFILE_PHASE:-warm}"
 run_fts_correctness="${RUN_FTS_CORRECTNESS:-0}"
 check_fts_aux_reuse="${CHECK_FTS_AUX_REUSE:-0}"
 check_fts_direct_pk_sql="${CHECK_FTS_DIRECT_PK_SQL:-0}"
+fts_direct_pk_expected_mode="${FTS_DIRECT_PK_EXPECTED_MODE:-legacy}"
 fts_diagnostics_mode="${FTS_DIAGNOSTICS_MODE:-normal}"
 diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +26,14 @@ mysql_port=10100
 
 if [[ "$check_fts_direct_pk_sql" != "0" && "$check_fts_direct_pk_sql" != "1" ]]; then
   echo "CHECK_FTS_DIRECT_PK_SQL must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$fts_direct_pk_expected_mode" != "legacy" && "$fts_direct_pk_expected_mode" != "direct" ]]; then
+  echo "FTS_DIRECT_PK_EXPECTED_MODE must be legacy or direct" >&2
+  exit 2
+fi
+if [[ "$fts_direct_pk_expected_mode" == "direct" && "$check_fts_direct_pk_sql" != "1" ]]; then
+  echo "direct mode requires CHECK_FTS_DIRECT_PK_SQL=1" >&2
   exit 2
 fi
 if [[ "$check_fts_direct_pk_sql" == "1" && ( "$run_fts" != "1" || "$profile_fts" != "0" || "$run_fts_correctness" != "1" || "$fts_diagnostics_mode" != "normal" || "$diagnostic_phase" != "fts" ) ]]; then
@@ -890,25 +899,25 @@ PY
         timeout --kill-after=15s 600s \
           python3 "$script_dir/fts-direct-pk-sql/direct_pk_correctness_probe.py" \
             --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
-            --expected-mode legacy --timeout 90 \
+            --expected-mode "$fts_direct_pk_expected_mode" --timeout 90 \
             --output "$output_dir/fts-direct-pk-sql.json" \
             > "$output_dir/fts-direct-pk-sql.log" 2>&1
         timeout --kill-after=15s 600s \
           python3 "$script_dir/fts-direct-pk-sql/direct_pk_build_probe.py" \
             --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
-            --expected-mode legacy --timeout 120 \
+            --expected-mode "$fts_direct_pk_expected_mode" --timeout 120 \
             --output "$output_dir/fts-direct-pk-build.json" \
             > "$output_dir/fts-direct-pk-build.log" 2>&1
         timeout --kill-after=15s 600s \
           python3 "$script_dir/fts-direct-pk-sql/direct_pk_like_probe.py" \
             --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
-            --expected-mode legacy --timeout 120 \
+            --expected-mode "$fts_direct_pk_expected_mode" --timeout 120 \
             --output "$output_dir/fts-direct-pk-like.json" \
             > "$output_dir/fts-direct-pk-like.log" 2>&1
         timeout --kill-after=15s 600s \
           python3 "$script_dir/fts-direct-pk-sql/direct_pk_copy_probe.py" \
             --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
-            --expected-mode legacy --copy-mode fork --timeout 120 --task-timeout 60 \
+            --expected-mode "$fts_direct_pk_expected_mode" --copy-mode fork --timeout 120 --task-timeout 60 \
             --output "$output_dir/fts-direct-pk-copy.json" \
             > "$output_dir/fts-direct-pk-copy.log" 2>&1
       fi

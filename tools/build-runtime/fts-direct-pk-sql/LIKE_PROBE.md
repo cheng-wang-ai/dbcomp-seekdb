@@ -22,13 +22,19 @@ columns, permissions errors and unexpected SHOW INDEX shapes are failures that
 retain the original SQL in the report.
 
 ```sh
-python3 solutions/parallel-score-2026-11-06/direct_pk_like_probe.py \
+python3 tools/build-runtime/fts-direct-pk-sql/direct_pk_like_probe.py \
   --obclient /path/to/obclient --host 127.0.0.1 --port 2881 --user root \
   --timeout 120 --expected-mode legacy --output /tmp/direct-pk-like.json
 ```
 
 `legacy` may return `SCOPED_PASS` only after all live stages and exact owned
-database cleanup succeed. `direct` remains `COVERAGE_BOUNDARY` because the real
-direct query route is not yet independently proven. The probe does not cover
+database cleanup succeed. In `direct` mode each populated source and target must
+also have a direct-only inverse/docword family with no mapping tables, followed
+by EXPLAIN, execution and EXPLAIN of the same score-observing MATCH SQL. Exact IDs
+come from the independent Python state. All six fresh pairs require both proofs;
+missing catalog/plan coverage returns `COVERAGE_BOUNDARY`, and contradictory
+metadata, route or results fail. This bounded inference does not observe the
+internal runtime branch or document-ID bytes. No direct build has yet passed
+these live gates. The probe does not cover
 FORK, restart/recovery, cancellation, compaction, partitions, or MV/SPIV
 coexistence. Mock tests and syntax checks are not live seekdb evidence.

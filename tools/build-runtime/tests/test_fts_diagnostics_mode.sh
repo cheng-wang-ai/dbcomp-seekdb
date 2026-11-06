@@ -66,7 +66,7 @@ import json, os, pathlib, sys
 kind = pathlib.Path(__file__).stem.removeprefix("direct_pk_").removesuffix("_probe")
 with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-order", "a") as f:
     f.write("direct-" + kind + "\n")
-assert sys.argv[sys.argv.index("--expected-mode") + 1] == "legacy"
+assert sys.argv[sys.argv.index("--expected-mode") + 1] == os.environ.get("FTS_DIRECT_PK_EXPECTED_MODE", "legacy")
 if kind == "copy":
     assert sys.argv[sys.argv.index("--copy-mode") + 1] == "fork"
 out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
@@ -91,11 +91,13 @@ run_fixture() {
 run_fixture normal
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 1
 test "$(cat "$tmp/runner/probe-order")" = $'benchmark\ncorrectness'
+for expected_mode in legacy direct; do
 for failure in none correctness build like copy; do
   rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
   set +e
   RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
     CHECK_FTS_DIRECT_PK_SQL=1 FTS_DIAGNOSTICS_MODE=normal DIAGNOSTIC_PHASE=fts \
+    FTS_DIRECT_PK_EXPECTED_MODE="$expected_mode" \
     FAIL_DIRECT_PROBE="$failure" \
     bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-direct-$failure"
   status=$?
@@ -114,6 +116,18 @@ for failure in none correctness build like copy; do
   else
     test "$status" -eq 9
   fi
+done
+done
+for bad_mode in invalid direct; do
+  rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
+  set +e
+  RUNNER_TEMP="$tmp/runner" FTS_DIRECT_PK_EXPECTED_MODE="$bad_mode" \
+    CHECK_FTS_DIRECT_PK_SQL=0 bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/invalid-direct-mode" \
+    >"$tmp/invalid-direct-mode.log" 2>&1
+  status=$?
+  set -e
+  test "$status" -eq 2
+  test ! -e "$tmp/runner/lifecycle"
 done
 run_fixture pending-schema
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 3
@@ -228,11 +242,30 @@ grep -Fq "steps.original_fts_mysqltests.outcome == 'failure'" "$workflow"
 
 python3 - "$source_dir/run-selected-mysqltests.py" "$workflow" <<'PY'
 import importlib.util
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
+import textwrap
 
 path = pathlib.Path(sys.argv[1])
 workflow_text = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+validation_step = workflow_text.split("      - name: Validate requested commit", 1)[1].split(
+    "      - name: Reclaim preinstalled hosted-runner space", 1)[0]
+validation_script = textwrap.dedent(validation_step.split("        run: |\n", 1)[1])
+with tempfile.TemporaryDirectory(prefix="fts-workflow-validation-") as temp:
+    env = dict(os.environ, RUNNER_TEMP=temp, GITHUB_ENV=temp + "/env",
+               GITHUB_WORKSPACE=temp, SOURCE_REF="1" * 40, CANDIDATE_REF="",
+               RUN_FTS="1", PROFILE_FTS="0", FTS_PROFILE_PHASE="warm",
+               FTS_DIAGNOSTICS="normal", CHECK_FTS_AUX_REUSE="0")
+    for mode, enabled, expected in (("legacy", "0", 0), ("legacy", "1", 0),
+                                    ("direct", "1", 0), ("direct", "0", 2),
+                                    ("invalid", "1", 2)):
+        result = subprocess.run(["bash", "-eu", "-c", validation_script],
+            env=dict(env, FTS_DIRECT_PK_EXPECTED_MODE=mode, CHECK_FTS_DIRECT_PK=enabled),
+            capture_output=True, text=True, timeout=10)
+        assert result.returncode == expected, (mode, enabled, result.stderr)
 spec = importlib.util.spec_from_file_location("selected_wrapper", path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

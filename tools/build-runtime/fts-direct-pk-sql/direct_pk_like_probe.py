@@ -135,8 +135,41 @@ def require_no_named_index(client: Client, db: str, table: str,
     return {"sql": sql, "named_index_absent": True}
 
 
+def verify_copied_pair_route(client: Client, db: str, source: Scenario, target: Scenario,
+                             source_rows: dict[int, Row], target_rows: dict[int, Row],
+                             catalog_client: Client | None = None) -> dict[str, Any]:
+    structure = base.verify_aux_structure(catalog_client or client, db, "direct", (source, target))
+    if not structure["verified"]:
+        raise base.CoverageBoundary(structure["reason"])
+    witnesses = [base.make_route_witness(db, scenario, rows, LIKE_MARKERS[0], INDEX_NAME)
+                 for scenario, rows in ((source, source_rows), (target, target_rows))]
+    route = base.verify_query_routes(client, "direct", structure, witnesses,
+                                     (source.table, target.table))
+    if not route["query_routing_verified"]:
+        raise base.CoverageBoundary(route["reason"])
+    return {"stage": "copied_native_route", "aux_structure": structure, "query_route": route}
+
+
+def has_complete_copied_routes(scenarios: list[dict[str, Any]],
+                               expected_pairs: tuple[str, ...] = (
+                                   "isolation", "drop_source", "drop_target")) -> bool:
+    if len(scenarios) != 2 or [s.get("unsigned") for s in scenarios] != [False, True]:
+        return False
+    for scenario in scenarios:
+        pairs = scenario.get("pairs", [])
+        if len(pairs) != 3 or {p.get("pair") for p in pairs} != set(expected_pairs):
+            return False
+        for pair in pairs:
+            routes = [stage for stage in pair.get("stages", [])
+                      if stage.get("stage") == "copied_native_route"]
+            if (len(routes) != 1 or not routes[0].get("aux_structure", {}).get("verified")
+                    or not routes[0].get("query_route", {}).get("query_routing_verified")):
+                return False
+    return True
+
+
 def setup_pair(client: Client, db: str, scenario: Scenario,
-               label: str) -> tuple[Scenario, Scenario, dict[int, Row], dict[int, Row], set[str], list[dict[str, Any]]]:
+               label: str, mode: str = "legacy") -> tuple[Scenario, Scenario, dict[int, Row], dict[int, Row], set[str], list[dict[str, Any]]]:
     prefix = "unsigned" if scenario.unsigned else "signed"
     source = named_scenario(scenario, f"{prefix}_{label}_source")
     target = named_scenario(scenario, f"{prefix}_{label}_target")
@@ -173,12 +206,16 @@ def setup_pair(client: Client, db: str, scenario: Scenario,
     expected_target = dict(expected_source)
     stages.append({"stage": "explicit_target_row_copy", "sql": copy_sql,
                    "evidence": base.validate_state(client, db, target, expected_target, tokens)})
+    if mode == "direct":
+        stages.append(verify_copied_pair_route(client, db, source, target,
+                                               expected_source, expected_target))
     return source, target, expected_source, expected_target, tokens, stages
 
 
-def run_isolation_pair(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
+def run_isolation_pair(client: Client, db: str, scenario: Scenario,
+                        mode: str = "legacy") -> dict[str, Any]:
     source, target, source_state_value, target_state, tokens, stages = setup_pair(
-        client, db, scenario, "isolation")
+        client, db, scenario, "isolation", mode)
     source_ref = f"{base.ident(db)}.{base.ident(source.table)}"
     target_ref = f"{base.ident(db)}.{base.ident(target.table)}"
 
@@ -213,9 +250,10 @@ def run_isolation_pair(client: Client, db: str, scenario: Scenario) -> dict[str,
     return {"pair": "isolation", "stages": stages}
 
 
-def run_drop_source_pair(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
+def run_drop_source_pair(client: Client, db: str, scenario: Scenario,
+                          mode: str = "legacy") -> dict[str, Any]:
     source, target, source_state_value, target_state, tokens, stages = setup_pair(
-        client, db, scenario, "dropsource")
+        client, db, scenario, "dropsource", mode)
     client.run(drop_fts_sql(db, source.table))
     stages.append({"stage": "drop_source_fts_target_survives",
                    "source_index": require_no_named_index(client, db, source.table, "drop_source"),
@@ -225,9 +263,10 @@ def run_drop_source_pair(client: Client, db: str, scenario: Scenario) -> dict[st
     return {"pair": "drop_source", "stages": stages}
 
 
-def run_drop_target_pair(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
+def run_drop_target_pair(client: Client, db: str, scenario: Scenario,
+                          mode: str = "legacy") -> dict[str, Any]:
     source, target, source_state_value, target_state, tokens, stages = setup_pair(
-        client, db, scenario, "droptarget")
+        client, db, scenario, "droptarget", mode)
     client.run(drop_fts_sql(db, target.table))
     stages.append({"stage": "drop_target_fts_source_survives",
                    "target_index": require_no_named_index(client, db, target.table, "drop_target"),
@@ -237,11 +276,12 @@ def run_drop_target_pair(client: Client, db: str, scenario: Scenario) -> dict[st
     return {"pair": "drop_target", "stages": stages}
 
 
-def run_scenario(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
+def run_scenario(client: Client, db: str, scenario: Scenario,
+                  mode: str = "legacy") -> dict[str, Any]:
     return {"unsigned": scenario.unsigned,
-            "pairs": [run_isolation_pair(client, db, scenario),
-                      run_drop_source_pair(client, db, scenario),
-                      run_drop_target_pair(client, db, scenario)]}
+            "pairs": [run_isolation_pair(client, db, scenario, mode),
+                      run_drop_source_pair(client, db, scenario, mode),
+                      run_drop_target_pair(client, db, scenario, mode)]}
 
 
 def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, Any]:
@@ -261,9 +301,15 @@ def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, 
         owned = True
         report["live_sql_executed"] = True
         for scenario in (base.SIGNED, base.UNSIGNED):
-            report["scenarios"].append(run_scenario(client, db, scenario))
+            report["scenarios"].append(run_scenario(client, db, scenario, mode))
         if mode == "direct":
-            raise base.CoverageBoundary(report["direct_route"]["reason"])
+            if not has_complete_copied_routes(report["scenarios"]):
+                raise base.CoverageBoundary(report["direct_route"]["reason"])
+            report["direct_route"].update(verified=True, index_used=INDEX_NAME,
+                proof_kind="bounded_conjunctive_evidence",
+                runtime_internal_branch_observed=False, runtime_doc_id_bytes_observed=False,
+                reason="all copied source/target families and executed query witnesses verified")
+            report["semantic_only"] = False
         report["status"] = "SCOPED_PASS"
     except base.CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", error=str(exc))

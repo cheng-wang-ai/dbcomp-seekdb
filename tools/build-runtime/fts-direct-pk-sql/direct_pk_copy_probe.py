@@ -200,7 +200,8 @@ def fork_sql(db: str, source: str, target: str) -> str:
 
 
 def setup_fork_pair(client: Client, catalog_client: Client, db: str,
-                    scenario: Scenario, label: str, task_timeout: float) -> tuple[
+                    scenario: Scenario, label: str, task_timeout: float,
+                    mode: str = "legacy") -> tuple[
                         Scenario, Scenario, dict[int, Row], dict[int, Row],
                         set[str], list[dict[str, Any]]]:
     prefix = "unsigned" if scenario.unsigned else "signed"
@@ -262,13 +263,17 @@ def setup_fork_pair(client: Client, catalog_client: Client, db: str,
                                       remaining, ready)
     stages.append({"stage": "fork_copied_nonempty_source", "sql": sql,
                    "completion": completion})
+    if mode == "direct":
+        stages.append(like.verify_copied_pair_route(client, db, source, target,
+                                                    source_state, target_state, catalog_client))
     return source, target, source_state, target_state, tokens, stages
 
 
 def run_fork_isolation_pair(client: Client, catalog_client: Client, db: str,
-                            scenario: Scenario, task_timeout: float) -> dict[str, Any]:
+                            scenario: Scenario, task_timeout: float,
+                            mode: str = "legacy") -> dict[str, Any]:
     source, target, source_state, target_state, tokens, stages = setup_fork_pair(
-        client, catalog_client, db, scenario, "isolation", task_timeout)
+        client, catalog_client, db, scenario, "isolation", task_timeout, mode)
     source_ref = f"{base.ident(db)}.{base.ident(source.table)}"
     target_ref = f"{base.ident(db)}.{base.ident(target.table)}"
 
@@ -300,9 +305,10 @@ def run_fork_isolation_pair(client: Client, catalog_client: Client, db: str,
 
 
 def run_fork_drop_source_index_pair(client: Client, catalog_client: Client, db: str,
-                                    scenario: Scenario, task_timeout: float) -> dict[str, Any]:
+                                    scenario: Scenario, task_timeout: float,
+                                    mode: str = "legacy") -> dict[str, Any]:
     source, target, source_state, target_state, tokens, stages = setup_fork_pair(
-        client, catalog_client, db, scenario, "dropsourcefts", task_timeout)
+        client, catalog_client, db, scenario, "dropsourcefts", task_timeout, mode)
     client.run(like.drop_fts_sql(db, source.table))
     stages.append({"stage": "fork_target_survives_source_fts_drop",
                    "source_index": like.require_no_named_index(
@@ -315,9 +321,10 @@ def run_fork_drop_source_index_pair(client: Client, catalog_client: Client, db: 
 
 
 def run_fork_drop_target_index_pair(client: Client, catalog_client: Client, db: str,
-                                    scenario: Scenario, task_timeout: float) -> dict[str, Any]:
+                                    scenario: Scenario, task_timeout: float,
+                                    mode: str = "legacy") -> dict[str, Any]:
     source, target, source_state, target_state, tokens, stages = setup_fork_pair(
-        client, catalog_client, db, scenario, "droptargetfts", task_timeout)
+        client, catalog_client, db, scenario, "droptargetfts", task_timeout, mode)
     client.run(like.drop_fts_sql(db, target.table))
     stages.append({"stage": "fork_source_survives_target_fts_drop",
                    "target_index": like.require_no_named_index(
@@ -330,13 +337,14 @@ def run_fork_drop_target_index_pair(client: Client, catalog_client: Client, db: 
 
 
 def run_fork_scenario(client: Client, catalog_client: Client, db: str,
-                      scenario: Scenario, task_timeout: float) -> dict[str, Any]:
+                      scenario: Scenario, task_timeout: float,
+                      mode: str = "legacy") -> dict[str, Any]:
     return {"unsigned": scenario.unsigned,
-            "pairs": [run_fork_isolation_pair(client, catalog_client, db, scenario, task_timeout),
+            "pairs": [run_fork_isolation_pair(client, catalog_client, db, scenario, task_timeout, mode),
                       run_fork_drop_source_index_pair(
-                          client, catalog_client, db, scenario, task_timeout),
+                          client, catalog_client, db, scenario, task_timeout, mode),
                       run_fork_drop_target_index_pair(
-                          client, catalog_client, db, scenario, task_timeout)]}
+                          client, catalog_client, db, scenario, task_timeout, mode)]}
 
 
 def run_probe(client: Client, mode: str, copy_mode: str, token: str | None = None,
@@ -364,13 +372,25 @@ def run_probe(client: Client, mode: str, copy_mode: str, token: str | None = Non
         report["live_sql_executed"] = True
         if copy_mode in {"like", "both"}:
             for scenario in (base.SIGNED, base.UNSIGNED):
-                report["like"].append(like.run_scenario(client, db, scenario))
+                report["like"].append(like.run_scenario(client, db, scenario, mode))
         if copy_mode in {"fork", "both"}:
             for scenario in (base.SIGNED, base.UNSIGNED):
                 report["fork"].append(run_fork_scenario(
-                    client, catalog, db, scenario, task_timeout))
+                    client, catalog, db, scenario, task_timeout, mode))
         if mode == "direct":
-            raise base.CoverageBoundary(report["direct_route"]["reason"])
+            required = (["like"] if copy_mode == "like" else ["fork"]
+                        if copy_mode == "fork" else ["like", "fork"])
+            pair_names = {"like": ("isolation", "drop_source", "drop_target"),
+                          "fork": ("fork_isolation_source_table_drop", "fork_drop_source_fts",
+                                   "fork_drop_target_fts")}
+            if not all(like.has_complete_copied_routes(report[kind], pair_names[kind])
+                       for kind in required):
+                raise base.CoverageBoundary(report["direct_route"]["reason"])
+            report["direct_route"].update(verified=True, index_used=like.INDEX_NAME,
+                proof_kind="bounded_conjunctive_evidence",
+                runtime_internal_branch_observed=False, runtime_doc_id_bytes_observed=False,
+                reason="all copied source/target families and executed query witnesses verified")
+            report["semantic_only"] = False
         report["status"] = "SCOPED_PASS"
     except base.CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", error=str(exc))

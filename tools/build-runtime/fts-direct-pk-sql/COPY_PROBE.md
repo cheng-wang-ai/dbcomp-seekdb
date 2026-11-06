@@ -1,6 +1,6 @@
 # Supported LIKE and FORK FTS copy probe
 
-`direct_pk_copy_probe.py` combines the frozen LIKE semantic probe with a bounded
+`direct_pk_copy_probe.py` combines the LIKE semantic probe with a bounded
 FORK TABLE probe. `--copy-mode` selects `like`, `fork`, or `both`; LIKE calls the
 existing implementation directly.
 
@@ -27,7 +27,7 @@ target surviving, and target-FTS deletion with the source surviving. Cleanup is
 limited to the exact database this invocation successfully created.
 
 ```sh
-python3 solutions/parallel-score-2026-11-06/direct_pk_copy_probe.py \
+python3 tools/build-runtime/fts-direct-pk-sql/direct_pk_copy_probe.py \
   --obclient /path/to/obclient --host 127.0.0.1 --port 2881 --user root \
   --timeout 120 --task-timeout 60 --expected-mode legacy --copy-mode both \
   --output /tmp/direct-pk-copy.json
@@ -36,7 +36,11 @@ python3 solutions/parallel-score-2026-11-06/direct_pk_copy_probe.py \
 The default loopback client performs catalog reads. A future integration may
 pass a separate authenticated `catalog_client`; system-catalog permission is a
 deployment prerequisite and is never inferred from an empty result. Permission
-or unknown-column failures return a clear coverage boundary. Direct mode remains
-`COVERAGE_BOUNDARY` because the actual copied-family query route is unverified.
+or unknown-column failures return a clear coverage boundary. In direct mode,
+after positive FORK completion, both copied families must pass the native catalog
+and exact-query witnesses described in `LIKE_PROBE.md`. Every requested copy
+kind requires all six fresh pairs. Missing evidence remains `COVERAGE_BOUNDARY`;
+contradictions fail. Runtime internals and document-ID bytes are not observed,
+and this implementation has not yet passed a live direct build.
 No mock test is live FORK/LIKE evidence, and this probe does not cover restart,
 compaction, cancellation, partitioned fallback, or MV/SPIV coexistence.

@@ -45,6 +45,14 @@ on:
         required: false
         default: false
         type: boolean
+      fts_direct_pk_expected_mode:
+        description: Expected persisted FTS family for the optional direct-PK SQL probes
+        required: false
+        default: legacy
+        type: choice
+        options:
+          - legacy
+          - direct
       fts_diagnostics:
         description: FTS diagnostic protocol
         required: true
@@ -78,6 +86,7 @@ jobs:
           FTS_DIAGNOSTICS: ${{ inputs.fts_diagnostics }}
           CHECK_FTS_AUX_REUSE: ${{ inputs.check_fts_aux_reuse && '1' || '0' }}
           CHECK_FTS_DIRECT_PK: ${{ inputs.check_fts_direct_pk && '1' || '0' }}
+          FTS_DIRECT_PK_EXPECTED_MODE: ${{ inputs.fts_direct_pk_expected_mode || 'legacy' }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
@@ -96,6 +105,14 @@ jobs:
           fi
           if [[ "$CHECK_FTS_DIRECT_PK" == "1" && ( "$RUN_FTS" != "1" || "$PROFILE_FTS" != "0" || -n "$CANDIDATE_REF" || "$FTS_DIAGNOSTICS" != "normal" ) ]]; then
             echo "direct-PK tests require source-only normal FTS correctness without profiling" >&2
+            exit 2
+          fi
+          if [[ "$FTS_DIRECT_PK_EXPECTED_MODE" != "legacy" && "$FTS_DIRECT_PK_EXPECTED_MODE" != "direct" ]]; then
+            echo "fts_direct_pk_expected_mode must be legacy or direct" >&2
+            exit 2
+          fi
+          if [[ "$FTS_DIRECT_PK_EXPECTED_MODE" == "direct" && "$CHECK_FTS_DIRECT_PK" != "1" ]]; then
+            echo "direct mode requires check_fts_direct_pk=true" >&2
             exit 2
           fi
           if [[ -n "$CANDIDATE_REF" && ! "$CANDIDATE_REF" =~ ^[0-9a-f]{40}$ ]]; then
@@ -481,6 +498,7 @@ jobs:
           FTS_CORRECTNESS_LABEL: base-before
           CHECK_FTS_AUX_REUSE: ${{ inputs.check_fts_aux_reuse && '1' || '0' }}
           CHECK_FTS_DIRECT_PK_SQL: ${{ inputs.check_fts_direct_pk && '1' || '0' }}
+          FTS_DIRECT_PK_EXPECTED_MODE: ${{ inputs.fts_direct_pk_expected_mode || 'legacy' }}
           DIAGNOSTIC_PHASE: fts
         run: >-
           bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"
