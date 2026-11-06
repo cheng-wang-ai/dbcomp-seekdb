@@ -928,6 +928,12 @@ PY
             --output "$output_dir/fts-functional-match-calibration.json" \
             > "$output_dir/fts-functional-match-calibration.log" 2>&1
         if [[ "$fts_direct_pk_expected_mode" == "direct" ]]; then
+          timeout --kill-after=15s 600s \
+            python3 "$script_dir/fts-direct-pk-sql/selector_coverage_probe.py" \
+              --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+              --timeout 120 --overall-timeout 540 \
+              --output "$output_dir/fts-selector-coverage.json" \
+              > "$output_dir/fts-selector-coverage.log" 2>&1
           # Preserve the original process logs before the isolated spill restart.
           # The fixed timed workload and its startup parameters stay unchanged.
           (output_dir="$output_dir/fts-before-spill-restart"; collect_logs)

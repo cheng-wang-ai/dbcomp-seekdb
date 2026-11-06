@@ -104,6 +104,18 @@ out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
 if os.environ.get("FAIL_DIRECT_PROBE") == "calibration":
     raise SystemExit(9)
 PY
+cat > "$helper/fts-direct-pk-sql/selector_coverage_probe.py" <<'PY'
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ["RUNNER_TEMP"])
+assert not (root / "sync-started").exists()
+assert sys.argv[sys.argv.index("--overall-timeout") + 1] == "540"
+with open(root / "probe-order", "a") as f:
+    f.write("selector-coverage\n")
+out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
+if os.environ.get("FAIL_DIRECT_PROBE") == "selector":
+    raise SystemExit(9)
+PY
 cat > "$helper/fts-direct-pk-sql/mixed_spill_probe.py" <<'PY'
 import json, os, pathlib, subprocess, sys
 root = pathlib.Path(os.environ["RUNNER_TEMP"])
@@ -140,7 +152,7 @@ test "$(cat "$tmp/runner/probe-order")" = $'benchmark\ncorrectness'
 for expected_mode in legacy direct; do
 failures=(none correctness build like copy calibration)
 if [[ "$expected_mode" == "direct" ]]; then
-  failures+=(spill-stop spill-start spill-ready spill)
+  failures+=(selector spill-stop spill-start spill-ready spill)
 fi
 for failure in "${failures[@]}"; do
   rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
@@ -155,8 +167,11 @@ for failure in "${failures[@]}"; do
   expected=$'benchmark\ncorrectness\ndirect-correctness'
   if [[ "$failure" != "correctness" ]]; then expected+=$'\ndirect-build'; fi
   if [[ "$failure" != "correctness" && "$failure" != "build" ]]; then expected+=$'\ndirect-like'; fi
-  if [[ "$failure" == "none" || "$failure" == "copy" || "$failure" == "calibration" || "$failure" == spill* ]]; then expected+=$'\ndirect-copy'; fi
-  if [[ "$failure" == "none" || "$failure" == "calibration" || "$failure" == spill* ]]; then expected+=$'\nfunctional-calibration'; fi
+  if [[ "$failure" == "none" || "$failure" == "copy" || "$failure" == "calibration" || "$failure" == "selector" || "$failure" == spill* ]]; then expected+=$'\ndirect-copy'; fi
+  if [[ "$failure" == "none" || "$failure" == "calibration" || "$failure" == "selector" || "$failure" == spill* ]]; then expected+=$'\nfunctional-calibration'; fi
+  if [[ "$expected_mode" == "direct" && ( "$failure" == "none" || "$failure" == "selector" || "$failure" == spill* ) ]]; then
+    expected+=$'\nselector-coverage'
+  fi
   if [[ "$expected_mode" == "direct" && ( "$failure" == "none" || "$failure" == spill* ) ]]; then
     expected+=$'\nspill-stop'
     if [[ "$failure" != "spill-stop" ]]; then expected+=$'\nspill-start'; fi
@@ -184,8 +199,10 @@ PY
     test -s "$tmp/output-$expected_mode-none/fts-direct-pk-copy.json"
     test -s "$tmp/output-$expected_mode-none/fts-functional-match-calibration.json"
     if [[ "$expected_mode" == "direct" ]]; then
+      test -s "$tmp/output-direct-none/fts-selector-coverage.json"
       test -s "$tmp/output-direct-none/fts-mixed-spill.json"
     else
+      test ! -e "$tmp/output-legacy-none/fts-selector-coverage.json"
       test ! -e "$tmp/output-legacy-none/fts-mixed-spill.json"
     fi
   elif [[ "$failure" == spill-* ]]; then

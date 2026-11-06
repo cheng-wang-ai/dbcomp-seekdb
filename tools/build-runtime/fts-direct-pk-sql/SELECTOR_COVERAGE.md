@@ -1,8 +1,10 @@
 # Hidden-PK and fallback SQL controls
 
-Status: standalone helper with offline tests. It has not run against a database
-and is not yet integrated into the diagnostic runner. It does not activate any
-product selector or change the frozen benchmark.
+Status: helper and runner integration with offline tests; no live database
+execution yet. The runner invokes it only in direct mode, after the fixed timed
+workload and five existing probes, before the mixed-spill restart. It does not
+activate any product selector or change the frozen benchmark. A failure stops
+the later spill probe and retains the runner's isolated-instance cleanup.
 
 The owned fixture database contains six separate tables:
 
