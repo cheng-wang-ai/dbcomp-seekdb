@@ -41,7 +41,7 @@ on:
         default: false
         type: boolean
       check_fts_direct_pk:
-        description: Build and run the real-kernel direct-PK plumbing test before object cleanup
+        description: Build and run both real-kernel direct-PK tests before object cleanup
         required: false
         default: false
         type: boolean
@@ -324,7 +324,7 @@ jobs:
           test -x build_release/src/observer/seekdb
           df -h /
 
-      - name: Build and run direct-PK plumbing tests
+      - name: Build and run direct-PK plumbing and runtime tests
         id: fts_direct_pk
         if: inputs.check_fts_direct_pk && steps.build_seekdb.outcome == 'success'
         continue-on-error: true
@@ -335,13 +335,23 @@ jobs:
           set -euo pipefail
           test_dir="$DIAGNOSTIC_DIR/fts-direct-pk"
           mkdir -p "$test_dir"
+          printf 'failed\n' > "$test_dir/status.txt"
           git rev-parse HEAD > "$test_dir/commit.txt"
           test "$(cat "$test_dir/commit.txt")" = "$SOURCE_REF"
-          cmake --build build_release --target fts_direct_pk_stage1_test -j2 \
+          cmake --build build_release --target fts_direct_pk_stage1_test fts_direct_pk_runtime_test -j2 \
             2>&1 | tee "$test_dir/build.log"
-          test -x build_release/src/observer/fts_direct_pk_stage1_test
-          timeout 120 build_release/src/observer/fts_direct_pk_stage1_test \
-            2>&1 | tee "$test_dir/test.log"
+          failed=0
+          for target in fts_direct_pk_stage1_test fts_direct_pk_runtime_test; do
+            printf 'failed\n' > "$test_dir/$target.status.txt"
+            if [[ -x "build_release/src/observer/$target" ]] && \
+              timeout 120 "build_release/src/observer/$target" \
+                2>&1 | tee "$test_dir/$target.log"; then
+              printf 'passed\n' > "$test_dir/$target.status.txt"
+            else
+              failed=1
+            fi
+          done
+          test "$failed" = 0
           printf 'passed\n' > "$test_dir/status.txt"
 
       - name: Upload direct-PK plumbing test diagnostics
