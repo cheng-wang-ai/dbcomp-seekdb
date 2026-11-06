@@ -144,11 +144,52 @@ def fixture(kind="NS", *, unsigned=False, base_id=100, database_id=10):
     return base_row, columns, all_aux, show, expected
 
 
+def hidden_fixture(*, with_sequence=False):
+    values = fixture("NS" if with_sequence else "N")
+    values[1][0] = column(
+        catalog.HIDDEN_PK_COLUMN_ID, catalog.HIDDEN_PK_COLUMN_NAME,
+        position=1, obj_type=base.UINT_TYPE, length=8, nullable=0, hidden=1,
+        collation=base.BINARY_COLLATION)
+    for aux_row in values[2]:
+        if aux_row["index_type"] in {13, 14}:
+            direct_docs = [col for col in aux_row["columns"]
+                           if col["flags"] & base.DIRECT_FLAG]
+            if direct_docs:
+                direct_docs[0].update(
+                    id=catalog.HIDDEN_PK_COLUMN_ID,
+                    name=catalog.HIDDEN_PK_COLUMN_NAME,
+                    type=base.UINT_TYPE, flags=0)
+    values[4][0] = catalog.ExpectedFamily(
+        "n1", "hidden_increment", ("body_n",))
+    return values
+
+
 def resolve_fixture(values, source_identities=None):
     return catalog.resolve_multi_fts_families(*values, source_identities=source_identities)
 
 
 class PositiveResolutionTests(unittest.TestCase):
+    def test_hidden_increment_family_has_no_mapping(self):
+        result = resolve_fixture(hidden_fixture())
+        self.assertEqual([family.kind for family in result.families],
+                         ["hidden_increment"])
+        self.assertEqual(result.families[0].doc_id_column_id,
+                         catalog.HIDDEN_PK_COLUMN_ID)
+        self.assertEqual(result.mapping_table_ids, ())
+
+    def test_hidden_increment_and_sequence_share_only_sequence_mappings(self):
+        result = resolve_fixture(hidden_fixture(with_sequence=True))
+        self.assertEqual([family.kind for family in result.families],
+                         ["hidden_increment", "sequence"])
+        self.assertEqual(len(result.mapping_table_ids), 2)
+
+    def test_composite_primary_key_is_valid_for_sequence_family(self):
+        values = fixture("S")
+        values[1].append(column(30, "pk2", position=2, obj_type=base.INT_TYPE,
+                                nullable=0, collation=base.BINARY_COLLATION))
+        result = resolve_fixture(values)
+        self.assertEqual(result.families[0].kind, "sequence")
+
     def test_synthetic_ns_keeps_generated_doc_and_native_identity_separate(self):
         values = fixture("NS")
         original_columns = deepcopy(values[1])
@@ -357,6 +398,12 @@ class FailureMatrixTests(unittest.TestCase):
         native[2].append(aux(999, 100, "__idx_100_fts_rowkey_doc", 11, (), status=2))
         with self.assertRaises(base.ProbeFailure):
             resolve_fixture(native)
+        hidden = hidden_fixture()
+        hidden[2].extend((
+            aux(997, 100, "__idx_100_fts_rowkey_doc", 11, (), status=2),
+            aux(998, 100, "__idx_100_fts_doc_rowkey", 12, (), status=2)))
+        with self.assertRaises(base.ProbeFailure):
+            resolve_fixture(hidden)
 
     def test_unsupported_global_pairs_are_coverage_boundaries(self):
         for inverse_type, docword_type in ((16, 17), (19, 20)):
@@ -385,18 +432,45 @@ class FailureMatrixTests(unittest.TestCase):
                 with self.subTest(pair=inverse_type, mutate=mutate), self.assertRaises(base.ProbeFailure):
                     resolve_fixture(values)
 
-    def test_hidden_and_composite_pk_are_coverage_boundaries(self):
-        composite = fixture("N")
-        composite[1].append(column(30, "pk2", position=2, obj_type=base.INT_TYPE,
-                                   nullable=0, collation=63))
-        with self.assertRaises(base.CoverageBoundary):
-            resolve_fixture(composite)
-        hidden = fixture("N")
-        for aux_row in hidden[2][1:3]:
-            doc = next(col for col in aux_row["columns"] if col["flags"] & base.DIRECT_FLAG)
-            doc.update(id=1, type=base.UINT_TYPE, flags=0)
-        with self.assertRaises(base.CoverageBoundary):
-            resolve_fixture(hidden)
+    def test_native_composite_and_malformed_sequence_primary_keys_fail(self):
+        native = fixture("N")
+        native[1].append(column(30, "pk2", position=2, obj_type=base.INT_TYPE,
+                                nullable=0, collation=base.BINARY_COLLATION))
+        with self.assertRaises(base.ProbeFailure):
+            resolve_fixture(native)
+        for mutate in (
+                lambda v: v[1].append(column(30, "pk2", position=3,
+                                              obj_type=base.INT_TYPE, nullable=0,
+                                              collation=base.BINARY_COLLATION)),
+                lambda v: v[1][0].update(nullable=1),
+                lambda v: v[1][0].update(flags=base.WORD_FLAG)):
+            values = fixture("S")
+            mutate(values)
+            with self.subTest(mutate=mutate), self.assertRaises(base.ProbeFailure):
+                resolve_fixture(values)
+
+    def test_hidden_increment_aux_and_base_contract_fail_closed(self):
+        mutations = [
+            lambda v: [next(col for col in aux_row["columns"]
+                            if col["id"] == catalog.HIDDEN_PK_COLUMN_ID).update(id=2)
+                       for aux_row in v[2] if aux_row["index_type"] in {13, 14}],
+            lambda v: [next(col for col in aux_row["columns"]
+                            if col["id"] == catalog.HIDDEN_PK_COLUMN_ID).update(type=base.INT_TYPE)
+                       for aux_row in v[2] if aux_row["index_type"] in {13, 14}],
+            lambda v: [next(col for col in aux_row["columns"]
+                            if col["id"] == catalog.HIDDEN_PK_COLUMN_ID).update(flags=base.DIRECT_FLAG)
+                       for aux_row in v[2] if aux_row["index_type"] in {13, 14}],
+            lambda v: v[1][0].update(name="wrong_hidden_pk"),
+            lambda v: v[1][0].update(position=2),
+            lambda v: v[1][0].update(flags=base.DOC_ID_FLAG),
+            lambda v: v[1][0].update(hidden=0),
+            lambda v: v[1][0].update(collation=45),
+        ]
+        for mutate in mutations:
+            values = hidden_fixture()
+            mutate(values)
+            with self.subTest(mutate=mutate), self.assertRaises(base.ProbeFailure):
+                resolve_fixture(values)
 
     def test_copy_source_identity_residue_fails(self):
         source_values = fixture("NS", base_id=100)

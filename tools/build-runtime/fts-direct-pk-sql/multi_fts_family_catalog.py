@@ -28,12 +28,14 @@ STRING_TYPES = {22, 23, 24, 27, 28, 29, 30}
 AVAILABLE_STATUS = 2
 INDEX_TABLE_TYPE = 5
 USER_ROWKEY_LENGTH = 16 * 1024
+HIDDEN_PK_COLUMN_ID = 1
+HIDDEN_PK_COLUMN_NAME = "__pk_increment"
 
 
 @dataclass(frozen=True)
 class ExpectedFamily:
     logical_name: str
-    kind: Literal["native_signed", "native_unsigned", "sequence"]
+    kind: Literal["native_signed", "native_unsigned", "hidden_increment", "sequence"]
     user_source_columns: tuple[str, ...]
 
 
@@ -222,7 +224,8 @@ def _validate_expected(expected_families: Sequence[ExpectedFamily]) -> tuple[Exp
         if not isinstance(family, ExpectedFamily):
             raise ValueError("expected_families must contain ExpectedFamily records")
         base.ident(family.logical_name)
-        if family.kind not in {"native_signed", "native_unsigned", "sequence"}:
+        if family.kind not in {
+                "native_signed", "native_unsigned", "hidden_increment", "sequence"}:
             raise ValueError(f"invalid expected FTS family kind: {family.kind!r}")
         if family.logical_name in names:
             raise ValueError("duplicate expected FTS logical name")
@@ -310,16 +313,21 @@ def _classify_pair_table(aux: Mapping[str, Any], inverse: bool) -> tuple[str, in
     words = [column for column in columns if column.get("flags", 0) & base.WORD_FLAG]
     if direct and sequence:
         raise base.ProbeFailure("FTS auxiliary mixes native and sequence doc-ID roles")
-    if not direct and not sequence:
-        hidden = [column for column in rowkey if column.get("id") == 1 and column.get("type") == base.UINT_TYPE]
-        if hidden:
-            raise base.CoverageBoundary("hidden increment FTS doc ID is unsupported by this helper")
+    hidden = [column for column in rowkey
+              if column.get("id") == HIDDEN_PK_COLUMN_ID
+              and column.get("type") == base.UINT_TYPE]
+    if not direct and not sequence and not hidden:
         raise base.ProbeFailure("FTS auxiliary lacks a persisted doc-ID role")
-    docs = direct or sequence
+    if hidden and (direct or sequence):
+        raise base.ProbeFailure("hidden increment FTS doc-ID has a conflicting persisted role")
+    docs = direct or sequence or hidden
     if len(docs) != 1 or len(words) != 1:
         raise base.ProbeFailure("FTS auxiliary lacks a unique doc-ID or word role")
     doc, word = docs[0], words[0]
-    if doc["flags"] & (base.WORD_FLAG | (base.DOC_ID_FLAG if direct else base.DIRECT_FLAG)):
+    conflicting_doc_flags = (base.WORD_FLAG
+                             | (base.DOC_ID_FLAG if direct or hidden else base.DIRECT_FLAG)
+                             | (base.DIRECT_FLAG if sequence or hidden else 0))
+    if doc["flags"] & conflicting_doc_flags:
         raise base.ProbeFailure("FTS doc-ID column has conflicting roles")
     if word["flags"] & (base.DIRECT_FLAG | base.DOC_ID_FLAG):
         raise base.ProbeFailure("FTS word column has conflicting roles")
@@ -328,7 +336,9 @@ def _classify_pair_table(aux: Mapping[str, Any], inverse: bool) -> tuple[str, in
         raise base.ProbeFailure("FTS inverse/docword rowkey order is wrong")
     if word.get("type") not in STRING_TYPES or word.get("length", 0) <= 0:
         raise base.ProbeFailure("FTS word column metadata is invalid")
-    if direct:
+    if hidden:
+        kind = "hidden_increment"
+    elif direct:
         if doc.get("nullable") != 0 or doc.get("type") not in {base.INT_TYPE, base.UINT_TYPE}:
             raise base.ProbeFailure("native FTS doc-ID metadata is invalid")
         kind = "native_signed" if doc["type"] == base.INT_TYPE else "native_unsigned"
@@ -370,12 +380,19 @@ def _base_linkage(family: ExpectedFamily, classification: tuple[str, int, int],
     by_name: dict[str, list[Mapping[str, Any]]] = {}
     for column in base_columns:
         by_name.setdefault(column.get("name"), []).append(column)
-    primary = [column for column in base_columns if column.get("position", 0) > 0]
-    if len(primary) != 1 or primary[0].get("position") != 1:
-        raise base.CoverageBoundary("composite or missing primary key is unsupported by this helper")
+    primary = sorted((column for column in base_columns if column.get("position", 0) > 0),
+                     key=lambda column: column["position"])
+    if (not primary
+            or [column["position"] for column in primary] != list(range(1, len(primary) + 1))
+            or any(column["nullable"] != 0
+                   or column["flags"] & (base.DIRECT_FLAG | base.DOC_ID_FLAG | base.WORD_FLAG)
+                   for column in primary)):
+        raise base.ProbeFailure("base primary-key metadata is malformed")
     if any(column.get("flags", 0) & base.DIRECT_FLAG for column in base_columns):
         raise base.ProbeFailure("direct FTS marker must not be persisted on the base table")
     if kind.startswith("native_"):
+        if len(primary) != 1:
+            raise base.ProbeFailure("native FTS doc-ID requires exactly one base primary-key column")
         pk = primary[0]
         expected_type = base.INT_TYPE if kind == "native_signed" else base.UINT_TYPE
         if (pk.get("id"), pk.get("type"), pk.get("nullable"), pk.get("hidden")) != (
@@ -383,6 +400,16 @@ def _base_linkage(family: ExpectedFamily, classification: tuple[str, int, int],
             raise base.ProbeFailure("native FTS doc-ID does not link to the unique base integer PK")
         if pk.get("flags", 0) & (base.DIRECT_FLAG | base.DOC_ID_FLAG | base.WORD_FLAG):
             raise base.ProbeFailure("base primary key has an invalid FTS role")
+    elif kind == "hidden_increment":
+        if len(primary) != 1:
+            raise base.ProbeFailure("hidden increment FTS doc-ID requires one base hidden primary key")
+        pk = primary[0]
+        if ((pk.get("id"), pk.get("name"), pk.get("type"), pk.get("nullable"),
+             pk.get("hidden"), pk.get("collation"), pk.get("position"),
+             pk.get("index_position"))
+                != (doc_id, HIDDEN_PK_COLUMN_NAME, base.UINT_TYPE, 0, 1,
+                    base.BINARY_COLLATION, 1, 0)):
+            raise base.ProbeFailure("hidden increment FTS doc-ID does not link to the base hidden PK")
     else:
         generated = [column for column in base_columns if column.get("flags", 0) & base.DOC_ID_FLAG]
         if len(generated) != 1 or generated[0].get("id") != doc_id:
