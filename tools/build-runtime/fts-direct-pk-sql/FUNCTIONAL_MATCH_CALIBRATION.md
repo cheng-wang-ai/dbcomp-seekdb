@@ -49,8 +49,20 @@ cleanup uses a separate bounded deadline of at most 30 seconds; an unacknowledge
 dispatched CREATE timeout never authorizes DROP and is reported as unknown rather
 than clean. A CREATE rejected before dispatch is reported separately.
 
+After each table's SQL matrix, the probe also reads and resolves both inline
+legacy FTS families using `multi_fts_family_catalog.py`. Four bounded catalog
+reads retain their SQL and raw rows; the complete snapshot and successful
+resolution are stored separately. The resolver requires the actual local
+inverse/docword pair, sequence identity and mappings, and each persisted
+`WORD_SEGMENT` expression's ordered source columns. A malformed catalog or
+operational timeout fails the probe and preserves completed query evidence.
+Catalog errors do not bypass the owned-database cleanup. The eight additional
+reads across the two tables remain within the existing 100-call budget.
+This proves catalog identities only; it does not prove which internal query
+child actually consumed a family. Live validation of this integration is pending.
+
 ```sh
-python3 solutions/parallel-score-2026-11-06/functional_match_calibration_probe.py \
+python3 tools/build-runtime/fts-direct-pk-sql/functional_match_calibration_probe.py \
   --obclient /path/to/obclient --host 127.0.0.1 --port 2881 --user root \
   --timeout 120 --overall-timeout 600 --expected-mode legacy \
   --output /tmp/functional-match-calibration.json

@@ -13,7 +13,7 @@ import secrets
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -33,22 +33,22 @@ UNSUPPORTED_ERROR_RE = re.compile(
     r"unknown (?:function|column).*(?:match|score)", re.IGNORECASE)
 
 
-def _load_base() -> Any:
-    name = "direct_pk_correctness_probe"
+def _load_sibling(name: str, path: Path) -> Any:
     existing = sys.modules.get(name)
     if getattr(existing, "__file__", None) is not None \
-            and Path(existing.__file__).resolve() == BASE_PATH:
+            and Path(existing.__file__).resolve() == path:
         return existing
-    spec = importlib.util.spec_from_file_location(name, BASE_PATH)
+    spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot import sibling probe: {BASE_PATH}")
+        raise RuntimeError(f"cannot import sibling probe: {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
-base = _load_base()
+base = _load_sibling("direct_pk_correctness_probe", BASE_PATH)
+catalog = _load_sibling("multi_fts_family_catalog", HERE / "multi_fts_family_catalog.py")
 Client = base.Client
 
 
@@ -656,6 +656,51 @@ def run_table(client: Any, db: str, scenario: CalibrationScenario,
     }
 
 
+def verify_legacy_catalog(client: Any, db: str, table: str,
+                          evidence: dict[str, Any]) -> None:
+    """Resolve both inline sequence families without claiming query-child identity."""
+    evidence.update(status="RUNNING", queries=[])
+
+    class RecordingCatalogClient:
+        failure: Exception | None = None
+
+        def run(self, sql: str) -> list[list[str]]:
+            query: dict[str, Any] = {"sql": sql}
+            evidence["queries"].append(query)
+            try:
+                rows = client.run(sql)
+                query["rows"] = rows
+                return rows
+            except Exception as exc:
+                self.failure = exc
+                query.update(error_type=type(exc).__name__, error=str(exc)[:500])
+                raise
+
+    reader = RecordingCatalogClient()
+    try:
+        try:
+            snapshot = catalog.read_multi_fts_catalog(reader, db, table)
+        except base.CoverageBoundary:
+            # This probe's transport/deadline failures remain failures. The
+            # generic catalog reader intentionally classifies unavailable SQL
+            # more broadly; preserve the original operational error here.
+            if reader.failure is not None:
+                raise reader.failure
+            raise
+        evidence["snapshot"] = asdict(snapshot)
+        resolution = catalog.resolve_multi_fts_families(
+            snapshot.base_row, snapshot.base_columns, snapshot.all_aux,
+            snapshot.show_index_rows,
+            (catalog.ExpectedFamily(INDEX_A, "sequence", ("a",)),
+             catalog.ExpectedFamily(INDEX_B, "sequence", ("b",))))
+        evidence.update(status="PASS", resolution=asdict(resolution))
+    except Exception as exc:
+        evidence.update(
+            status="COVERAGE_BOUNDARY" if isinstance(exc, base.CoverageBoundary) else "FAIL",
+            error_type=type(exc).__name__, error=str(exc)[:1000])
+        raise
+
+
 def run_probe(client: Client, mode: str = "legacy", token: str | None = None,
               overall_timeout: float = 600.0,
               clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
@@ -686,6 +731,8 @@ def run_probe(client: Client, mode: str = "legacy", token: str | None = None,
             report["tables"].append(progress)
             completed = run_table(runner, db, scenario, progress["cases"])
             progress.update(completed)
+            progress["catalog"] = {}
+            verify_legacy_catalog(runner, db, scenario.table, progress["catalog"])
             progress["status"] = "PASS"
         report["source_derived_sql_calibrated"] = True
         report["status"] = "SCOPED_PASS"

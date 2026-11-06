@@ -368,7 +368,8 @@ class MatrixTests(unittest.TestCase):
 
 class ProbeTests(unittest.TestCase):
     def run_mocked(self, client):
-        with patch.object(probe, "run_table", return_value={"mock_only": True}):
+        with patch.object(probe, "run_table", return_value={"mock_only": True}), \
+                patch.object(probe, "verify_legacy_catalog"):
             return probe.run_probe(client, "legacy", "0123456789abcdef")
 
     def test_owned_database_cleanup_and_collision_safety(self):
@@ -433,6 +434,90 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.run_probe(client, "direct")
         self.assertEqual(client.sql, [])
+
+    def test_catalog_failure_keeps_completed_query_evidence_and_cleans_owned_db(self):
+        def fail_catalog(_runner, _db, _table, evidence):
+            evidence.update(status="FAIL", queries=[{"sql": "SELECT catalog", "rows": []}])
+            raise probe.base.ProbeFailure("wrong generated source")
+        client = RecordingClient()
+        with patch.object(probe, "run_table", return_value={"ordinary": {"mock_only": True}}), \
+                patch.object(probe, "verify_legacy_catalog", side_effect=fail_catalog):
+            report = probe.run_probe(client, "legacy", "0123456789abcdef")
+        self.assertEqual(report["status"], "FAIL")
+        self.assertTrue(report["tables"][0]["ordinary"]["mock_only"])
+        self.assertEqual(report["tables"][0]["catalog"]["queries"][0]["rows"], [])
+        self.assertTrue(report["cleanup"]["passed"])
+
+
+class CatalogIntegrationTests(unittest.TestCase):
+    @staticmethod
+    def answers(swap_words=False):
+        # Reuse the explicitly synthetic SS fixture, never an invented live result.
+        fixtures = probe._load_sibling(
+            "test_multi_fts_family_catalog", HERE / "test_multi_fts_family_catalog.py")
+        base_row, columns, auxiliaries, _show, _expected = fixtures.fixture("SS")
+        table = probe.SIGNED.table
+        names = {"body_s": "a", "body_n": "b"}
+        for column in columns:
+            column["name"] = names.get(column["name"], column["name"])
+            if "cur_default_value_hex" in column:
+                expr = bytes.fromhex(column["cur_default_value_hex"]).decode()
+                for old, new in names.items():
+                    expr = expr.replace(f"`{old}`", f"`{new}`")
+                column["cur_default_value_hex"] = expr.encode().hex()
+        aux_rows = []
+        for auxiliary in auxiliaries:
+            auxiliary["name"] = auxiliary["name"].replace("_s1", "_fta").replace("_s2", "_ftb")
+            if swap_words and auxiliary["index_type"] in {13, 14}:
+                word = next(col for col in auxiliary["columns"] if col["flags"] & probe.base.WORD_FLAG)
+                word["id"] = 41 - word["id"]
+            prefix = [str(auxiliary[key]) for key in
+                      ("id", "name", "database_id", "data_table_id", "table_type",
+                       "status", "index_type", "rowkey_column_num", "schema_version")]
+            aux_rows.extend(prefix + fixtures.ReaderTests.column_row(col)
+                            for col in auxiliary["columns"])
+            if not auxiliary["columns"]:
+                aux_rows.append(prefix + ["NULL"] * 11)
+        return [
+            [[str(base_row["id"]), str(base_row["database_id"]), table, "0", "1"]],
+            [fixtures.ReaderTests.column_row(col) + [col.get("cur_default_value_hex", "NULL")]
+             for col in columns],
+            aux_rows,
+            [list(fixtures.show_row(table, "fta", 1, "a")),
+             list(fixtures.show_row(table, "ftb", 1, "b"))],
+        ]
+
+    def test_real_reader_and_resolver_bind_both_mock_sequence_families(self):
+        client = RecordingClient(self.answers())
+        evidence = {}
+        probe.verify_legacy_catalog(client, "probe_db", probe.SIGNED.table, evidence)
+        self.assertEqual(evidence["status"], "PASS")
+        self.assertEqual(len(evidence["queries"]), 4)
+        families = evidence["resolution"]["families"]
+        self.assertEqual([(f["logical_name"], f["kind"], f["user_source_columns"]) for f in families],
+                         [("fta", "sequence", ("a",)), ("ftb", "sequence", ("b",))])
+        self.assertIn("cur_default_value_hex", evidence["snapshot"]["base_columns"][-1])
+
+    def test_swapped_words_fail_and_preserve_raw_catalog(self):
+        evidence = {}
+        with self.assertRaises(probe.base.ProbeFailure):
+            probe.verify_legacy_catalog(RecordingClient(self.answers(True)),
+                                        "probe_db", probe.SIGNED.table, evidence)
+        self.assertEqual(evidence["status"], "FAIL")
+        self.assertEqual(len(evidence["queries"]), 4)
+        self.assertIn("snapshot", evidence)
+        self.assertNotIn("resolution", evidence)
+
+    def test_catalog_timeout_is_failure_and_retains_dispatched_sql(self):
+        class TimeoutClient:
+            def run(self, _sql):
+                raise probe.base.ProbeFailure("overall deadline exhausted")
+        evidence = {}
+        with self.assertRaises(probe.base.ProbeFailure):
+            probe.verify_legacy_catalog(TimeoutClient(), "probe_db", probe.SIGNED.table, evidence)
+        self.assertEqual(evidence["status"], "FAIL")
+        self.assertEqual(len(evidence["queries"]), 1)
+        self.assertIn("SELECT", evidence["queries"][0]["sql"])
 
 
 if __name__ == "__main__":
