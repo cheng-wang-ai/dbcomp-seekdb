@@ -55,7 +55,19 @@ index, verifies retained rows, changes a primary key and text, deletes and reuse
 a boundary key, and rebuilds. Checking every historical token detects stale
 postings. This is additional SQL evidence, without a performance measurement.
 
-The optional `check_fts_direct_pk` diagnostic input runs both probes in legacy
+`direct_pk_like_probe.py` checks inherited FTS metadata on an initially empty
+CREATE TABLE LIKE target before explicitly copying rows. Independent fresh pairs
+check source/target mutation isolation and both index-drop directions. See
+`LIKE_PROBE.md` for its scope. Its direct route remains an explicit evidence gap.
+
+`direct_pk_copy_probe.py --copy-mode fork` checks populated FORK copies without
+inserting target rows or repairing missing indexes. It correlates actual DDL
+tasks with distinct source/target table IDs and requires positive target data
+and FTS checks even when no task remains. Fresh pairs cover mutation isolation,
+source table removal and both index-drop directions. See `COPY_PROBE.md` for
+catalog prerequisites and the remaining direct-route evidence gap.
+
+The optional `check_fts_direct_pk` diagnostic input runs all four probes in legacy
 mode after the fixed timed workload and existing correctness probe. Each probe
 has a 600-second external cap, in addition to per-command timeouts. Timeout or
 any nonzero result fails the diagnostic; the owned server is disposed by the

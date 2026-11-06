@@ -60,13 +60,15 @@ with open(base / "log/seekdb.log", "a") as f:
 out.write_text(json.dumps({"status": "passed"}))
 if os.environ.get("FAIL_PROBE") == str(probe_number): raise SystemExit(7)
 PY
-for probe in correctness build; do
+for probe in correctness build like copy; do
   cat > "$helper/fts-direct-pk-sql/direct_pk_${probe}_probe.py" <<'PY'
 import json, os, pathlib, sys
 kind = pathlib.Path(__file__).stem.removeprefix("direct_pk_").removesuffix("_probe")
 with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-order", "a") as f:
     f.write("direct-" + kind + "\n")
 assert sys.argv[sys.argv.index("--expected-mode") + 1] == "legacy"
+if kind == "copy":
+    assert sys.argv[sys.argv.index("--copy-mode") + 1] == "fork"
 out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
 out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
 if os.environ.get("FAIL_DIRECT_PROBE") == kind:
@@ -89,7 +91,7 @@ run_fixture() {
 run_fixture normal
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 1
 test "$(cat "$tmp/runner/probe-order")" = $'benchmark\ncorrectness'
-for failure in none correctness build; do
+for failure in none correctness build like copy; do
   rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
   set +e
   RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
@@ -100,11 +102,15 @@ for failure in none correctness build; do
   set -e
   expected=$'benchmark\ncorrectness\ndirect-correctness'
   if [[ "$failure" != "correctness" ]]; then expected+=$'\ndirect-build'; fi
+  if [[ "$failure" != "correctness" && "$failure" != "build" ]]; then expected+=$'\ndirect-like'; fi
+  if [[ "$failure" == "none" || "$failure" == "copy" ]]; then expected+=$'\ndirect-copy'; fi
   test "$(cat "$tmp/runner/probe-order")" = "$expected"
   test "$(tail -1 "$tmp/runner/lifecycle")" = destroy
   if [[ "$failure" == "none" ]]; then
     test "$status" -eq 0
     test -s "$tmp/output-direct-none/fts-direct-pk-build.json"
+    test -s "$tmp/output-direct-none/fts-direct-pk-like.json"
+    test -s "$tmp/output-direct-none/fts-direct-pk-copy.json"
   else
     test "$status" -eq 9
   fi
