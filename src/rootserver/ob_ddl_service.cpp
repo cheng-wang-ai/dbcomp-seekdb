@@ -17000,17 +17000,14 @@ int ObDDLService::rebuild_table_schema_with_new_id(const ObTableSchema &orig_tab
     } //end for
 
     if (OB_SUCC(ret) && !domain_schema_array.empty()) {
-      bool need_doc_id = false;
       bool need_vid = false;
-      if (OB_FAIL(ObFtsIndexBuilderUtil::check_need_doc_id(new_table_schema, need_doc_id))) {
-      } else if (OB_FAIL(ObVectorIndexUtil::check_need_vid(new_table_schema, need_vid))) {
+      if (OB_FAIL(ObVectorIndexUtil::check_need_vid(new_table_schema, need_vid))) {
       } else if (OB_FAIL(ObDomainIndexBuilderUtil::retrieve_complete_domain_index(shared_schema_array,
                                                                                   domain_schema_array,
                                                                                   aux_schema_array,
                                                                                   allocator,
                                                                                   new_table_id,
                                                                                   new_schemas,
-                                                                                  need_doc_id,
                                                                                   need_vid))) {
       }
     }

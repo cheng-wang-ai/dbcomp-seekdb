@@ -58,7 +58,6 @@ public:
                                             ObArenaAllocator &allocator,
                                             const uint64_t new_data_table_id,
                                             ObIArray<ObTableSchema> &rebuid_index_schemas,
-                                            const bool need_doc_id,
                                             const bool need_vid);
 
 private:

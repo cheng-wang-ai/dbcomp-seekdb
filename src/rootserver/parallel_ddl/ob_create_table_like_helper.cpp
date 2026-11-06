@@ -268,14 +268,12 @@ int ObCreateTableLikeHelper::generate_aux_table_schemas_()
     }// end heap var
     if (OB_SUCC(ret) && !domain_schema_array.empty()) {
       new_table_schema = &(new_tables_.at(0));
-      bool need_doc_id = false;
       bool need_vid = false;
       OB_ASSERT(new_table_schema != nullptr);
-      if (OB_FAIL(ObFtsIndexBuilderUtil::check_need_doc_id(*new_table_schema, need_doc_id))) {
-      } else if (OB_FAIL(ObVectorIndexUtil::check_need_vid(*new_table_schema, need_vid))) {
+      if (OB_FAIL(ObVectorIndexUtil::check_need_vid(*new_table_schema, need_vid))) {
       } else if (OB_FAIL(ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
                      shared_schema_array, domain_schema_array, aux_schema_array, allocator_, new_table_id, new_tables_,
-                     need_doc_id, need_vid))) {
+                     need_vid))) {
       }
     }
     new_table_schema = &(new_tables_.at(0));

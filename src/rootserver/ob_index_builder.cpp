@@ -1780,7 +1780,6 @@ int ObIndexBuilder::check_has_none_shared_index_tables_for_fts_or_multivalue_ind
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(schema_guard.get_index_schemas_with_data_table_id(data_table_id, indexs))) {
   } else {
-    bool has_other_fts_index = false;
     for (int64_t i = 0; OB_SUCC(ret) && !has_fts_or_multivalue_index && i < indexs.count(); ++i) {
       const ObSimpleTableSchemaV2 *index_schema = indexs.at(i);
       if (OB_ISNULL(index_schema)) {
@@ -1790,12 +1789,30 @@ int ObIndexBuilder::check_has_none_shared_index_tables_for_fts_or_multivalue_ind
       } else if (index_schema->get_index_status() == ObIndexStatus::INDEX_STATUS_INDEX_ERROR) {
         // The index is in drop state
         continue;
-      } else if (index_schema->is_fts_index_aux() ||
-                 index_schema->is_fts_doc_word_aux() ||
-                 index_schema->is_multivalue_index_aux() ||
-                 index_schema->is_vec_spiv_index_aux()) {
-        // none-shared-index tables still exist. shared-index table for FTS/MULTI-VALUE index should not be deleted
-        has_fts_or_multivalue_index = true;
+      } else if (index_schema->is_fts_index_aux() || index_schema->is_fts_doc_word_aux()
+                 || index_schema->is_multivalue_index_aux() || index_schema->is_vec_spiv_index_aux()) {
+        const ObTableSchema *full_index_schema = nullptr;
+        if (OB_FAIL(schema_guard.get_table_schema(index_schema->get_table_id(), full_index_schema))) {
+        } else if (OB_ISNULL(full_index_schema)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (index_schema->is_multivalue_index_aux() || index_schema->is_vec_spiv_index_aux()) {
+          uint64_t doc_id_col_id = OB_INVALID_ID;
+          const int doc_id_ret = full_index_schema->get_docid_col_id(doc_id_col_id);
+          if (OB_SUCCESS == doc_id_ret) {
+            has_fts_or_multivalue_index = true;
+          } else if (OB_ERR_INDEX_KEY_NOT_FOUND != doc_id_ret) {
+            ret = doc_id_ret;
+          }
+        } else {
+          ObDocIDType doc_id_type = ObDocIDType::INVALID;
+          uint64_t doc_id_col_id = OB_INVALID_ID;
+          uint64_t word_col_id = OB_INVALID_ID;
+          if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                         *full_index_schema, doc_id_type, doc_id_col_id, word_col_id))) {
+          } else {
+            has_fts_or_multivalue_index = ObDocIDType::TABLET_SEQUENCE == doc_id_type;
+          }
+        }
       }
     }
   }

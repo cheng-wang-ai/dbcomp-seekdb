@@ -12255,7 +12255,12 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
   ObSEArray<ObAuxTableMetaInfo, 4> index_infos;
   bool need_calc_relevance = true;
   ObSEArray<ObExprConstraint, 2> constraints;
-  uint64_t docid_col_id = OB_INVALID_ID;
+  ObDocIDType inv_doc_id_type = ObDocIDType::INVALID;
+  ObDocIDType fwd_doc_id_type = ObDocIDType::INVALID;
+  uint64_t inv_doc_id_col_id = OB_INVALID_ID;
+  uint64_t fwd_doc_id_col_id = OB_INVALID_ID;
+  uint64_t inv_word_col_id = OB_INVALID_ID;
+  uint64_t fwd_word_col_id = OB_INVALID_ID;
   if (OB_ISNULL(match_against) || OB_ISNULL(get_stmt()) || OB_ISNULL(get_optimizer_context().get_query_ctx())) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_ISNULL(get_stmt())
@@ -12268,23 +12273,6 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
   } else if (OB_ISNULL(table_schema)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(table_schema->get_simple_index_infos(index_infos))) {
-  } else if (OB_FAIL(table_schema->get_docid_col_id(docid_col_id))) {
-    if (OB_ERR_INDEX_KEY_NOT_FOUND == ret) {
-      ret = OB_SUCCESS;
-    } else {
-    }
-  }
-  if (OB_FAIL(ret)) {
-  } else if (OB_INVALID_ID == docid_col_id) {
-    // do nothing
-  } else if (OB_FAIL(table_schema->get_doc_id_rowkey_tid(doc_id_rowkey_tid)) && OB_ERR_INDEX_KEY_NOT_FOUND != ret) {
-  } else if (OB_ERR_INDEX_KEY_NOT_FOUND == ret) {
-    // no fulltext index, retry
-    ret = OB_SCHEMA_EAGAIN;
-  } else if (OB_FAIL(table_schema->get_rowkey_doc_tid(rowkey_doc_tid)) && OB_ERR_INDEX_KEY_NOT_FOUND != ret) {
-  } else if (OB_ERR_INDEX_KEY_NOT_FOUND == ret) {
-    // no fulltext index, retry
-    ret = OB_SCHEMA_EAGAIN;
   }
 
   if (OB_FAIL(ret)) {
@@ -12297,7 +12285,7 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
   } else {
     bool found_fwd_idx = false;
     const ObString &inv_idx_name = inv_idx_schema->get_table_name_str();
-    for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count(); ++i) {
+    for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count() && !found_fwd_idx; ++i) {
       const ObAuxTableMetaInfo &index_info = index_infos.at(i);
       if (!share::schema::is_fts_doc_word_aux(index_info.index_type_)) {
         // skip
@@ -12306,16 +12294,37 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
         ret = OB_ERR_UNEXPECTED;
       } else {
         const ObString &fwd_idx_name = fwd_idx_schema->get_table_name_str();
-        // Dependency on the suffix length of the forward index table name
-        int64_t fwd_idx_suffix_len = strlen("_fts_doc_word");
-        ObString fwd_idx_prefix_name;
-        if (OB_UNLIKELY(fwd_idx_name.length() <= fwd_idx_suffix_len)) {
-          ret = OB_INVALID_ARGUMENT;
-        } else if (OB_FALSE_IT(fwd_idx_prefix_name.assign_ptr(fwd_idx_name.ptr(),
-                                                              fwd_idx_name.length() - fwd_idx_suffix_len))) {
-        } else if (fwd_idx_prefix_name.compare(inv_idx_name) == 0) {
+        static const ObString FTS_DOC_WORD_SUFFIX = ObString::make_string("_fts_doc_word");
+        const bool is_exact_pair = fwd_idx_name.length() == inv_idx_name.length() + FTS_DOC_WORD_SUFFIX.length()
+            && 0 == MEMCMP(fwd_idx_name.ptr(), inv_idx_name.ptr(), inv_idx_name.length())
+            && 0 == MEMCMP(fwd_idx_name.ptr() + inv_idx_name.length(),
+                           FTS_DOC_WORD_SUFFIX.ptr(), FTS_DOC_WORD_SUFFIX.length());
+        if (is_exact_pair) {
           found_fwd_idx = true;
           fwd_idx_tid = fwd_idx_schema->get_table_id();
+        }
+      }
+    }
+    if (OB_SUCC(ret)) {
+      if (OB_UNLIKELY(!found_fwd_idx)) {
+        ret = OB_SCHEMA_EAGAIN;
+      } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                     *inv_idx_schema, inv_doc_id_type, inv_doc_id_col_id, inv_word_col_id))) {
+      } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                     *fwd_idx_schema, fwd_doc_id_type, fwd_doc_id_col_id, fwd_word_col_id))) {
+      } else if (OB_UNLIKELY(inv_doc_id_type != fwd_doc_id_type
+                            || inv_doc_id_col_id != fwd_doc_id_col_id
+                            || inv_word_col_id != fwd_word_col_id)) {
+        ret = OB_SCHEMA_ERROR;
+      } else if (ObDocIDType::TABLET_SEQUENCE == inv_doc_id_type) {
+        if (OB_FAIL(table_schema->get_doc_id_rowkey_tid(doc_id_rowkey_tid))) {
+          if (OB_ERR_INDEX_KEY_NOT_FOUND == ret) {
+            ret = OB_SCHEMA_EAGAIN;
+          }
+        } else if (OB_FAIL(table_schema->get_rowkey_doc_tid(rowkey_doc_tid))) {
+          if (OB_ERR_INDEX_KEY_NOT_FOUND == ret) {
+            ret = OB_SCHEMA_EAGAIN;
+          }
         }
       }
     }
@@ -12338,6 +12347,8 @@ int ObLogPlan::prepare_text_retrieval_info(const uint64_t ref_table_id,
     tr_info.fwd_idx_tid_ = fwd_idx_tid;
     tr_info.doc_id_idx_tid_ = doc_id_rowkey_tid;
     tr_info.rowkey_idx_tid_ = rowkey_doc_tid;
+    tr_info.doc_id_type_ = inv_doc_id_type;
+    tr_info.doc_id_col_id_ = inv_doc_id_col_id;
     tr_info.data_table_id_ = ref_table_id;
     tr_info.pushdown_match_filter_ = nullptr;
     tr_info.need_calc_relevance_ = need_calc_relevance;

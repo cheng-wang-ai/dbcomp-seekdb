@@ -738,26 +738,36 @@ int ObDDLTaskUtil::check_need_update_domain_index_share_table_snapshot(
   int ret = OB_SUCCESS;
   ObDocIDType doc_id_type = ObDocIDType::INVALID;
   uint64_t docid_col_id = OB_INVALID_ID;
+  uint64_t word_col_id = OB_INVALID_ID;
   ObDocIDType vid_type = ObDocIDType::INVALID;
   uint64_t vid_col_id = OB_INVALID_ID;
 
   need_update_snapshot = false;
   bool is_index_with_docid = false;
+  bool is_persisted_fts_aux = false;
   bool is_index_with_vid = false;
   uint64_t domain_index_share_tid = OB_INVALID_ID;
   if (OB_ISNULL(table_schema) || OB_ISNULL(index_schema)) {
     ret = OB_ERR_SYS;
   } else {
     is_index_with_docid = index_schema->is_fts_index() || index_schema->is_multivalue_index() || index_schema->is_vec_spiv_index();
+    is_persisted_fts_aux = index_schema->is_fts_index_aux() || index_schema->is_fts_doc_word_aux();
     is_index_with_vid = index_schema->is_vec_hnsw_index();
   }
 
   if (!(create_index_arg.is_offline_rebuild_)) {
     // don't need update snapshot
-  } else if (is_index_with_docid && OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(*table_schema, doc_id_type))) {
+  } else if (is_persisted_fts_aux
+             && OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                    *index_schema, doc_id_type, docid_col_id, word_col_id))) {
+  } else if (!is_persisted_fts_aux && is_index_with_docid
+             && OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(*table_schema, doc_id_type))) {
   } else if (is_index_with_vid && OB_FAIL(ObVectorIndexUtil::determine_vid_type(*table_schema, vid_type))) {
-  } else if (doc_id_type == ObDocIDType::HIDDEN_INC_PK || vid_type == ObDocIDType::HIDDEN_INC_PK) {
-    FLOG_INFO("Hidden inc pk, skip update.", K(ret));
+  } else if (doc_id_type == ObDocIDType::HIDDEN_INC_PK
+             || doc_id_type == ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+             || doc_id_type == ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK
+             || vid_type == ObDocIDType::HIDDEN_INC_PK) {
+    FLOG_INFO("Native doc ID or hidden VID, skip update.", K(ret), K(doc_id_type), K(vid_type));
   } else if (create_index_arg.is_offline_rebuild_ && (
               (is_index_with_docid && OB_FAIL(table_schema->get_docid_col_id(docid_col_id))) ||
               (is_index_with_vid && OB_FAIL(table_schema->get_vec_index_vid_col_id(vid_col_id))))) {

@@ -49,6 +49,11 @@ public:
       const ObTableSchema &table_schema,
       ObDocIDType &doc_id_type,
       uint64_t &source_col_id);
+  static int classify_persisted_fts_aux(
+      const ObTableSchema &aux_schema,
+      ObDocIDType &doc_id_type,
+      uint64_t &doc_id_col_id,
+      uint64_t &word_col_id);
   static int check_need_doc_id(
       const ObTableSchema &table_schema,
       bool &need_doc_id);

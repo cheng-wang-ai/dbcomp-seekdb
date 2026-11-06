@@ -120,11 +120,10 @@ int ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
     ObArenaAllocator &allocator,
     const uint64_t new_data_table_id,
     ObIArray<ObTableSchema> &rebuid_index_schemas,
-    const bool need_doc_id,
     const bool need_vid)
 {
   int ret = OB_SUCCESS;
-  bool has_complete_fts = false;
+  bool has_complete_doc_id_consumer = false;
   bool has_complete_nhsw_vec = false;
   int64_t rowkey_doc_idx = -1;
   int64_t doc_rowkey_idx = -1;
@@ -152,20 +151,51 @@ int ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
     for (int64_t i = 0; OB_SUCC(ret) && i < domain_schema_array.count(); ++i) {
       const ObTableSchema &domain_index_schema = domain_schema_array.at(i);
       const ObString &domain_index_name = domain_index_schema.get_table_name_str();
-      if (domain_index_schema.is_multivalue_index_aux() ||
-          domain_index_schema.is_fts_index_aux()) {
-        if (!need_doc_id || (rowkey_doc_idx >= 0 && doc_rowkey_idx >= 0)) {
-          if (domain_index_schema.is_fts_index_aux()) {
-            int64_t index_aux_schema_idx = -1;
-            LOCATE_INDEX_IDX(INDEX_TYPE_FTS_DOC_WORD_LOCAL, index_aux_schema_idx);
-            if (OB_FAIL(ret)) {
-            } else if (index_aux_schema_idx >= 0) {
-              if (OB_FAIL(complete_index_schemas.push_back(domain_index_schema))) {
-              } else if (OB_FAIL(complete_index_schemas.push_back(aux_schema_array.at(index_aux_schema_idx)))) {
-              }
-            }
+      if (domain_index_schema.is_multivalue_index_aux()) {
+        uint64_t unused_doc_id_col_id = OB_INVALID_ID;
+        bool requires_mapping = false;
+        const int doc_id_ret = domain_index_schema.get_docid_col_id(unused_doc_id_col_id);
+        if (OB_SUCCESS == doc_id_ret) {
+          requires_mapping = true;
+        } else if (OB_ERR_INDEX_KEY_NOT_FOUND != doc_id_ret) {
+          ret = doc_id_ret;
+        }
+        if (OB_SUCC(ret) && (!requires_mapping || (rowkey_doc_idx >= 0 && doc_rowkey_idx >= 0))) {
+          if (OB_FAIL(complete_index_schemas.push_back(domain_index_schema))) {
+          } else if (requires_mapping) {
+            has_complete_doc_id_consumer = true;
+          }
+        }
+      } else if (domain_index_schema.is_fts_index_aux()) {
+        int64_t index_aux_schema_idx = -1;
+        LOCATE_INDEX_IDX(INDEX_TYPE_FTS_DOC_WORD_LOCAL, index_aux_schema_idx);
+        if (OB_FAIL(ret)) {
+        } else if (index_aux_schema_idx >= 0) {
+          const ObTableSchema &doc_word_schema = aux_schema_array.at(index_aux_schema_idx);
+          ObDocIDType inverse_doc_id_type = ObDocIDType::INVALID;
+          ObDocIDType doc_word_doc_id_type = ObDocIDType::INVALID;
+          uint64_t inverse_doc_id_col_id = OB_INVALID_ID;
+          uint64_t inverse_word_col_id = OB_INVALID_ID;
+          uint64_t doc_word_doc_id_col_id = OB_INVALID_ID;
+          uint64_t doc_word_word_col_id = OB_INVALID_ID;
+          if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                  domain_index_schema, inverse_doc_id_type,
+                  inverse_doc_id_col_id, inverse_word_col_id))) {
+          } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                         doc_word_schema, doc_word_doc_id_type,
+                         doc_word_doc_id_col_id, doc_word_word_col_id))) {
+          } else if (OB_UNLIKELY(inverse_doc_id_type != doc_word_doc_id_type
+                                 || inverse_doc_id_col_id != doc_word_doc_id_col_id
+                                 || inverse_word_col_id != doc_word_word_col_id)) {
+            ret = OB_SCHEMA_ERROR;
           } else {
-            if (OB_FAIL(complete_index_schemas.push_back(domain_index_schema))) {
+            const bool requires_mapping = ObDocIDType::TABLET_SEQUENCE == inverse_doc_id_type;
+            if (!requires_mapping || (rowkey_doc_idx >= 0 && doc_rowkey_idx >= 0)) {
+              if (OB_FAIL(complete_index_schemas.push_back(domain_index_schema))) {
+              } else if (OB_FAIL(complete_index_schemas.push_back(doc_word_schema))) {
+              } else if (requires_mapping) {
+                has_complete_doc_id_consumer = true;
+              }
             }
           }
         }
@@ -248,14 +278,12 @@ int ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < complete_index_schemas.count(); ++i) {
       const ObTableSchema &aux_index_schema = complete_index_schemas.at(i);
-      if (aux_index_schema.is_fts_index_aux() || aux_index_schema.is_multivalue_index_aux()) {
-        has_complete_fts = true;
-      } else if (aux_index_schema.is_vec_delta_buffer_type() || aux_index_schema.is_hybrid_vec_index_log_type()) {
+      if (aux_index_schema.is_vec_delta_buffer_type() || aux_index_schema.is_hybrid_vec_index_log_type()) {
         has_complete_nhsw_vec = true;
       }
     }
     if (OB_FAIL(ret)) {
-    } else if (has_complete_fts && need_doc_id) {
+    } else if (has_complete_doc_id_consumer) {
       if (OB_FAIL(rebuid_index_schemas.push_back(shared_schema_array.at(rowkey_doc_idx))) ||
           OB_FAIL(rebuid_index_schemas.push_back(shared_schema_array.at(doc_rowkey_idx)))) {
       }

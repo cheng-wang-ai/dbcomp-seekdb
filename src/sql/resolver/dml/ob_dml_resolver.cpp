@@ -40,6 +40,7 @@
 #include "sql/engine/expr/ob_expr_regexp.h"
 #include "sql/resolver/dcl/ob_dcl_resolver.h"
 #include "sql/resolver/ddl/ob_ddl_resolver.h"
+#include "sql/resolver/ddl/ob_fts_index_builder_util.h"
 #include "sql/hybrid_search/ob_hybrid_search_executor.h"
 #include "sql/engine/basic/ob_file_scan_utils.h"
 #include "sql/engine/basic/ob_jsonl_scan_utils.h"
@@ -12917,37 +12918,17 @@ int ObDMLResolver::resolve_match_index(
   int64_t inv_idx_tid = OB_INVALID_ID;
   int64_t fwd_idx_tid = OB_INVALID_ID;
   int64_t doc_rowkey_tid = OB_INVALID_ID;
-  uint64_t column_id = OB_INVALID_ID;
-  uint64_t database_id = OB_INVALID_ID;
   ObSEArray<ObAuxTableMetaInfo, 4> index_infos;
   const ObTableSchema *doc_rowkey_schema = nullptr;
   const ObTableSchema *inv_idx_schema = nullptr;
   const ObTableSchema *fwd_idx_schema = nullptr;
-  uint64_t docid_col_id = OB_INVALID_ID;
-  if (OB_FAIL(table_schema.get_docid_col_id(docid_col_id))) {
-    if (OB_ERR_INDEX_KEY_NOT_FOUND == ret) {
-      ret = OB_SUCCESS;
-    } else {
-    }
-  }
-  if (OB_FAIL(ret)) {
-  } else if (OB_FAIL(table_schema.get_simple_index_infos(index_infos))) {
-  } else if (OB_INVALID_ID != docid_col_id) {
-    database_id = table_schema.get_database_id();
-    for (int64_t i = 0; i < index_infos.count(); ++i) {
-      if (share::schema::is_doc_rowkey_aux(index_infos.at(i).index_type_)) {
-        doc_rowkey_tid = index_infos.at(i).table_id_;
-        break;
-      }
-    }
-    if (OB_UNLIKELY(OB_INVALID_ID == doc_rowkey_tid)) {
-      ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
-    } else if (OB_FAIL(schema_checker_->get_table_schema( doc_rowkey_tid, doc_rowkey_schema))) {
-    } else if (OB_ISNULL(doc_rowkey_schema)) {
-      ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
-    } else if (!doc_rowkey_schema->can_read_index() || !doc_rowkey_schema->is_index_visible()) {
-      ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
-    }
+  ObDocIDType inv_doc_id_type = ObDocIDType::INVALID;
+  ObDocIDType fwd_doc_id_type = ObDocIDType::INVALID;
+  uint64_t inv_doc_id_col_id = OB_INVALID_ID;
+  uint64_t fwd_doc_id_col_id = OB_INVALID_ID;
+  uint64_t inv_word_col_id = OB_INVALID_ID;
+  uint64_t fwd_word_col_id = OB_INVALID_ID;
+  if (OB_FAIL(table_schema.get_simple_index_infos(index_infos))) {
   }
   bool found_matched_index = false;
   for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count() && !found_matched_index; ++i) {
@@ -12976,26 +12957,56 @@ int ObDMLResolver::resolve_match_index(
     // find matched inverted index and forward index
     bool found_fwd_idx = false;
     const ObString &inv_idx_name = inv_idx_schema->get_table_name_str();
-    for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count(); ++i) {
+    for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count() && !found_fwd_idx; ++i) {
       const ObAuxTableMetaInfo &index_info = index_infos.at(i);
       if (!share::schema::is_fts_doc_word_aux(index_info.index_type_)) {
         // skip
       } else if (OB_FAIL(schema_checker_->get_table_schema( index_info.table_id_, fwd_idx_schema))) {
       } else if (OB_ISNULL(fwd_idx_schema)) {
         ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
-      } else if (!fwd_idx_schema->get_table_name_str().prefix_match(inv_idx_name)) {
-        // skip
-      } else if (!fwd_idx_schema->can_read_index() || !fwd_idx_schema->is_index_visible()) {
-        // index unavailable
       } else {
-        found_fwd_idx = true;
-        fwd_idx_tid = fwd_idx_schema->get_table_id();
+        const ObString &fwd_idx_name = fwd_idx_schema->get_table_name_str();
+        static const ObString FTS_DOC_WORD_SUFFIX = ObString::make_string("_fts_doc_word");
+        const bool is_exact_pair = fwd_idx_name.length() == inv_idx_name.length() + FTS_DOC_WORD_SUFFIX.length()
+            && 0 == MEMCMP(fwd_idx_name.ptr(), inv_idx_name.ptr(), inv_idx_name.length())
+            && 0 == MEMCMP(fwd_idx_name.ptr() + inv_idx_name.length(),
+                           FTS_DOC_WORD_SUFFIX.ptr(), FTS_DOC_WORD_SUFFIX.length());
+        if (!is_exact_pair) {
+          fwd_idx_schema = nullptr;
+        } else if (!fwd_idx_schema->can_read_index() || !fwd_idx_schema->is_index_visible()) {
+          fwd_idx_schema = nullptr;
+        } else {
+          found_fwd_idx = true;
+          fwd_idx_tid = fwd_idx_schema->get_table_id();
+        }
       }
     }
 
     if (OB_SUCC(ret)) {
       if (OB_UNLIKELY(!found_fwd_idx)) {
         ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
+      } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                     *inv_idx_schema, inv_doc_id_type, inv_doc_id_col_id, inv_word_col_id))) {
+      } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                     *fwd_idx_schema, fwd_doc_id_type, fwd_doc_id_col_id, fwd_word_col_id))) {
+      } else if (OB_UNLIKELY(inv_doc_id_type != fwd_doc_id_type
+                            || inv_doc_id_col_id != fwd_doc_id_col_id
+                            || inv_word_col_id != fwd_word_col_id)) {
+        ret = OB_SCHEMA_ERROR;
+      } else if (ObDocIDType::TABLET_SEQUENCE == inv_doc_id_type) {
+        for (int64_t i = 0; OB_INVALID_ID == doc_rowkey_tid && i < index_infos.count(); ++i) {
+          if (share::schema::is_doc_rowkey_aux(index_infos.at(i).index_type_)) {
+            doc_rowkey_tid = index_infos.at(i).table_id_;
+          }
+        }
+        if (OB_UNLIKELY(OB_INVALID_ID == doc_rowkey_tid)) {
+          ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
+        } else if (OB_FAIL(schema_checker_->get_table_schema(doc_rowkey_tid, doc_rowkey_schema))) {
+        } else if (OB_ISNULL(doc_rowkey_schema)
+                   || !doc_rowkey_schema->can_read_index()
+                   || !doc_rowkey_schema->is_index_visible()) {
+          ret = OB_ERR_FT_COLUMN_NOT_INDEXED;
+        }
       }
     }
   }

@@ -51,6 +51,9 @@ struct ObTextRetrievalInfo
     inv_idx_tid_(OB_INVALID_ID),
     fwd_idx_tid_(OB_INVALID_ID),
     doc_id_idx_tid_(OB_INVALID_ID),
+    rowkey_idx_tid_(OB_INVALID_ID),
+    doc_id_type_(ObDocIDType::INVALID),
+    doc_id_col_id_(OB_INVALID_ID),
     data_table_id_(OB_INVALID_ID),
     token_column_(NULL),
     token_cnt_column_(NULL),
@@ -67,10 +70,18 @@ struct ObTextRetrievalInfo
 
   TO_STRING_KV(K_(match_expr), K_(pushdown_match_filter), K_(sort_key), K_(topk_limit_expr),
                K_(topk_offset_expr), K_(with_ties), K_(need_calc_relevance), K_(inv_idx_tid),
-               K_(fwd_idx_tid), K_(doc_id_idx_tid), K_(column_boost_idx));
+               K_(fwd_idx_tid), K_(doc_id_idx_tid), K_(rowkey_idx_tid), K_(doc_id_type),
+               K_(doc_id_col_id), K_(column_boost_idx));
 
   bool need_sort() const { return sort_key_.expr_ != nullptr; }
   bool need_block_max_scan() const { return need_sort() && nullptr != topk_limit_expr_ && sort_key_.is_descending(); }
+  bool requires_mapping() const { return ObDocIDType::TABLET_SEQUENCE == doc_id_type_; }
+  bool uses_native_rowkey() const
+  {
+    return ObDocIDType::HIDDEN_INC_PK == doc_id_type_
+        || ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type_
+        || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type_;
+  }
   ObMatchFunRawExpr *match_expr_;
   ObRawExpr *pushdown_match_filter_;
   OrderItem sort_key_;  // for pushdown topk, only support match expr as sort expr
@@ -82,6 +93,8 @@ struct ObTextRetrievalInfo
   uint64_t fwd_idx_tid_;  // chosen aux forward index table id (doc-word)
   uint64_t doc_id_idx_tid_; // chosen aux doc_id index table id (doc-rowkey)
   uint64_t rowkey_idx_tid_; // chosen aux rowkey index table id (rowkey-doc)
+  ObDocIDType doc_id_type_; // persisted document-ID identity of the selected FTS family
+  uint64_t doc_id_col_id_; // persisted source column ID in the selected FTS family
   uint64_t data_table_id_; // chosen data table id
   // the following exprs are used for intermediate calculation of relevance score
   ObColumnRefRawExpr *token_column_;

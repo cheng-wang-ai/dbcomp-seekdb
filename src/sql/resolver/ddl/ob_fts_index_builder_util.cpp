@@ -160,6 +160,75 @@ int ObFtsIndexBuilderUtil::determine_fts_docid_type(
   return ret;
 }
 
+int ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+    const ObTableSchema &aux_schema,
+    ObDocIDType &doc_id_type,
+    uint64_t &doc_id_col_id,
+    uint64_t &word_col_id)
+{
+  int ret = OB_SUCCESS;
+  uint64_t first_rowkey_col_id = OB_INVALID_ID;
+  uint64_t second_rowkey_col_id = OB_INVALID_ID;
+  const ObColumnSchemaV2 *doc_id_col = nullptr;
+  const ObColumnSchemaV2 *word_col = nullptr;
+  doc_id_type = ObDocIDType::INVALID;
+  doc_id_col_id = OB_INVALID_ID;
+  word_col_id = OB_INVALID_ID;
+  if (OB_UNLIKELY(!(aux_schema.is_fts_index_aux() || aux_schema.is_fts_doc_word_aux())
+                  || 2 != aux_schema.get_rowkey_column_num())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_FAIL(aux_schema.get_rowkey_info().get_column_id(0, first_rowkey_col_id))) {
+  } else if (OB_FAIL(aux_schema.get_rowkey_info().get_column_id(1, second_rowkey_col_id))) {
+  } else if (OB_FAIL(aux_schema.get_fulltext_typed_col_ids(
+                 doc_id_col_id, doc_id_type, word_col_id))) {
+  } else if (OB_UNLIKELY(OB_INVALID_ID == doc_id_col_id
+                         || OB_INVALID_ID == word_col_id
+                         || doc_id_col_id == word_col_id
+                         || OB_ISNULL(doc_id_col = aux_schema.get_column_schema(doc_id_col_id))
+                         || OB_ISNULL(word_col = aux_schema.get_column_schema(word_col_id))
+                         || !doc_id_col->is_rowkey_column()
+                         || !word_col->is_rowkey_column()
+                         || !word_col->is_word_segment_column()
+                         || !word_col->is_string_type()
+                         || word_col->get_data_length() <= 0)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (aux_schema.is_fts_index_aux()
+             && OB_UNLIKELY(first_rowkey_col_id != word_col_id
+                            || second_rowkey_col_id != doc_id_col_id)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (aux_schema.is_fts_doc_word_aux()
+             && OB_UNLIKELY(first_rowkey_col_id != doc_id_col_id
+                            || second_rowkey_col_id != word_col_id)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (ObDocIDType::TABLET_SEQUENCE == doc_id_type) {
+    if (OB_UNLIKELY(ObVarcharType != doc_id_col->get_data_type()
+                    || CS_TYPE_BINARY != doc_id_col->get_collation_type()
+                    || OB_DOC_ID_COLUMN_BYTE_LENGTH != doc_id_col->get_data_length()
+                    || doc_id_col->is_nullable()
+                    || !doc_id_col->is_doc_id_column())) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else if (ObDocIDType::HIDDEN_INC_PK == doc_id_type) {
+    if (OB_UNLIKELY(ObUInt64Type != doc_id_col->get_data_type()
+                    || OB_HIDDEN_PK_INCREMENT_COLUMN_ID != doc_id_col_id)) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else if (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type) {
+    if (OB_UNLIKELY(ObIntType != doc_id_col->get_data_type()
+                    || !doc_id_col->is_fts_direct_doc_id_column())) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else if (ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type) {
+    if (OB_UNLIKELY(ObUInt64Type != doc_id_col->get_data_type()
+                    || !doc_id_col->is_fts_direct_doc_id_column())) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else {
+    ret = OB_SCHEMA_ERROR;
+  }
+  return ret;
+}
+
 int ObFtsIndexBuilderUtil::check_need_doc_id(
     const ObTableSchema &table_schema,
     bool &need_doc_id)

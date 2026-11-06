@@ -24,6 +24,7 @@
 #include "sql/optimizer/ob_log_update.h"
 #include "sql/optimizer/ob_log_exchange.h"
 #include "sql/rewrite/ob_transform_utils.h"
+#include "sql/resolver/ddl/ob_fts_index_builder_util.h"
 
 using namespace oceanbase;
 using namespace sql;
@@ -1996,7 +1997,17 @@ int ObDelUpdLogPlan::check_dml_table_write_dependency(
   } else if (index_schema.is_fts_index() || index_schema.is_multivalue_index()) {
     uint64_t rowkey_doc_id_tid = OB_INVALID_ID;
     uint64_t doc_id_col_id = OB_INVALID_ID;
-    if (OB_FAIL(table_schema->get_docid_col_id(doc_id_col_id))) {
+    uint64_t word_col_id = OB_INVALID_ID;
+    ObDocIDType doc_id_type = ObDocIDType::INVALID;
+    const bool is_fts_payload = index_schema.is_fts_index_aux()
+        || index_schema.is_fts_doc_word_aux();
+    if (is_fts_payload) {
+      if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+              index_schema, doc_id_type, doc_id_col_id, word_col_id))) {
+      } else if (ObDocIDType::TABLET_SEQUENCE == doc_id_type
+                 && OB_FAIL(table_schema->get_rowkey_doc_tid(rowkey_doc_id_tid))) {
+      }
+    } else if (OB_FAIL(table_schema->get_docid_col_id(doc_id_col_id))) {
       if (OB_UNLIKELY(OB_ERR_INDEX_KEY_NOT_FOUND != ret)) {
       } else {
         ret = OB_SUCCESS;
@@ -2017,18 +2028,31 @@ int ObDelUpdLogPlan::check_dml_table_write_dependency(
       bool found = false;
       for (int64_t i = 0; OB_SUCC(ret) && i < index_infos.count() && !found; ++i) {
         const ObAuxTableMetaInfo &index_info = index_infos.at(i);
-        const ObSimpleTableSchemaV2 *fwd_idx_schema = nullptr;
+        const ObTableSchema *fwd_idx_schema = nullptr;
         if (!share::schema::is_fts_doc_word_aux(index_info.index_type_)) {
           // skip
-        } else if (OB_FAIL(schema_guard->get_simple_table_schema( index_info.table_id_, fwd_idx_schema))) {
+        } else if (OB_FAIL(schema_guard->get_table_schema( index_info.table_id_, fwd_idx_schema))) {
         } else if (OB_ISNULL(fwd_idx_schema)) {
           // skip dropped fwd idx schema
-        } else if (!fwd_idx_schema->get_table_name_str().prefix_match(inv_idx_name)) {
+        } else if (fwd_idx_schema->get_table_name_str().length()
+                       != inv_idx_name.length() + strlen("_fts_doc_word")
+                   || !fwd_idx_schema->get_table_name_str().prefix_match(inv_idx_name)
+                   || !fwd_idx_schema->get_table_name_str().suffix_match("_fts_doc_word")) {
           // skip unmatched fwd idx
         } else {
           // found matched fwd idx
-          found = true;
-          if (OB_FAIL(read_dependent_tables.push_back(index_info.table_id_))) {
+          ObDocIDType fwd_doc_id_type = ObDocIDType::INVALID;
+          uint64_t fwd_doc_id_col_id = OB_INVALID_ID;
+          uint64_t fwd_word_col_id = OB_INVALID_ID;
+          if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                  *fwd_idx_schema, fwd_doc_id_type, fwd_doc_id_col_id, fwd_word_col_id))) {
+          } else if (OB_UNLIKELY(fwd_doc_id_type != doc_id_type
+                                || fwd_doc_id_col_id != doc_id_col_id
+                                || fwd_word_col_id != word_col_id)) {
+            ret = OB_SCHEMA_ERROR;
+          } else if (OB_FAIL(read_dependent_tables.push_back(index_info.table_id_))) {
+          } else {
+            found = true;
           }
         }
       }

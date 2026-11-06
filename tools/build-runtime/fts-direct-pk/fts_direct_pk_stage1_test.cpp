@@ -22,6 +22,7 @@
 #include "share/schema/ob_table_schema.h"
 #include "share/ob_rpc_struct.h"
 #include "sql/resolver/ddl/ob_fts_index_builder_util.h"
+#include "rootserver/ob_domain_index_builder_util.h"
 #include "rootserver/ddl_task/ob_fts_index_build_task.h"
 #include "storage/ob_table_dml_param.h"
 
@@ -335,6 +336,276 @@ void test_direct_schema_boundaries()
   }
 }
 
+void test_persisted_fts_aux_classifier()
+{
+  ObArenaAllocator allocator;
+  for (int type_idx = 0; type_idx < 4; ++type_idx) {
+    const ObDocIDType expected_type = static_cast<ObDocIDType>(type_idx + 1);
+    const uint64_t doc_id = ObDocIDType::HIDDEN_INC_PK == expected_type
+        ? OB_HIDDEN_PK_INCREMENT_COLUMN_ID
+        : (ObDocIDType::TABLET_SEQUENCE == expected_type
+            ? OB_APP_MIN_COLUMN_ID + 2 : OB_APP_MIN_COLUMN_ID);
+    const ObObjType obj_type = ObDocIDType::TABLET_SEQUENCE == expected_type
+        ? ObVarcharType
+        : (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == expected_type ? ObIntType : ObUInt64Type);
+    const int64_t flags = ObDocIDType::TABLET_SEQUENCE == expected_type
+        ? GENERATED_DOC_ID_COLUMN_FLAG
+        : ((ObDocIDType::DIRECT_SIGNED_BIGINT_PK == expected_type
+            || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == expected_type)
+            ? FTS_DIRECT_DOC_ID_COLUMN_FLAG : 0);
+    for (int family_idx = 0; family_idx < 2; ++family_idx) {
+      ObTableSchema schema(&allocator);
+      const bool inverse = 0 == family_idx;
+      init_aux_schema(schema, inverse ? INDEX_TYPE_FTS_INDEX_LOCAL : INDEX_TYPE_FTS_DOC_WORD_LOCAL);
+      if (inverse) {
+        add_column(schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+                   GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word", 1, true);
+        add_column(schema, allocator, doc_id, obj_type, flags, "doc_id", 2);
+      } else {
+        add_column(schema, allocator, doc_id, obj_type, flags, "doc_id", 1);
+        add_column(schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+                   GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word", 2, true);
+      }
+      require_valid_schema(schema, "persisted FTS classifier fixture is valid");
+      uint64_t actual_doc_id = OB_INVALID_ID;
+      uint64_t actual_word_id = OB_INVALID_ID;
+      ObDocIDType actual_type = ObDocIDType::INVALID;
+      require(OB_SUCCESS == ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                  schema, actual_type, actual_doc_id, actual_word_id),
+              "classify persisted FTS auxiliary");
+      require(expected_type == actual_type && doc_id == actual_doc_id
+              && OB_APP_MIN_COLUMN_ID + 1 == actual_word_id,
+              "persisted FTS auxiliary identity");
+    }
+  }
+
+  {
+    ObTableSchema wrong_order(&allocator);
+    init_aux_schema(wrong_order, INDEX_TYPE_FTS_INDEX_LOCAL);
+    add_column(wrong_order, allocator, OB_APP_MIN_COLUMN_ID, ObIntType,
+               FTS_DIRECT_DOC_ID_COLUMN_FLAG, "doc_id", 1);
+    add_column(wrong_order, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+               GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word", 2, true);
+    uint64_t doc_id = OB_INVALID_ID;
+    uint64_t word_id = OB_INVALID_ID;
+    ObDocIDType type = ObDocIDType::INVALID;
+    require(OB_SCHEMA_ERROR == ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                wrong_order, type, doc_id, word_id),
+            "inverse rowkey order is strict");
+  }
+  {
+    ObTableSchema mapping(&allocator);
+    init_aux_schema(mapping, INDEX_TYPE_ROWKEY_DOC_ID_LOCAL);
+    uint64_t doc_id = OB_INVALID_ID;
+    uint64_t word_id = OB_INVALID_ID;
+    ObDocIDType type = ObDocIDType::INVALID;
+    require(OB_SCHEMA_ERROR == ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+                mapping, type, doc_id, word_id),
+            "mapping auxiliary is outside persisted FTS classifier");
+  }
+}
+
+void set_fts_family_name(ObTableSchema &schema,
+                         ObIAllocator &allocator,
+                         const uint64_t data_table_id,
+                         const ObString &user_index_name,
+                         const ObIndexType index_type)
+{
+  ObString family_name = user_index_name;
+  ObString inner_name;
+  if (INDEX_TYPE_FTS_DOC_WORD_LOCAL == index_type) {
+    require(OB_SUCCESS == ObFtsIndexBuilderUtil::generate_fts_aux_index_name(
+                &allocator, index_type, user_index_name, family_name),
+            "generate FTS docword name");
+  }
+  require(OB_SUCCESS == ObTableSchema::build_index_table_name(
+              allocator, data_table_id, family_name, inner_name),
+          "build internal FTS family name");
+  require(OB_SUCCESS == schema.set_table_name(inner_name), "set FTS family name");
+}
+
+void init_persisted_family(ObTableSchema &inverse,
+                           ObTableSchema &docword,
+                           ObIAllocator &allocator,
+                           const ObDocIDType doc_id_type,
+                           const char *family_name = "family")
+{
+  const uint64_t data_table_id = 500001;
+  const uint64_t doc_id = ObDocIDType::HIDDEN_INC_PK == doc_id_type
+      ? OB_HIDDEN_PK_INCREMENT_COLUMN_ID
+      : (ObDocIDType::TABLET_SEQUENCE == doc_id_type
+          ? OB_APP_MIN_COLUMN_ID + 2 : OB_APP_MIN_COLUMN_ID);
+  const ObObjType obj_type = ObDocIDType::TABLET_SEQUENCE == doc_id_type
+      ? ObVarcharType
+      : (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type ? ObIntType : ObUInt64Type);
+  const int64_t flags = ObDocIDType::TABLET_SEQUENCE == doc_id_type
+      ? GENERATED_DOC_ID_COLUMN_FLAG
+      : ((ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type
+          || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type)
+          ? FTS_DIRECT_DOC_ID_COLUMN_FLAG : 0);
+  init_aux_schema(inverse, INDEX_TYPE_FTS_INDEX_LOCAL);
+  init_aux_schema(docword, INDEX_TYPE_FTS_DOC_WORD_LOCAL);
+  set_fts_family_name(inverse, allocator, data_table_id,
+                      ObString::make_string(family_name), INDEX_TYPE_FTS_INDEX_LOCAL);
+  set_fts_family_name(docword, allocator, data_table_id,
+                      ObString::make_string(family_name), INDEX_TYPE_FTS_DOC_WORD_LOCAL);
+  add_column(inverse, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+             GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word", 1, true);
+  add_column(inverse, allocator, doc_id, obj_type, flags, "doc_id", 2);
+  add_column(docword, allocator, doc_id, obj_type, flags, "doc_id", 1);
+  add_column(docword, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+             GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word", 2, true);
+  require_valid_schema(inverse, "persisted inverse fixture is valid");
+  require_valid_schema(docword, "persisted docword fixture is valid");
+}
+
+void init_mapping_pair(ObTableSchema &rowkey_doc,
+                       ObTableSchema &doc_rowkey,
+                       ObIAllocator &allocator)
+{
+  init_aux_schema(rowkey_doc, INDEX_TYPE_ROWKEY_DOC_ID_LOCAL);
+  init_aux_schema(doc_rowkey, INDEX_TYPE_DOC_ID_ROWKEY_LOCAL);
+  add_column(rowkey_doc, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk", 1);
+  add_column(rowkey_doc, allocator, OB_APP_MIN_COLUMN_ID + 2, ObVarcharType,
+             GENERATED_DOC_ID_COLUMN_FLAG, "doc_id");
+  add_column(doc_rowkey, allocator, OB_APP_MIN_COLUMN_ID + 2, ObVarcharType,
+             GENERATED_DOC_ID_COLUMN_FLAG, "doc_id", 1);
+  add_column(doc_rowkey, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk");
+  require_valid_schema(rowkey_doc, "rowkey-doc mapping fixture is valid");
+  require_valid_schema(doc_rowkey, "doc-rowkey mapping fixture is valid");
+}
+
+void test_retrieve_complete_fts_family()
+{
+  ObArenaAllocator allocator;
+  const uint64_t data_table_id = 500001;
+  {
+    ObTableSchema inverse(&allocator);
+    ObTableSchema docword(&allocator);
+    init_persisted_family(inverse, docword, allocator,
+                          ObDocIDType::DIRECT_SIGNED_BIGINT_PK);
+    ObArray<ObTableSchema> shared;
+    ObArray<ObTableSchema> domains;
+    ObArray<ObTableSchema> auxiliaries;
+    ObArray<ObTableSchema> rebuilt;
+    require(OB_SUCCESS == domains.push_back(inverse), "append direct inverse");
+    require(OB_SUCCESS == auxiliaries.push_back(docword), "append direct docword");
+    require(OB_SUCCESS == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "retrieve direct FTS family without shared mappings");
+    require(2 == rebuilt.count() && rebuilt.at(0).is_fts_index_aux()
+            && rebuilt.at(1).is_fts_doc_word_aux(),
+            "direct FTS family is complete without mappings");
+  }
+  {
+    ObTableSchema inverse(&allocator);
+    ObTableSchema docword(&allocator);
+    init_persisted_family(inverse, docword, allocator, ObDocIDType::TABLET_SEQUENCE);
+    ObArray<ObTableSchema> shared;
+    ObArray<ObTableSchema> domains;
+    ObArray<ObTableSchema> auxiliaries;
+    ObArray<ObTableSchema> rebuilt;
+    require(OB_SUCCESS == domains.push_back(inverse), "append sequence inverse");
+    require(OB_SUCCESS == auxiliaries.push_back(docword), "append sequence docword");
+    require(OB_SUCCESS == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "omit incomplete sequence FTS family");
+    require(rebuilt.empty(), "sequence family without mappings is omitted");
+
+    ObTableSchema rowkey_doc(&allocator);
+    ObTableSchema doc_rowkey(&allocator);
+    init_mapping_pair(rowkey_doc, doc_rowkey, allocator);
+    require(OB_SUCCESS == shared.push_back(rowkey_doc), "append rowkey-doc mapping");
+    require(OB_SUCCESS == shared.push_back(doc_rowkey), "append doc-rowkey mapping");
+    require(OB_SUCCESS == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "retrieve complete sequence FTS family");
+    require(4 == rebuilt.count() && rebuilt.at(0).is_rowkey_doc_id()
+            && rebuilt.at(1).is_doc_id_rowkey()
+            && rebuilt.at(2).is_fts_index_aux()
+            && rebuilt.at(3).is_fts_doc_word_aux(),
+            "sequence mappings are prepended once");
+  }
+  {
+    ObTableSchema inverse(&allocator);
+    ObTableSchema docword(&allocator);
+    init_persisted_family(inverse, docword, allocator, ObDocIDType::HIDDEN_INC_PK);
+    ObArray<ObTableSchema> shared;
+    ObArray<ObTableSchema> domains;
+    ObArray<ObTableSchema> auxiliaries;
+    ObArray<ObTableSchema> rebuilt;
+    require(OB_SUCCESS == domains.push_back(inverse), "append hidden inverse");
+    require(OB_SUCCESS == auxiliaries.push_back(docword), "append hidden docword");
+    require(OB_SUCCESS == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "retrieve hidden FTS family without shared mappings");
+    require(2 == rebuilt.count(), "hidden FTS family is complete without mappings");
+  }
+  {
+    ObTableSchema inverse(&allocator);
+    ObTableSchema docword(&allocator);
+    init_persisted_family(inverse, docword, allocator,
+                          ObDocIDType::DIRECT_SIGNED_BIGINT_PK, "missing_docword");
+    ObArray<ObTableSchema> shared;
+    ObArray<ObTableSchema> domains;
+    ObArray<ObTableSchema> auxiliaries;
+    ObArray<ObTableSchema> rebuilt;
+    require(OB_SUCCESS == domains.push_back(inverse), "append orphan inverse");
+    require(OB_SUCCESS == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "missing docword retains omission semantics");
+    require(rebuilt.empty(), "orphan inverse is omitted");
+  }
+  {
+    ObTableSchema signed_inverse(&allocator);
+    ObTableSchema signed_docword(&allocator);
+    ObTableSchema unsigned_inverse(&allocator);
+    ObTableSchema unsigned_docword(&allocator);
+    init_persisted_family(signed_inverse, signed_docword, allocator,
+                          ObDocIDType::DIRECT_SIGNED_BIGINT_PK, "mismatch");
+    init_persisted_family(unsigned_inverse, unsigned_docword, allocator,
+                          ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK, "mismatch");
+    ObArray<ObTableSchema> shared;
+    ObArray<ObTableSchema> domains;
+    ObArray<ObTableSchema> auxiliaries;
+    ObArray<ObTableSchema> rebuilt;
+    require(OB_SUCCESS == domains.push_back(signed_inverse), "append mismatched inverse");
+    require(OB_SUCCESS == auxiliaries.push_back(unsigned_docword), "append mismatched docword");
+    require(OB_SCHEMA_ERROR == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "inverse/docword identity mismatch fails");
+  }
+  {
+    ObTableSchema direct_inverse(&allocator);
+    ObTableSchema direct_docword(&allocator);
+    ObTableSchema sequence_inverse(&allocator);
+    ObTableSchema sequence_docword(&allocator);
+    init_persisted_family(direct_inverse, direct_docword, allocator,
+                          ObDocIDType::DIRECT_SIGNED_BIGINT_PK, "mixed_direct");
+    init_persisted_family(sequence_inverse, sequence_docword, allocator,
+                          ObDocIDType::TABLET_SEQUENCE, "mixed_sequence");
+    ObTableSchema rowkey_doc(&allocator);
+    ObTableSchema doc_rowkey(&allocator);
+    init_mapping_pair(rowkey_doc, doc_rowkey, allocator);
+    ObArray<ObTableSchema> shared;
+    ObArray<ObTableSchema> domains;
+    ObArray<ObTableSchema> auxiliaries;
+    ObArray<ObTableSchema> rebuilt;
+    require(OB_SUCCESS == shared.push_back(rowkey_doc), "append mixed rowkey-doc");
+    require(OB_SUCCESS == shared.push_back(doc_rowkey), "append mixed doc-rowkey");
+    require(OB_SUCCESS == domains.push_back(direct_inverse), "append mixed direct inverse");
+    require(OB_SUCCESS == domains.push_back(sequence_inverse), "append mixed sequence inverse");
+    require(OB_SUCCESS == auxiliaries.push_back(direct_docword), "append mixed direct docword");
+    require(OB_SUCCESS == auxiliaries.push_back(sequence_docword), "append mixed sequence docword");
+    require(OB_SUCCESS == rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
+                shared, domains, auxiliaries, allocator, data_table_id, rebuilt, false),
+            "retrieve mixed FTS families");
+    require(6 == rebuilt.count() && rebuilt.at(0).is_rowkey_doc_id()
+            && rebuilt.at(1).is_doc_id_rowkey(),
+            "mixed families prepend one shared mapping pair");
+  }
+}
+
 void assert_param_roundtrip(const ObDocIDType expected_type,
                             const uint64_t doc_id_column_id,
                             const ObObjType data_type,
@@ -584,7 +855,11 @@ void test_stage2a_selector()
     init_base_schema(schema);
     schema.set_part_level(PARTITION_LEVEL_ONE);
     add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "partitioned_pk", 1);
+    require(OB_SUCCESS == schema.get_part_option().set_part_expr(
+                ObString::make_string("partitioned_pk")),
+            "set real partition expression");
     require_valid_schema(schema, "partitioned fallback fixture is valid");
+    require(schema.is_partitioned_table(), "fixture is observably partitioned");
     ObDocIDType type = ObDocIDType::INVALID;
     uint64_t source_col_id = OB_INVALID_ID;
     require(OB_SUCCESS == ObFtsIndexBuilderUtil::determine_fts_docid_type(
@@ -843,6 +1118,8 @@ int main()
 {
   oceanbase::share::schema::test_legacy_boundaries();
   oceanbase::share::schema::test_direct_schema_boundaries();
+  oceanbase::share::schema::test_persisted_fts_aux_classifier();
+  oceanbase::share::schema::test_retrieve_complete_fts_family();
   oceanbase::share::schema::test_schema_param_roundtrips();
   oceanbase::share::schema::test_stage2a_decision_roundtrips();
   oceanbase::share::schema::test_stage2a_selector();

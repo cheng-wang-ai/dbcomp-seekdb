@@ -99,10 +99,8 @@ int ObForkTableUtil::collect_complete_domain_index_schemas(
   }
 
   if (OB_SUCC(ret) && !domain_schema_array.empty()) {
-    bool need_doc_id = false;
     bool need_vid = false;
-    if (OB_FAIL(ObFtsIndexBuilderUtil::check_need_doc_id(table_schema, need_doc_id))) {
-    } else if (OB_FAIL(ObVectorIndexUtil::check_need_vid(table_schema, need_vid))) {
+    if (OB_FAIL(ObVectorIndexUtil::check_need_vid(table_schema, need_vid))) {
     } else if (OB_FAIL(rootserver::ObDomainIndexBuilderUtil::retrieve_complete_domain_index(
                  shared_schema_array,
                  domain_schema_array,
@@ -110,7 +108,6 @@ int ObForkTableUtil::collect_complete_domain_index_schemas(
                  allocator,
                  table_schema.get_table_id(),
                  complete_index_schemas,
-                 need_doc_id,
                  need_vid))) {
     } else {
       for (int64_t i = 0; OB_SUCC(ret) && i < complete_index_schemas.count(); ++i) {
