@@ -480,6 +480,7 @@ jobs:
           FTS_DIAGNOSTICS_MODE: ${{ inputs.fts_diagnostics }}
           FTS_CORRECTNESS_LABEL: base-before
           CHECK_FTS_AUX_REUSE: ${{ inputs.check_fts_aux_reuse && '1' || '0' }}
+          CHECK_FTS_DIRECT_PK_SQL: ${{ inputs.check_fts_direct_pk && '1' || '0' }}
           DIAGNOSTIC_PHASE: fts
         run: >-
           bash "$GITHUB_WORKSPACE/.runtime-tools/tools/build-runtime/run-seekdb-diagnostics.sh"

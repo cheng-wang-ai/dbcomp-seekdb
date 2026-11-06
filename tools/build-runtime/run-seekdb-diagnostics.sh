@@ -9,6 +9,7 @@ profile_fts="${PROFILE_FTS:-0}"
 fts_profile_phase="${FTS_PROFILE_PHASE:-warm}"
 run_fts_correctness="${RUN_FTS_CORRECTNESS:-0}"
 check_fts_aux_reuse="${CHECK_FTS_AUX_REUSE:-0}"
+check_fts_direct_pk_sql="${CHECK_FTS_DIRECT_PK_SQL:-0}"
 fts_diagnostics_mode="${FTS_DIAGNOSTICS_MODE:-normal}"
 diagnostic_phase="${DIAGNOSTIC_PHASE:-all}"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +23,14 @@ client="$repo_root/deps/3rd/u01/obclient/bin/obclient"
 mysqltest_bin="$repo_root/deps/3rd/u01/obclient/bin/mysqltest"
 mysql_port=10100
 
+if [[ "$check_fts_direct_pk_sql" != "0" && "$check_fts_direct_pk_sql" != "1" ]]; then
+  echo "CHECK_FTS_DIRECT_PK_SQL must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$check_fts_direct_pk_sql" == "1" && ( "$run_fts" != "1" || "$profile_fts" != "0" || "$run_fts_correctness" != "1" || "$fts_diagnostics_mode" != "normal" || "$diagnostic_phase" != "fts" ) ]]; then
+  echo "direct-PK SQL probes require normal FTS correctness without profiling" >&2
+  exit 2
+fi
 if [[ "$check_fts_aux_reuse" != "0" && "$check_fts_aux_reuse" != "1" ]]; then
   echo "CHECK_FTS_AUX_REUSE must be 0 or 1" >&2
   exit 2
@@ -877,6 +886,14 @@ PY
         --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
         --label "${FTS_CORRECTNESS_LABEL:-$(git rev-parse --short=12 HEAD)}" \
         --output "$output_dir/fts-correctness.json" --timeout 180 --extended
+      if [[ "$check_fts_direct_pk_sql" == "1" ]]; then
+        timeout --kill-after=15s 600s \
+          python3 "$script_dir/fts-direct-pk-sql/direct_pk_correctness_probe.py" \
+            --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+            --expected-mode legacy --timeout 90 \
+            --output "$output_dir/fts-direct-pk-sql.json" \
+            > "$output_dir/fts-direct-pk-sql.log" 2>&1
+      fi
       if [[ "$check_fts_aux_reuse" == "1" ]]; then
         python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_probe.py" \
           --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
