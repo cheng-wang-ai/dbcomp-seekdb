@@ -61,6 +61,11 @@ public:
     return iter.child_doc_ids_.at(child_idx);
   }
 
+  static void pop_child_key(ObDASFuncDataIter &iter, const int64_t child_idx)
+  {
+    iter.child_doc_ids_.at(child_idx).pop_back();
+  }
+
   static bool is_valid_doc_id_meta(const ObDatumMeta &meta)
   {
     return ObDASFuncDataIter::is_valid_doc_id_meta(meta);
@@ -587,6 +592,71 @@ void test_functional_child_key_sorting()
                   || (2 == sequence_keys.at(0).second && 0 == sequence_keys.at(1).second))
               && 1 == sequence_keys.at(2).second,
           "sequence child retains duplicates and its distinct ordinal permutation");
+}
+
+void test_functional_native_rowkey_capture()
+{
+  for (int64_t unsigned_type = 0; unsigned_type < 2; ++unsigned_type) {
+    sql::ObExpr first_expr;
+    sql::ObExpr second_expr;
+    first_expr.datum_meta_.type_ = unsigned_type ? ObUInt64Type : ObIntType;
+    second_expr.datum_meta_ = first_expr.datum_meta_;
+    sql::ObDASFuncDataIter iter;
+    require(OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::prepare_domain_exprs(
+                iter, &first_expr, &second_expr), "prepare native functional children");
+    ObObj key;
+    ObRowkey rowkey(&key, 1);
+    for (int64_t ordinal = 0; ordinal < 2; ++ordinal) {
+      if (unsigned_type) {
+        key.set_uint64(ordinal == 0 ? UINT64_MAX : 0);
+      } else {
+        key.set_int(ordinal == 0 ? INT64_MIN : INT64_MAX);
+      }
+      require(OB_SUCCESS == iter.set_native_scan_rowkey(rowkey),
+              "capture actual HNSW base key without an eval frame");
+    }
+    key.set_null();
+    for (int64_t child = 0; child < 2; ++child) {
+      const auto &keys = sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, child);
+      require(2 == keys.count() && 0 == keys.at(0).second && 1 == keys.at(1).second,
+              "all native children retain aligned original ordinals");
+      require(unsigned_type
+                  ? (UINT64_MAX == keys.at(0).first.get_datum().get_uint()
+                     && 0 == keys.at(1).first.get_datum().get_uint())
+                  : (INT64_MIN == keys.at(0).first.get_datum().get_int()
+                     && INT64_MAX == keys.at(1).first.get_datum().get_int()),
+              "native children own exact signed/unsigned boundary key bytes");
+    }
+    require(OB_INVALID_ARGUMENT == iter.set_native_scan_rowkey(rowkey)
+                && 2 == iter.get_doc_id_count(), "reject NULL without appending");
+    if (unsigned_type) {
+      key.set_uint64(3);
+    } else {
+      key.set_int(3);
+    }
+    second_expr.datum_meta_.type_ = ObVarcharType;
+    require(OB_INVALID_ARGUMENT == iter.set_native_scan_rowkey(rowkey)
+                && 2 == sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, 1).count(),
+            "mixed sequence child cannot consume the native base key");
+    second_expr.datum_meta_.type_ = unsigned_type ? ObIntType : ObUInt64Type;
+    require(OB_INVALID_ARGUMENT == iter.set_native_scan_rowkey(rowkey)
+                && 2 == iter.get_doc_id_count(), "reject mismatched native signedness");
+    second_expr.datum_meta_ = first_expr.datum_meta_;
+    sql::ObDASFuncDataIterTestPeer::pop_child_key(iter, 1);
+    require(OB_ERR_UNEXPECTED == iter.set_native_scan_rowkey(rowkey)
+                && 2 == sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, 0).count()
+                && 1 == sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, 1).count(),
+            "rollback earlier child append when a later child ordinal is invalid");
+  }
+  sql::ObDASFuncDataIter empty_iter;
+  ObObj keys[2];
+  keys[0].set_int(1);
+  keys[1].set_int(2);
+  ObRowkey single(keys, 1);
+  ObRowkey composite(keys, 2);
+  require(OB_INVALID_ARGUMENT == empty_iter.set_native_scan_rowkey(single)
+              && OB_INVALID_ARGUMENT == empty_iter.set_native_scan_rowkey(composite),
+          "reject uninitialized iterator and composite base rowkey");
 }
 
 void test_functional_current_row_frame_capture()
@@ -1227,6 +1297,7 @@ int main()
   oceanbase::test_functional_domain_expr_alignment();
   oceanbase::test_functional_child_key_sorting();
   oceanbase::test_functional_current_row_frame_capture();
+  oceanbase::test_functional_native_rowkey_capture();
   oceanbase::test_ir_scan_function_lookup_rowkey_validation();
   oceanbase::test_match_child_shapes_and_sources();
   oceanbase::test_match_score_canonical_domain_projection();

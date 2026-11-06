@@ -129,7 +129,6 @@ int ObDASFuncDataIter::set_scan_rowkey(ObEvalCtx *eval_ctx,
                                        int64_t group_id)
 {
   int ret = OB_SUCCESS;
-  const int64_t ordinal = get_doc_id_count();
   ObSEArray<ObDocIdExt, 4> row_doc_ids;
   if (OB_ISNULL(eval_ctx) || OB_UNLIKELY(1 != rowkey_exprs.count())
       || OB_UNLIKELY(domain_id_exprs_.count() != iter_count_)
@@ -143,24 +142,67 @@ int ObDASFuncDataIter::set_scan_rowkey(ObEvalCtx *eval_ctx,
       } else if (OB_FAIL(row_doc_ids.push_back(doc_id))) {
       }
     }
-    int64_t appended_count = 0;
-    for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; ++i) {
-      if (OB_UNLIKELY(child_doc_ids_.at(i).count() != ordinal)) {
-        ret = OB_ERR_UNEXPECTED;
-      } else if (OB_FAIL(child_doc_ids_.at(i).push_back(
-                     std::make_pair(row_doc_ids.at(i), ordinal)))) {
-      } else {
-        ++appended_count;
-      }
-    }
-    if (OB_FAIL(ret)) {
-      for (int64_t i = 0; i < appended_count; ++i) {
-        child_doc_ids_.at(i).pop_back();
-      }
+    if (OB_SUCC(ret) && OB_FAIL(append_doc_ids(row_doc_ids))) {
     }
   }
   if (OB_SUCC(ret) && has_main_lookup_iter() && nullptr != lookup_ctdef
       && OB_FAIL(main_lookup_iter_->set_scan_rowkey(eval_ctx, rowkey_exprs, lookup_ctdef, alloc, group_id))) {
+  }
+  return ret;
+}
+
+int ObDASFuncDataIter::set_native_scan_rowkey(const ObRowkey &rowkey)
+{
+  int ret = OB_SUCCESS;
+  ObSEArray<ObDocIdExt, 4> row_doc_ids;
+  ObDocIdExt doc_id;
+  if (OB_UNLIKELY(1 != rowkey.get_obj_cnt()) || OB_ISNULL(rowkey.ptr())
+      || OB_UNLIKELY(has_main_lookup_iter()) || OB_UNLIKELY(iter_count_ <= 0)
+      || OB_UNLIKELY(domain_id_exprs_.count() != iter_count_)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else {
+    const ObObj &key = *rowkey.ptr();
+    if (OB_UNLIKELY(ObIntType != key.get_type() && ObUInt64Type != key.get_type())) {
+      ret = OB_INVALID_ARGUMENT;
+    } else if (OB_FAIL(doc_id.from_obj(key))) {
+    }
+    // Sequence or mixed children must use the mapping lookup iterator, which
+    // evaluates each child's domain expression through set_scan_rowkey().
+    for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; ++i) {
+      if (OB_ISNULL(domain_id_exprs_.at(i))
+          || OB_UNLIKELY(domain_id_exprs_.at(i)->datum_meta_.type_ != key.get_type())) {
+        ret = OB_INVALID_ARGUMENT;
+      } else if (OB_FAIL(row_doc_ids.push_back(doc_id))) {
+      }
+    }
+    if (OB_SUCC(ret) && OB_FAIL(append_doc_ids(row_doc_ids))) {
+    }
+  }
+  return ret;
+}
+
+int ObDASFuncDataIter::append_doc_ids(const ObIArray<ObDocIdExt> &row_doc_ids)
+{
+  int ret = OB_SUCCESS;
+  const int64_t ordinal = get_doc_id_count();
+  int64_t appended_count = 0;
+  if (OB_UNLIKELY(iter_count_ <= 0 || row_doc_ids.count() != iter_count_
+      || child_doc_ids_.count() != iter_count_)) {
+    ret = OB_INVALID_ARGUMENT;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; ++i) {
+    if (OB_UNLIKELY(child_doc_ids_.at(i).count() != ordinal)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(child_doc_ids_.at(i).push_back(
+                   std::make_pair(row_doc_ids.at(i), ordinal)))) {
+    } else {
+      ++appended_count;
+    }
+  }
+  if (OB_FAIL(ret)) {
+    for (int64_t i = 0; i < appended_count; ++i) {
+      child_doc_ids_.at(i).pop_back();
+    }
   }
   return ret;
 }

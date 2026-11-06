@@ -2346,14 +2346,12 @@ int ObDASHNSWScanIter::set_func_lookup_rowkey(ObRowkey &rowkey)
     }
   } else if (func_lookup_iter_->get_type() == ObDASIterType::DAS_ITER_FUNC_DATA) {
     ObDASFuncDataIter* func_data_iter = static_cast<ObDASFuncDataIter*>(func_lookup_iter_);
-    ObDocIdExt doc_id;
     if (rowkey.get_obj_cnt() != 1) {
       ret = OB_ERR_UNEXPECTED;
     } else if (func_data_iter->has_main_lookup_iter()) {
       ret = OB_ERR_UNEXPECTED;
     } else if (!func_lookup_first_scan_ && OB_FAIL(func_data_iter->reuse())) {
-    } else if (OB_FAIL(doc_id.from_obj(*rowkey.ptr()))){
-    } else if (OB_FAIL(func_data_iter->add_doc_id(doc_id))) {
+    } else if (OB_FAIL(func_data_iter->set_native_scan_rowkey(rowkey))) {
     }
   } else {
     ret = OB_ERR_UNEXPECTED;

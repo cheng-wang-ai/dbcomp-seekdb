@@ -85,6 +85,8 @@ public:
                               const ObDASScanCtDef *lookup_ctdef,
                               ObIAllocator *alloc,
                               int64_t group_id) override;
+  // HNSW supplies a base rowkey without an evaluated expression frame.
+  int set_native_scan_rowkey(const common::ObRowkey &rowkey);
   int64_t get_doc_id_count() const
   {
     return child_doc_ids_.empty() ? 0 : child_doc_ids_.at(0).count();
@@ -113,6 +115,7 @@ private:
         transaction::ObTxDesc *trans_desc,
         transaction::ObTxReadSnapshot *snapshot);
   int build_tr_merge_iters_rangekey();
+  int append_doc_ids(const common::ObIArray<ObDocIdExt> &row_doc_ids);
   static bool is_valid_doc_id_meta(const ObDatumMeta &meta);
   static int sort_doc_ids(
       ObSEArray<std::pair<ObDocIdExt, int>, 4> &doc_ids,

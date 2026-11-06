@@ -277,10 +277,9 @@ int ObDASLocalLookupIter::check_index_lookup()
             K(ret), K_(lookup_rowkey_cnt), K_(lookup_row_cnt),
             "trans_desc", data_plane::ObTxDescLogView(trans_desc_), KPC_(snapshot));
         }
-        const ObIArray<std::pair<ObDocIdExt, int>> &doc_ids = static_cast<ObDASFuncDataIter *>(data_table_iter_)->get_doc_ids();
-        for (int64_t i = 0; i < doc_ids.count(); i++) {
-          LOG_ERROR("dump doc ids of cache lookup das task", K(i), K(doc_ids.at(i).first.get_datum()));
-        }
+        const int64_t doc_id_count =
+            static_cast<ObDASFuncDataIter *>(data_table_iter_)->get_doc_id_count();
+        LOG_ERROR("functional lookup input row count", K(doc_id_count));
       }
     }
   } else {
