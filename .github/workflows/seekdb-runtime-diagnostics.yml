@@ -40,6 +40,11 @@ on:
         required: false
         default: false
         type: boolean
+      check_fts_direct_pk:
+        description: Build and run the real-kernel direct-PK plumbing test before object cleanup
+        required: false
+        default: false
+        type: boolean
       fts_diagnostics:
         description: FTS diagnostic protocol
         required: true
@@ -72,6 +77,7 @@ jobs:
           FTS_PROFILE_PHASE: ${{ inputs.fts_profile_phase }}
           FTS_DIAGNOSTICS: ${{ inputs.fts_diagnostics }}
           CHECK_FTS_AUX_REUSE: ${{ inputs.check_fts_aux_reuse && '1' || '0' }}
+          CHECK_FTS_DIRECT_PK: ${{ inputs.check_fts_direct_pk && '1' || '0' }}
         run: |
           echo "DIAGNOSTIC_DIR=$RUNNER_TEMP/seekdb-runtime-diagnostics" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/seekdb-ccache" >> "$GITHUB_ENV"
@@ -86,6 +92,10 @@ jobs:
           fi
           if [[ "$CHECK_FTS_AUX_REUSE" == "1" && ( "$RUN_FTS" != "1" || "$PROFILE_FTS" != "0" || -n "$CANDIDATE_REF" || "$FTS_DIAGNOSTICS" != "normal" ) ]]; then
             echo "aux reuse probes require source-only normal FTS correctness without profiling" >&2
+            exit 2
+          fi
+          if [[ "$CHECK_FTS_DIRECT_PK" == "1" && ( "$RUN_FTS" != "1" || "$PROFILE_FTS" != "0" || -n "$CANDIDATE_REF" || "$FTS_DIAGNOSTICS" != "normal" ) ]]; then
+            echo "direct-PK tests require source-only normal FTS correctness without profiling" >&2
             exit 2
           fi
           if [[ -n "$CANDIDATE_REF" && ! "$CANDIDATE_REF" =~ ^[0-9a-f]{40}$ ]]; then
@@ -313,6 +323,35 @@ jobs:
           cmake --build build_release --target seekdb -j2
           test -x build_release/src/observer/seekdb
           df -h /
+
+      - name: Build and run direct-PK plumbing tests
+        id: fts_direct_pk
+        if: inputs.check_fts_direct_pk && steps.build_seekdb.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          test_dir="$DIAGNOSTIC_DIR/fts-direct-pk"
+          mkdir -p "$test_dir"
+          git rev-parse HEAD > "$test_dir/commit.txt"
+          test "$(cat "$test_dir/commit.txt")" = "$SOURCE_REF"
+          cmake --build build_release --target fts_direct_pk_stage1_test -j2 \
+            2>&1 | tee "$test_dir/build.log"
+          test -x build_release/src/observer/fts_direct_pk_stage1_test
+          timeout 120 build_release/src/observer/fts_direct_pk_stage1_test \
+            2>&1 | tee "$test_dir/test.log"
+          printf 'passed\n' > "$test_dir/status.txt"
+
+      - name: Upload direct-PK plumbing test diagnostics
+        if: always() && inputs.check_fts_direct_pk
+        uses: actions/upload-artifact@v4
+        with:
+          name: seekdb-fts-direct-pk-${{ inputs.source_ref }}
+          path: ${{ env.DIAGNOSTIC_DIR }}/fts-direct-pk
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Check bounded compiler-cache save
         if: inputs.candidate_ref == '' && inputs.fts_diagnostics != 'pending-schema'
@@ -682,6 +721,7 @@ jobs:
           steps.diagnostics_fts.outcome == 'failure' ||
           steps.diagnostics_ai_column.outcome == 'failure' ||
           steps.paired_fts.outcome == 'failure' ||
+          steps.fts_direct_pk.outcome == 'failure' ||
           steps.original_fts_mysqltests.outcome == 'failure' ||
           (inputs.candidate_ref != '' &&
           steps.paired_fts.outputs.candidate_ready != 'true')
