@@ -1,0 +1,54 @@
+{
+  "source": "35f84ec6f4e25266a202c430173d415e05e28580",
+  "run": 42244782777,
+  "raw_rows": [
+    [
+      "==============================================================="
+    ],
+    [
+      "|ID|OPERATOR             |NAME          |EST.ROWS|EST.TIME(us)|"
+    ],
+    [
+      "---------------------------------------------------------------"
+    ],
+    [
+      "|0 |TOP-N SORT           |              |3       |26          |"
+    ],
+    [
+      "|1 |└─TEXT RETRIEVAL SCAN|docs(fti_body)|3       |26          |"
+    ],
+    [
+      "==============================================================="
+    ],
+    [
+      "Outputs & filters:"
+    ],
+    [
+      "-------------------------------------"
+    ],
+    [
+      "  0 - output([docs.id], [cast(MATCH(docs.body) AGAINST(convert(cast(UNHEX('6461746162617365'), VARCHAR(1048576)), 'utf8mb4')), CHAR(1048576))]), filter(nil), rowset=16"
+    ],
+    [
+      "      sort_keys([MATCH(docs.body) AGAINST(convert(cast(UNHEX('6461746162617365'), VARCHAR(1048576)), 'utf8mb4')), DESC], [docs.id, ASC]), topn(3)"
+    ],
+    [
+      "  1 - output([docs.id], [MATCH(docs.body) AGAINST(convert(cast(UNHEX('6461746162617365'), VARCHAR(1048576)), 'utf8mb4'))]), filter(nil), rowset=16"
+    ],
+    [
+      "      access([docs.id]), partitions(p0)"
+    ],
+    [
+      "      is_index_back=true, is_global_index=false, "
+    ],
+    [
+      "      calc_relevance=true, match_expr(MATCH(docs.body) AGAINST(convert(cast(UNHEX('6461746162617365'), VARCHAR(1048576)), 'utf8mb4'))), "
+    ],
+    [
+      "      pushdown_match_filter(MATCH(docs.body) AGAINST(convert(cast(UNHEX('6461746162617365'), VARCHAR(1048576)), 'utf8mb4'))), "
+    ],
+    [
+      "      sort_keys([MATCH(docs.body) AGAINST(convert(cast(UNHEX('6461746162617365'), VARCHAR(1048576)), 'utf8mb4')), DESC]), limit(3), offset(nil), with_ties(true)"
+    ]
+  ]
+}

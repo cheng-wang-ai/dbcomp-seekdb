@@ -3,13 +3,15 @@
 
 This probe is intentionally outside the frozen competition tests. Legacy mode
 checks SQL semantics and collects persisted schema evidence when accessible.
-Direct mode remains a COVERAGE_BOUNDARY until actual query routing is verified;
-successful semantics and catalog inspection alone do not establish that claim.
+Direct mode additionally requires selected FTS plans and execution of the same
+score-observing query between them. That is bounded route evidence, not a direct
+observation of internal document-ID bytes or a performance claim.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -444,7 +446,125 @@ def run_scenario(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
     state = after
     return {"table": scenario.table, "unsigned": scenario.unsigned,
             "boundary_keys": [str(row.key) for row in scenario.initial],
-            "checks": checks, "final": validate_state(client, db, scenario, state, tokens)}
+            "checks": checks, "final": validate_state(client, db, scenario, state, tokens),
+            "route_witness": make_route_witness(db, scenario, state, snapshot_token, "fti")}
+
+
+def make_route_witness(db: str, scenario: Scenario, state: dict[int, Row],
+                       token: str, index_name: str) -> dict[str, Any]:
+    expected_ids = expected_matches(state, token)
+    if not expected_ids:
+        raise AssertionError("route witness must have an independently expected match")
+    return {"table": scenario.table, "index_name": index_name,
+            "sql": match_sql(db, scenario.table, token), "expected_ids": expected_ids}
+
+
+def parse_selected_fts_plan(rows: list[list[str]], table: str,
+                            index_name: str) -> dict[str, Any]:
+    """Read actual operator cells, never hint text or expression substrings."""
+    if not rows or any(len(row) != 1 for row in rows):
+        raise CoverageBoundary("EXPLAIN returned an unsupported row shape")
+    lines = [row[0] for row in rows]
+    header = ["ID", "OPERATOR", "NAME", "EST.ROWS", "EST.TIME(us)"]
+    headers = [i for i, line in enumerate(lines)
+               if line.startswith("|") and [cell.strip() for cell in line.split("|")[1:-1]] == header]
+    if len(headers) != 1:
+        raise CoverageBoundary("EXPLAIN operator header is unavailable or ambiguous")
+    cursor = headers[0] + 1
+    if cursor >= len(lines) or not re.fullmatch(r"-+", lines[cursor]):
+        raise CoverageBoundary("EXPLAIN operator table separator is unsupported")
+    cursor += 1
+    operators = []
+    while cursor < len(lines) and lines[cursor].startswith("|"):
+        cells = [cell.strip() for cell in lines[cursor].split("|")[1:-1]]
+        if len(cells) != 5 or not re.fullmatch(r"[0-9]+", cells[0]):
+            raise CoverageBoundary("EXPLAIN operator row cannot be parsed reliably")
+        operators.append((cells[0], cells[1].lstrip(" └├─│"), cells[2]))
+        cursor += 1
+    if not operators or cursor >= len(lines) or not re.fullmatch(r"=+", lines[cursor]):
+        raise CoverageBoundary("EXPLAIN operator table is incomplete")
+    scans = [operator for operator in operators if operator[1] == "TEXT RETRIEVAL SCAN"]
+    if len(scans) != 1 or scans[0][2] != f"{table}({index_name})":
+        raise ProbeFailure("EXPLAIN did not select the unique expected FTS scan")
+    operator_id, operator, name = scans[0]
+    details = []
+    selected = False
+    seen_ids = set()
+    for line in lines[cursor + 1:]:
+        match = re.match(r"^\s*([0-9]+)\s+-\s+", line)
+        if match:
+            if match[1] in seen_ids:
+                raise CoverageBoundary("EXPLAIN has repeated operator detail sections")
+            seen_ids.add(match[1])
+            selected = match[1] == operator_id
+        if selected:
+            details.append(line)
+    relevance = [match[1] for line in details
+                 if (match := re.match(r"^\s*calc_relevance=(true|false)(?:,|\s|$)", line))]
+    if not relevance:
+        raise CoverageBoundary("selected FTS scan has no readable relevance detail")
+    if relevance != ["true"]:
+        raise ProbeFailure("route witness did not enable relevance on the selected FTS scan")
+    return {"operator": operator, "name": name, "calc_relevance": True,
+            "fingerprint": [operator, name, True]}
+
+
+def verify_query_routes(client: Client, mode: str, structure: dict[str, Any],
+                        witnesses: list[dict[str, Any]]) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "proof_kind": "bounded_conjunctive_evidence", "query_routing_verified": False,
+        "persisted_native_verified": False, "mapping_absence_verified": False,
+        "selected_index_verified": False, "runtime_query_executed": False,
+        "runtime_internal_branch_observed": False, "runtime_doc_id_bytes_observed": False,
+        "tables": [], "limits": ["single fresh FTS family and score-observing MATCH only",
+            "no mixed, functional, index-merge, restart or performance claim"],
+    }
+    try:
+        if not structure.get("verified"):
+            raise CoverageBoundary("query route requires positive persisted-schema evidence")
+        if len(witnesses) != 2 or {w.get("table") for w in witnesses} != {SIGNED.table, UNSIGNED.table}:
+            raise CoverageBoundary("both independent query witnesses are required")
+        report["persisted_native_verified"] = mode == "direct"
+        report["mapping_absence_verified"] = mode == "direct"
+        for witness in witnesses:
+            sql = witness["sql"]
+            sql_hash = hashlib.sha256(sql.encode()).hexdigest()
+            def explain() -> dict[str, Any]:
+                try:
+                    rows = client.run("EXPLAIN " + sql)
+                except ProbeFailure as exc:
+                    raise CoverageBoundary(f"EXPLAIN unavailable: {exc}") from exc
+                return {**parse_selected_fts_plan(rows, witness["table"], witness["index_name"]),
+                        "inner_sql_sha256": sql_hash, "raw_rows": rows,
+                        "plan_sha256": hashlib.sha256(json.dumps(rows).encode()).hexdigest()}
+            before = explain()
+            result = client.run(sql)
+            if any(len(row) != 2 for row in result):
+                raise ProbeFailure("runtime route witness returned malformed MATCH rows")
+            if [row[0] for row in result] != witness["expected_ids"]:
+                raise ProbeFailure("runtime route IDs differ from the independent oracle")
+            try:
+                if not result or any(not math.isfinite(float(row[1])) or float(row[1]) <= 0
+                                     for row in result):
+                    raise ValueError("nonpositive score")
+            except ValueError as exc:
+                raise ProbeFailure("runtime route witness has invalid relevance scores") from exc
+            after = explain()
+            if before["fingerprint"] != after["fingerprint"]:
+                raise ProbeFailure("selected FTS route changed around the runtime query")
+            report["tables"].append({"table": witness["table"], "inner_sql_sha256": sql_hash,
+                "explain_before": before, "runtime_query_executed": True,
+                "runtime_result_verified": True, "runtime_sql_sha256": sql_hash,
+                "explain_after": after})
+        report["selected_index_verified"] = True
+        report["runtime_query_executed"] = True
+        report["query_routing_verified"] = mode == "direct"
+        report["reason"] = ("native route inferred from direct-only persisted family, matching "
+                            "FTS plans and successful execution between them" if mode == "direct"
+                            else "legacy FTS plan and execution verified; no native-route claim")
+    except CoverageBoundary as exc:
+        report["reason"] = str(exc)
+    return report
 
 
 def catalog_integer(value: str, label: str) -> int:
@@ -626,8 +746,11 @@ def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, 
                        "WITH PARSER beng")
             report["scenarios"].append(run_scenario(client, db, scenario))
         report["aux_structure"] = verify_aux_structure(client, db, mode)
-        if mode == "direct" and not report["aux_structure"]["query_routing_verified"]:
-            raise CoverageBoundary(report["aux_structure"]["reason"])
+        report["query_route"] = verify_query_routes(client, mode, report["aux_structure"],
+            [scenario.get("route_witness", {}) for scenario in report["scenarios"]])
+        if mode == "direct" and not report["query_route"]["query_routing_verified"]:
+            raise CoverageBoundary(report["query_route"]["reason"])
+        report["semantic_only"] = mode != "direct"
         report["status"] = "SCOPED_PASS"
     except CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", error=str(exc))

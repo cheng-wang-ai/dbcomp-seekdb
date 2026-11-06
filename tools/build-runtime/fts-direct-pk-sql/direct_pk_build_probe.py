@@ -3,7 +3,7 @@
 
 This diagnostic is outside the frozen benchmark and records no performance
 measurements. Legacy mode can prove only live SQL semantics. Direct mode remains
-a coverage boundary until the direct-ID auxiliary representation is inspected.
+a coverage boundary until persisted identity and the selected query route are verified.
 """
 
 from __future__ import annotations
@@ -151,7 +151,8 @@ def run_table(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
     return {"table": scenario.table, "unsigned": scenario.unsigned,
             "initial_row_count": len(scenario.initial) + FILLER_COUNT,
             "filler_groups": {marker: 32 for marker in FILLER_MARKERS},
-            "historical_tokens": sorted(tokens), "stages": stages}
+            "historical_tokens": sorted(tokens), "stages": stages,
+            "route_witness": base.make_route_witness(db, scenario, state, "buildupdated", INDEX_NAME)}
 
 
 def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, Any]:
@@ -162,8 +163,7 @@ def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, 
         "status": "FAIL", "mode": mode, "database": db,
         "live_sql_executed": False, "semantic_only": True,
         "performance_data": False, "tables": [], "aux_structure": None,
-        "direct_route": {"verified": False, "index_used": "unverified",
-                         "reason": "direct query/build route evidence is not implemented"},
+        "build_internal_branch_observed": False,
         "cleanup": None,
     }
     owned = False
@@ -178,14 +178,12 @@ def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, 
                        "PRIMARY KEY(id),UNIQUE KEY uq_slot(slot))")
             report["tables"].append(run_table(client, db, scenario))
         report["aux_structure"] = base.verify_aux_structure(client, db, mode)
-        report["aux_structure"]["index_used"] = "unverified"
-        if mode == "direct":
-            reasons = []
-            if not report["aux_structure"]["verified"]:
-                reasons.append(report["aux_structure"]["reason"])
-            if not report["direct_route"]["verified"]:
-                reasons.append(report["direct_route"]["reason"])
-            raise base.CoverageBoundary("; ".join(reasons))
+        report["aux_structure"].setdefault("index_used", "unverified")
+        report["query_route"] = base.verify_query_routes(client, mode, report["aux_structure"],
+            [table.get("route_witness", {}) for table in report["tables"]])
+        if mode == "direct" and not report["query_route"]["query_routing_verified"]:
+            raise base.CoverageBoundary(report["query_route"]["reason"])
+        report["semantic_only"] = mode != "direct"
         report["status"] = "SCOPED_PASS"
     except base.CoverageBoundary as exc:
         report.update(status="COVERAGE_BOUNDARY", error=str(exc))

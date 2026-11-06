@@ -28,10 +28,21 @@ Inverse rowkeys are `[word, docID]`; docword rowkeys are `[docID, word]`. Every
 mapping type is included in the family read. Unavailable catalogs remain an
 explicit evidence gap; readable metadata contradicting the expected mode fails.
 
-`direct` still returns `COVERAGE_BOUNDARY` even after positive persisted-schema
-evidence, because query routing and actual index use are not yet independently
-verified. High-word in-memory column flags are not stored in `__all_column` and
-are not claimed by this inspector. The production direct selector remains disabled.
+After catalog inspection, each probe explains an independently expected nonempty
+score-observing MATCH, executes that exact SQL, and explains it again. It checks
+the actual operator table for the unique expected `TEXT RETRIEVAL SCAN`, its exact
+index name and `calc_relevance=true`. It checks exact IDs and finite positive
+scores against the Python oracle. Estimated costs and the full plan hash need
+not stay constant; the selected operator/name/relevance fingerprint must agree.
+
+`direct` can return `SCOPED_PASS` only when both tables have positive direct-only
+catalog evidence and the query witnesses pass. This is a bounded inference from
+persisted identity, selected plans and real execution. It does not observe the
+runtime branch or document-ID bytes. Unreadable catalogs or EXPLAIN formats remain
+`COVERAGE_BOUNDARY`; readable contradictory schemas, routes or results fail.
+High-word column flags are not persisted and are not claimed by this inspector.
+An exact, reviewed activation build and its kernel gates are prerequisites for
+using a direct result in candidate promotion. The current producer is still OFF.
 
 This first version does not cover restart, compaction/GC, failed/cancelled DDL,
 partitioned or composite fallback, multiple FTS indexes, or MV/SPIV coexistence.
