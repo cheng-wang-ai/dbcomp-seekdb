@@ -1130,6 +1130,8 @@ enum class ObDocIDType : uint16_t
   INVALID = 0,
   TABLET_SEQUENCE,
   HIDDEN_INC_PK,
+  DIRECT_SIGNED_BIGINT_PK,
+  DIRECT_UNSIGNED_BIGINT_PK,
 };
 
 class ObDocId final

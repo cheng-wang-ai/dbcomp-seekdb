@@ -6624,17 +6624,60 @@ int ObTableSchema::get_fulltext_column_ids(uint64_t &doc_id_col_id, uint64_t &ft
 int ObTableSchema::get_fulltext_typed_col_ids(uint64_t &doc_id_col_id, ObDocIDType &type, uint64_t &ft_col_id) const
 {
   int ret = OB_SUCCESS;
+  bool has_direct_doc_id = false;
+  bool has_legacy_doc_id = false;
   for (int64_t i = 0; OB_SUCC(ret) && i < get_column_count(); ++i) {
     const ObColumnSchemaV2 *column_schema = get_column_schema_by_idx(i);
-    uint64_t col_id = column_schema->get_column_id();
     if (OB_ISNULL(column_schema)) {
       ret = OB_ERR_UNEXPECTED;
+    } else if (column_schema->is_fts_direct_doc_id_column()) {
+      const uint64_t col_id = column_schema->get_column_id();
+      const ObObjType data_type = column_schema->get_data_type();
+      const bool has_conflicting_role = column_schema->is_doc_id_column()
+          || column_schema->is_hidden_pk_column_id(col_id)
+          || column_schema->is_word_segment_column()
+          || column_schema->is_word_count_column()
+          || column_schema->is_doc_length_column()
+          || column_schema->is_vec_index_column()
+          || column_schema->is_spatial_generated_column()
+          || column_schema->is_multivalue_generated_column()
+          || column_schema->is_multivalue_generated_array_column();
+      if (OB_UNLIKELY(!(is_fts_index_aux() || is_fts_doc_word_aux())
+                      || !column_schema->is_rowkey_column()
+                      || column_schema->is_nullable()
+                      || has_conflicting_role
+                      || (ObIntType != data_type && ObUInt64Type != data_type)
+                      || has_direct_doc_id
+                      || has_legacy_doc_id)) {
+        ret = OB_SCHEMA_ERROR;
+        SHARE_SCHEMA_LOG(WARN, "invalid direct FTS doc ID column", KR(ret), K(i), K(col_id),
+                         K(data_type), K(has_conflicting_role), K(has_direct_doc_id),
+                         K(has_legacy_doc_id), K(index_type_));
+      } else {
+        type = ObIntType == data_type
+            ? ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+            : ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK;
+        doc_id_col_id = col_id;
+        has_direct_doc_id = true;
+      }
     } else if (column_schema->is_doc_id_column()) {
-      type = ObDocIDType::TABLET_SEQUENCE;
-      doc_id_col_id = col_id;
-    } else if (column_schema->is_hidden_pk_column_id(col_id)) {
-      type = ObDocIDType::HIDDEN_INC_PK;
-      doc_id_col_id = col_id;
+      if (OB_UNLIKELY(has_direct_doc_id)) {
+        ret = OB_SCHEMA_ERROR;
+        SHARE_SCHEMA_LOG(WARN, "legacy and direct FTS doc ID columns coexist", KR(ret), K(i));
+      } else {
+        type = ObDocIDType::TABLET_SEQUENCE;
+        doc_id_col_id = column_schema->get_column_id();
+        has_legacy_doc_id = true;
+      }
+    } else if (column_schema->is_hidden_pk_column_id(column_schema->get_column_id())) {
+      if (OB_UNLIKELY(has_direct_doc_id)) {
+        ret = OB_SCHEMA_ERROR;
+        SHARE_SCHEMA_LOG(WARN, "hidden and direct FTS doc ID columns coexist", KR(ret), K(i));
+      } else {
+        type = ObDocIDType::HIDDEN_INC_PK;
+        doc_id_col_id = column_schema->get_column_id();
+        has_legacy_doc_id = true;
+      }
     } else if (column_schema->is_word_segment_column()) {
       ft_col_id = column_schema->get_column_id();
     }

@@ -163,7 +163,8 @@ private:
   ObString vec_index_param_;
   int64_t vec_dim_;
   uint64_t vec_vector_col_id_;
-  uint64_t inc_pk_doc_id_col_id_;
+  uint64_t native_doc_id_col_id_;
+  common::ObDocIDType native_doc_id_type_;
   uint64_t vec_chunk_col_id_;
   uint64_t vec_embedded_col_id_;
   bool has_async_index_;  // data table has vector/FTS async index → set HAS_ASYNC_INDEX in redo

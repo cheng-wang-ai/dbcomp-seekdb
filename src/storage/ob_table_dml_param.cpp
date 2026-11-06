@@ -62,7 +62,8 @@ ObTableSchemaParam::ObTableSchemaParam(ObIAllocator &allocator)
     vec_index_param_(),
     vec_dim_(0),
     vec_vector_col_id_(OB_INVALID_ID),
-    inc_pk_doc_id_col_id_(OB_INVALID_ID),
+    native_doc_id_col_id_(OB_INVALID_ID),
+    native_doc_id_type_(ObDocIDType::INVALID),
     vec_chunk_col_id_(OB_INVALID_ID),
     vec_embedded_col_id_(OB_INVALID_ID),
     has_async_index_(false)
@@ -104,7 +105,8 @@ void ObTableSchemaParam::reset()
   vec_index_param_.reset();
   vec_dim_ = 0;
   vec_vector_col_id_ = OB_INVALID_ID;
-  inc_pk_doc_id_col_id_ = OB_INVALID_ID;
+  native_doc_id_col_id_ = OB_INVALID_ID;
+  native_doc_id_type_ = ObDocIDType::INVALID;
   has_async_index_ = false;
 }
 
@@ -147,11 +149,23 @@ int ObTableSchemaParam::convert(const ObTableSchema *schema)
       ObDocIDType doc_id_type;
       uint64_t docid_col_id;
       if (OB_FAIL(schema->get_fulltext_typed_col_ids(docid_col_id, doc_id_type, fulltext_col_id_))) {
-      } else if (OB_UNLIKELY(!ObDocIDUtils::is_docid_col_id_valid(docid_col_id)
+      } else if (OB_UNLIKELY(((doc_id_type == ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+                               || doc_id_type == ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK)
+                                  ? (docid_col_id < OB_APP_MIN_COLUMN_ID || OB_INVALID_ID == docid_col_id)
+                                  : !ObDocIDUtils::is_docid_col_id_valid(docid_col_id))
                              || fulltext_col_id_ <= OB_APP_MIN_COLUMN_ID || OB_INVALID_ID == fulltext_col_id_)) {
         ret = OB_INVALID_ARGUMENT;
-      } else if (doc_id_type == ObDocIDType::TABLET_SEQUENCE && FALSE_IT(doc_id_col_id_ = docid_col_id)) {
-      } else if (doc_id_type == ObDocIDType::HIDDEN_INC_PK && FALSE_IT(inc_pk_doc_id_col_id_ = docid_col_id)) {
+      } else if (doc_id_type == ObDocIDType::TABLET_SEQUENCE) {
+        doc_id_col_id_ = docid_col_id;
+      } else if ((doc_id_type == ObDocIDType::HIDDEN_INC_PK
+                  || doc_id_type == ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+                  || doc_id_type == ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK)) {
+        native_doc_id_col_id_ = docid_col_id;
+        native_doc_id_type_ = doc_id_type;
+      } else {
+        ret = OB_SCHEMA_ERROR;
+      }
+      if (OB_FAIL(ret)) {
       } else if (OB_FAIL(ob_write_string(allocator_, schema->get_parser_name_str(), fts_parser_name_))) {
       } else if (OB_FAIL(ob_write_string(allocator_, schema->get_parser_property_str(), fts_parser_properties_))) {
       }
@@ -429,15 +443,22 @@ const ObString &ObTableSchemaParam::get_pk_name() const
 int ObTableSchemaParam::get_typed_doc_id_col_id(uint64_t &doc_id_col_id, ObDocIDType &type) const
 {
   int ret = OB_SUCCESS;
-  if ((doc_id_col_id_ != OB_INVALID_ID && inc_pk_doc_id_col_id_ != OB_INVALID_ID)
-      || (doc_id_col_id_ == OB_INVALID_ID && inc_pk_doc_id_col_id_ == OB_INVALID_ID)) {
+  const bool has_generated_doc_id = doc_id_col_id_ != OB_INVALID_ID;
+  const bool has_native_doc_id = native_doc_id_col_id_ != OB_INVALID_ID;
+  const bool has_valid_native_type = native_doc_id_type_ == ObDocIDType::HIDDEN_INC_PK
+      || native_doc_id_type_ == ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+      || native_doc_id_type_ == ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK;
+  if ((has_generated_doc_id && has_native_doc_id)
+      || (!has_generated_doc_id && !has_native_doc_id)
+      || (has_generated_doc_id && native_doc_id_type_ != ObDocIDType::INVALID)
+      || (has_native_doc_id && !has_valid_native_type)) {
     ret = OB_ERR_UNEXPECTED;
-  } else if (doc_id_col_id_ != OB_INVALID_ID) {
+  } else if (has_generated_doc_id) {
     doc_id_col_id = doc_id_col_id_;
     type = ObDocIDType::TABLET_SEQUENCE;
-  } else if (inc_pk_doc_id_col_id_ != OB_INVALID_ID) {
-    doc_id_col_id = inc_pk_doc_id_col_id_;
-    type = ObDocIDType::HIDDEN_INC_PK;
+  } else {
+    doc_id_col_id = native_doc_id_col_id_;
+    type = native_doc_id_type_;
   }
   return ret;
 }
@@ -461,7 +482,8 @@ int64_t ObTableSchemaParam::to_string(char *buf, const int64_t buf_len) const
        K_(columns),
        K_(read_info),
        K_(lob_inrow_threshold),
-       K_(inc_pk_doc_id_col_id));
+       K_(native_doc_id_col_id),
+       K_(native_doc_id_type));
 
   J_OBJ_END();
   return pos;
@@ -510,7 +532,8 @@ OB_DEF_SERIALIZE(ObTableSchemaParam)
   OB_UNIS_ENCODE(vec_vector_col_id_);
   if (FAILEDx(fts_parser_properties_.serialize(buf, buf_len, pos))) {
   }
-  OB_UNIS_ENCODE(inc_pk_doc_id_col_id_);
+  OB_UNIS_ENCODE(native_doc_id_col_id_);
+  OB_UNIS_ENCODE(native_doc_id_type_);
   OB_UNIS_ENCODE(vec_chunk_col_id_);
   OB_UNIS_ENCODE(vec_embedded_col_id_);
   OB_UNIS_ENCODE(has_async_index_);
@@ -578,7 +601,8 @@ OB_DEF_DESERIALIZE(ObTableSchemaParam)
     } else if (OB_FAIL(ob_write_string(allocator_, tmp_properties, fts_parser_properties_))) {
     }
   }
-  OB_UNIS_DECODE(inc_pk_doc_id_col_id_);
+  OB_UNIS_DECODE(native_doc_id_col_id_);
+  OB_UNIS_DECODE(native_doc_id_type_);
   OB_UNIS_DECODE(vec_chunk_col_id_);
   OB_UNIS_DECODE(vec_embedded_col_id_);
   if (OB_SUCC(ret) && OB_FAIL(serialization::decode_bool(buf, data_len, pos, &has_async_index_))) {
@@ -627,7 +651,8 @@ OB_DEF_SERIALIZE_SIZE(ObTableSchemaParam)
   OB_UNIS_ADD_LEN(vec_dim_);
   OB_UNIS_ADD_LEN(vec_vector_col_id_);
   len += fts_parser_properties_.get_serialize_size();
-  OB_UNIS_ADD_LEN(inc_pk_doc_id_col_id_);
+  OB_UNIS_ADD_LEN(native_doc_id_col_id_);
+  OB_UNIS_ADD_LEN(native_doc_id_type_);
   OB_UNIS_ADD_LEN(vec_chunk_col_id_);
   OB_UNIS_ADD_LEN(vec_embedded_col_id_);
   OB_UNIS_ADD_LEN(has_async_index_);

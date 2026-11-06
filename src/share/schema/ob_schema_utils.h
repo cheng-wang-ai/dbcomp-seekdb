@@ -94,6 +94,7 @@ public:
 
   static bool is_fulltext_column(const uint64_t flag);
   static bool is_doc_id_column(const uint64_t flag);
+  static bool is_fts_direct_doc_id_column(const uint64_t flag);
   static bool is_word_segment_column(const uint64_t flag);
   static bool is_word_count_column(const uint64_t flag);
   static bool is_doc_length_column(const uint64_t flag);

@@ -206,6 +206,11 @@ bool ObSchemaUtils::is_doc_id_column(const uint64_t flag)
   return flag & GENERATED_DOC_ID_COLUMN_FLAG;
 }
 
+bool ObSchemaUtils::is_fts_direct_doc_id_column(const uint64_t flag)
+{
+  return flag & FTS_DIRECT_DOC_ID_COLUMN_FLAG;
+}
+
 bool ObSchemaUtils::is_word_segment_column(const uint64_t flag)
 {
   return flag & GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG;

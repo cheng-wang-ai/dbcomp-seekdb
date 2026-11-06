@@ -102,6 +102,23 @@ target_link_libraries(seekdb PRIVATE
   $<$<PLATFORM_ID:Linux>:-static-libstdc++>
   ${link_malloc_hook})
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(fts_direct_pk_stage1_test EXCLUDE_FROM_ALL
+    ${CMAKE_SOURCE_DIR}/tools/build-runtime/fts-direct-pk/fts_direct_pk_stage1_test.cpp)
+  target_link_libraries(fts_direct_pk_stage1_test PRIVATE
+    -Wl,--start-group
+    ob_malloc
+    oceanbase_static
+    ob_sql_static
+    ob_storage_static
+    ob_share_static
+    sql_nio
+    -Wl,--end-group
+    -static-libgcc
+    -static-libstdc++
+    ${link_malloc_hook})
+endif()
+
 if(ENABLE_SANITY)
   target_link_options(seekdb PRIVATE ${SEEKDB_SANITY_WRAP_LINK_OPTIONS})
   if(NOT OB_SO_CACHE)
