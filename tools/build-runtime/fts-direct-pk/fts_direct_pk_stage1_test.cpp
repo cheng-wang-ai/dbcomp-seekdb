@@ -46,9 +46,12 @@ void init_aux_schema(ObTableSchema &schema, const ObIndexType index_type)
 {
   schema.set_table_id(500101);
   schema.set_data_table_id(500001);
+  schema.set_database_id(500000);
   schema.set_schema_version(1);
   schema.set_table_type(USER_INDEX);
   schema.set_index_type(index_type);
+  schema.set_charset_type(CHARSET_UTF8MB4);
+  schema.set_collation_type(CS_TYPE_UTF8MB4_BIN);
   require(OB_SUCCESS == schema.set_table_name(ObString::make_string("__idx_500001_fts_stage1")),
           "set aux table name");
 }
@@ -63,16 +66,33 @@ void add_column(ObTableSchema &schema,
                 const bool is_nullable = false)
 {
   ObColumnSchemaV2 column(&allocator);
+  column.set_table_id(schema.get_table_id());
   column.set_column_id(column_id);
   column.set_data_type(data_type);
   column.set_column_flags(flags);
   column.set_nullable(is_nullable);
   column.set_rowkey_position(rowkey_position);
   if (ObVarcharType == data_type) {
-    column.set_data_length(128);
+    if (0 != (flags & GENERATED_DOC_ID_COLUMN_FLAG)) {
+      column.set_data_length(OB_DOC_ID_COLUMN_BYTE_LENGTH);
+      column.set_charset_type(CHARSET_BINARY);
+      column.set_collation_type(CS_TYPE_BINARY);
+    } else {
+      column.set_data_length(128);
+      column.set_charset_type(CHARSET_UTF8MB4);
+      column.set_collation_type(CS_TYPE_UTF8MB4_BIN);
+    }
   }
   require(OB_SUCCESS == column.set_column_name(name), "set column name");
   require(OB_SUCCESS == schema.add_column(column), "add column");
+  if (column_id > schema.get_max_used_column_id()) {
+    schema.set_max_used_column_id(column_id);
+  }
+}
+
+void require_valid_schema(const ObTableSchema &schema, const char *message)
+{
+  require(schema.is_valid(), message);
 }
 
 void add_word_column(ObTableSchema &schema, ObIAllocator &allocator)
@@ -188,6 +208,7 @@ void test_direct_schema_boundaries()
     add_column(schema, allocator, OB_APP_MIN_COLUMN_ID, data_type,
                FTS_DIRECT_DOC_ID_COLUMN_FLAG, "direct_pk", 1);
     add_word_column(schema, allocator);
+    require_valid_schema(schema, "typed direct aux fixture is valid");
     assert_typed_schema(schema, OB_SUCCESS, OB_APP_MIN_COLUMN_ID, expected_type);
   }
   {
@@ -274,9 +295,12 @@ void assert_param_roundtrip(const ObDocIDType expected_type,
   init_aux_schema(schema, INDEX_TYPE_FTS_INDEX_LOCAL);
   add_column(schema, allocator, doc_id_column_id, data_type, flags, name, 1);
   add_word_column(schema, allocator);
+  require_valid_schema(schema, "schema param roundtrip fixture is valid");
 
   ObTableSchemaParam source(allocator);
   require(OB_SUCCESS == source.convert(&schema), "convert FTS aux schema param");
+  require(source.get_read_info().is_valid(),
+          "converted FTS aux read info has real datum comparison functions");
   uint64_t reconstructed_id = OB_INVALID_ID;
   ObDocIDType reconstructed_type = ObDocIDType::INVALID;
   require(OB_SUCCESS == source.get_typed_doc_id_col_id(reconstructed_id, reconstructed_type),
@@ -295,6 +319,8 @@ void assert_param_roundtrip(const ObDocIDType expected_type,
   pos = 0;
   require(OB_SUCCESS == decoded.deserialize(buffer, size, pos) && size == pos,
           "deserialize schema param");
+  require(decoded.get_read_info().is_valid(),
+          "deserialized FTS aux read info has real datum comparison functions");
   reconstructed_id = OB_INVALID_ID;
   reconstructed_type = ObDocIDType::INVALID;
   require(OB_SUCCESS == decoded.get_typed_doc_id_col_id(reconstructed_id, reconstructed_type),
