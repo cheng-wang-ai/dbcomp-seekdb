@@ -224,7 +224,9 @@ OB_SERIALIZE_MEMBER((ObDASFuncLookupRtDef, ObDASAttachRtDef));
 OB_SERIALIZE_MEMBER((ObDASIREsMatchCtDef, ObDASAttachCtDef),
                     relevance_proj_col_,
                     inv_scan_domain_id_col_,
-                    es_param_text_expr_);
+                    es_param_text_expr_,
+                    children_domain_id_exprs_,
+                    children_relevance_exprs_);
 
 OB_SERIALIZE_MEMBER((ObDASIREsMatchRtDef, ObDASAttachRtDef));
 

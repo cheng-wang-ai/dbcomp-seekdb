@@ -442,16 +442,22 @@ public:
     : ObDASAttachCtDef(alloc, DAS_OP_IR_ES_MATCH),
       relevance_proj_col_(nullptr),
       inv_scan_domain_id_col_(nullptr),
-      es_param_text_expr_(nullptr) {}
+      es_param_text_expr_(nullptr),
+      children_domain_id_exprs_(alloc),
+      children_relevance_exprs_(alloc) {}
   virtual ~ObDASIREsMatchCtDef() {}
 
   INHERIT_TO_STRING_KV("ObDASBaseCtDef", ObDASBaseCtDef,
                        KPC_(relevance_proj_col),
                        KPC_(inv_scan_domain_id_col),
-                       KPC_(es_param_text_expr));
+                       KPC_(es_param_text_expr),
+                       K_(children_domain_id_exprs),
+                       K_(children_relevance_exprs));
   ObExpr *relevance_proj_col_;
   ObExpr *inv_scan_domain_id_col_;
   ObExpr *es_param_text_expr_;
+  ExprFixedArray children_domain_id_exprs_;
+  ExprFixedArray children_relevance_exprs_;
 };
 
 struct ObDASIREsMatchRtDef : ObDASAttachRtDef

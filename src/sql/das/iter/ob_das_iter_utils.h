@@ -124,6 +124,25 @@ private:
       const ObExpr *rowkey_scan_output_expr,
       const ExprFixedArray &docid_lookup_rowkey_exprs,
       const ExprFixedArray *main_lookup_rowkey_exprs);
+  static int resolve_match_child_shape(
+      const ObDASBaseCtDef *child_ctdef,
+      ObDASBaseRtDef *child_rtdef,
+      const ObDASIRScanCtDef *&ir_scan_ctdef,
+      ObDASIRScanRtDef *&ir_scan_rtdef,
+      const ObDASIRAuxLookupCtDef *&aux_lookup_ctdef,
+      ObDASIRAuxLookupRtDef *&aux_lookup_rtdef,
+      const ObDASSortCtDef *&sort_ctdef,
+      ObDASSortRtDef *&sort_rtdef);
+  static int validate_match_child_exprs(
+      const ObDASBaseCtDef *child_ctdef,
+      const ObExpr *domain_id_expr,
+      const ObExpr *relevance_expr,
+      const ObExpr *canonical_domain_id_expr,
+      const ObExpr *canonical_relevance_expr);
+  static int validate_match_child_expr_arrays(
+      const ObDASIREsMatchCtDef *match_ctdef);
+  static int validate_match_score_exprs(
+      const ObDASIREsScoreCtDef *match_score_ctdef);
   static int create_das_scan_iter(common::ObIAllocator &alloc,
                                   const ObDASScanCtDef *scan_ctdef,
                                   ObDASScanRtDef *scan_rtdef,

@@ -1327,26 +1327,46 @@ int ObDASIterUtils::create_match_sub_tree(ObTableScanParam &scan_param,
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_UNLIKELY(match_score_ctdef->op_type_ != ObDASOpType::DAS_OP_IR_ES_SCORE)) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (match_score_ctdef->children_cnt_ <= 0
+             || match_score_ctdef->children_cnt_ != match_score_rtdef->children_cnt_
+             || OB_ISNULL(match_score_ctdef->children_)
+             || OB_ISNULL(match_score_rtdef->children_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(validate_match_score_exprs(match_score_ctdef))) {
   } else {
     ObDASMatchIterParam match_iter_param;
     ObExpr *domain_id_expr = nullptr;
+    ObExpr *relevance_expr = nullptr;
     for (int64_t i = 0; OB_SUCC(ret) && i < match_score_ctdef->children_cnt_; ++i) {
       ObDASIter *port_match_result = nullptr;
-      if (OB_FAIL(create_match_part_score_sub_tree(scan_param,alloc, static_cast<const ObDASIREsMatchCtDef *>(match_score_ctdef->children_[i]), static_cast<ObDASIREsMatchRtDef *>(match_score_rtdef->children_[i]), related_tablet_ids, trans_desc, snapshot, port_match_result))) {
+      const ObDASIREsMatchCtDef *part_ctdef = nullptr;
+      ObDASIREsMatchRtDef *part_rtdef = nullptr;
+      if (OB_ISNULL(match_score_ctdef->children_) || OB_ISNULL(match_score_rtdef->children_)
+          || OB_ISNULL(match_score_ctdef->children_[i]) || OB_ISNULL(match_score_rtdef->children_[i])
+          || match_score_ctdef->children_[i]->op_type_ != DAS_OP_IR_ES_MATCH
+          || match_score_rtdef->children_[i]->op_type_ != DAS_OP_IR_ES_MATCH) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (FALSE_IT(part_ctdef = static_cast<const ObDASIREsMatchCtDef *>(match_score_ctdef->children_[i]))) {
+      } else if (FALSE_IT(part_rtdef = static_cast<ObDASIREsMatchRtDef *>(match_score_rtdef->children_[i]))) {
+      } else if (OB_FAIL(create_match_part_score_sub_tree(scan_param, alloc, part_ctdef, part_rtdef,
+                                                          related_tablet_ids, trans_desc, snapshot,
+                                                          port_match_result))) {
       } else if (OB_FAIL(iters.push_back(port_match_result))) {
-      } else if (OB_FAIL(match_iter_param.children_relevance_exprs_.push_back(static_cast<const ObDASIREsMatchCtDef *>(match_score_ctdef->children_[i])->relevance_proj_col_))) {
-      } else if (OB_FAIL(match_iter_param.children_domain_id_exprs_.push_back(static_cast<const ObDASIREsMatchCtDef *>(match_score_ctdef->children_[i])->inv_scan_domain_id_col_))) {
-      } else if (OB_ISNULL(domain_id_expr) && FALSE_IT(domain_id_expr = static_cast<const ObDASIREsMatchCtDef *>(match_score_ctdef->children_[i])->inv_scan_domain_id_col_)) {
-      } else {
-        bool find = false;
-        for (int64_t i = 0; !find && i < match_score_ctdef->result_output_.count(); ++i) {
-          if (match_score_ctdef->result_output_.at(i) == domain_id_expr) {
-            find = true;
-          }
-        }
-        if (!find) {
-          ret = OB_ERR_UNEXPECTED;
-        }
+      } else if (OB_FAIL(match_iter_param.children_relevance_exprs_.push_back(part_ctdef->relevance_proj_col_))) {
+      } else if (OB_FAIL(match_iter_param.children_domain_id_exprs_.push_back(part_ctdef->inv_scan_domain_id_col_))) {
+      } else if (OB_ISNULL(domain_id_expr) && FALSE_IT(domain_id_expr = part_ctdef->inv_scan_domain_id_col_)) {
+      } else if (OB_ISNULL(relevance_expr) && FALSE_IT(relevance_expr = part_ctdef->relevance_proj_col_)) {
+      } else if (OB_ISNULL(part_ctdef->relevance_proj_col_) || OB_ISNULL(part_ctdef->inv_scan_domain_id_col_)
+                 || part_ctdef->inv_scan_domain_id_col_->datum_meta_.type_ != domain_id_expr->datum_meta_.type_
+                 || part_ctdef->inv_scan_domain_id_col_->datum_meta_.cs_type_ != domain_id_expr->datum_meta_.cs_type_
+                 || part_ctdef->inv_scan_domain_id_col_->datum_meta_.scale_ != domain_id_expr->datum_meta_.scale_
+                 || part_ctdef->inv_scan_domain_id_col_->datum_meta_.precision_ != domain_id_expr->datum_meta_.precision_) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(validate_match_child_exprs(part_ctdef,
+                                                    part_ctdef->inv_scan_domain_id_col_,
+                                                    part_ctdef->relevance_proj_col_,
+                                                    domain_id_expr,
+                                                    relevance_expr))) {
       }
     }
     match_iter_param.max_size_ = match_score_rtdef->eval_ctx_->is_vectorized() ? match_score_rtdef->eval_ctx_->max_batch_size_ : 1;
@@ -1379,37 +1399,70 @@ int ObDASIterUtils::create_match_part_score_sub_tree(ObTableScanParam &scan_para
 {
   int ret = OB_SUCCESS;
   ObSEArray<ObDASIter *, 4> iters;
-  ObSEArray<ObExpr *, 4> children_relevance_exprs;
-  ObSEArray<ObExpr *, 4> children_domain_id_exprs;
+  ObSEArray<ObDASTRMergeIter *, 4> max_score_sources;
   ObExpr *domain_id_expr = nullptr;
   int minimum_should_match = 0;
   if (OB_ISNULL(es_match_ctdef) || OB_ISNULL(es_match_rtdef)) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_UNLIKELY(es_match_ctdef->op_type_ != ObDASOpType::DAS_OP_IR_ES_MATCH)) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (es_match_rtdef->op_type_ != ObDASOpType::DAS_OP_IR_ES_MATCH
+             || es_match_ctdef->children_cnt_ != es_match_rtdef->children_cnt_
+             || OB_ISNULL(es_match_rtdef->children_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(validate_match_child_expr_arrays(es_match_ctdef))) {
   } else if (OB_FAIL(ObDASMatchIter::get_match_param(es_match_ctdef, es_match_rtdef, alloc, minimum_should_match))) {
+  } else {
+    domain_id_expr = es_match_ctdef->inv_scan_domain_id_col_;
   }
   for (int64_t i = 0; OB_SUCC(ret) && i < es_match_ctdef->children_cnt_; ++i) {
     const ObDASIRScanCtDef *ir_scan_ctdef = nullptr;
     ObDASIRScanRtDef *ir_scan_rtdef = nullptr;
+    const ObDASIRAuxLookupCtDef *aux_lookup_ctdef = nullptr;
+    ObDASIRAuxLookupRtDef *aux_lookup_rtdef = nullptr;
+    const ObDASSortCtDef *sort_ctdef = nullptr;
+    ObDASSortRtDef *sort_rtdef = nullptr;
     ObDASIter *text_retrieval_result = nullptr;
-    if (OB_ISNULL(es_match_ctdef->children_[i]) || es_match_ctdef->children_[i]->op_type_ != ObDASOpType::DAS_OP_IR_SCAN) {
-      ret = OB_ERR_UNEXPECTED;
-    } else if (FALSE_IT(ir_scan_ctdef = static_cast<const ObDASIRScanCtDef *>(es_match_ctdef->children_[i]))) {
-    } else if (FALSE_IT(ir_scan_rtdef = static_cast<ObDASIRScanRtDef *>(es_match_rtdef->children_[i]))) {
+    ObDASIter *child_result = nullptr;
+    if (OB_FAIL(resolve_match_child_shape(es_match_ctdef->children_[i], es_match_rtdef->children_[i],
+                                          ir_scan_ctdef, ir_scan_rtdef, aux_lookup_ctdef,
+                                          aux_lookup_rtdef, sort_ctdef, sort_rtdef))) {
     } else if (FALSE_IT(ir_scan_rtdef->minimum_should_match_ = minimum_should_match)) {
-    } else if (OB_ISNULL(domain_id_expr) && FALSE_IT(domain_id_expr = ir_scan_ctdef->inv_scan_domain_id_col_)) {
+    } else if (OB_FAIL(validate_match_child_exprs(es_match_ctdef->children_[i],
+                                                  es_match_ctdef->children_domain_id_exprs_.at(i),
+                                                  es_match_ctdef->children_relevance_exprs_.at(i),
+                                                  domain_id_expr,
+                                                  es_match_ctdef->relevance_proj_col_))) {
     } else if (OB_FAIL(create_text_retrieval_sub_tree(alloc,
-                                                             ir_scan_ctdef,
-                                                             ir_scan_rtdef,
-                                                             related_tablet_ids.fts_tablet_ids_.at(ir_scan_rtdef->fts_idx_),
-                                                             false,
-                                                             trans_desc,
-                                                             snapshot,
-                                                             text_retrieval_result))) {
-    } else if (OB_FAIL(iters.push_back(text_retrieval_result))) {
-    } else if (OB_FAIL(children_relevance_exprs.push_back(ir_scan_ctdef->relevance_proj_col_))) {
-    } else if (OB_FAIL(children_domain_id_exprs.push_back(ir_scan_ctdef->inv_scan_domain_id_col_))) {
+                                                       ir_scan_ctdef,
+                                                       ir_scan_rtdef,
+                                                       related_tablet_ids.fts_tablet_ids_.at(ir_scan_rtdef->fts_idx_),
+                                                       false,
+                                                       trans_desc,
+                                                       snapshot,
+                                                       text_retrieval_result))) {
+    } else if (FALSE_IT(child_result = text_retrieval_result)) {
+    } else if (OB_NOT_NULL(aux_lookup_ctdef)) {
+      ObDASCacheLookupIter *lookup_result = nullptr;
+      if (OB_FAIL(create_cache_lookup_sub_tree(scan_param, alloc, aux_lookup_ctdef, aux_lookup_rtdef,
+                                               trans_desc, snapshot, child_result, related_tablet_ids,
+                                               lookup_result))) {
+      } else {
+        child_result = lookup_result;
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_NOT_NULL(sort_ctdef)) {
+      ObDASIter *sort_result = nullptr;
+      if (OB_FAIL(create_sort_sub_tree(alloc, sort_ctdef, sort_rtdef, true, false,
+                                       child_result, sort_result))) {
+      } else {
+        child_result = sort_result;
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_FAIL(iters.push_back(child_result))) {
+    } else if (OB_FAIL(max_score_sources.push_back(static_cast<ObDASTRMergeIter *>(text_retrieval_result)))) {
     }
   }
   if (OB_FAIL(ret)) {
@@ -1434,8 +1487,12 @@ int ObDASIterUtils::create_match_part_score_sub_tree(ObTableScanParam &scan_para
       ret = OB_ERR_UNEXPECTED;
     }
     for (int64_t i = 0; OB_SUCC(ret) && i < iters.count(); ++i) {
-      match_iter_param.children_relevance_exprs_.push_back(children_relevance_exprs.at(i));
-      match_iter_param.children_domain_id_exprs_.push_back(children_domain_id_exprs.at(i));
+      if (OB_FAIL(match_iter_param.children_relevance_exprs_.push_back(
+                      es_match_ctdef->children_relevance_exprs_.at(i)))) {
+      } else if (OB_FAIL(match_iter_param.children_domain_id_exprs_.push_back(
+                             es_match_ctdef->children_domain_id_exprs_.at(i)))) {
+      } else if (OB_FAIL(match_iter_param.max_score_sources_.push_back(max_score_sources.at(i)))) {
+      }
     }
     ObDASMatchIter *match_iter = nullptr;
     if (OB_FAIL(ret)) {
@@ -1447,6 +1504,219 @@ int ObDASIterUtils::create_match_part_score_sub_tree(ObTableScanParam &scan_para
         tr_merge_children[i] = iters.at(i);
       }
       match_result = match_iter;
+    }
+  }
+  return ret;
+}
+
+int ObDASIterUtils::resolve_match_child_shape(
+    const ObDASBaseCtDef *child_ctdef,
+    ObDASBaseRtDef *child_rtdef,
+    const ObDASIRScanCtDef *&ir_scan_ctdef,
+    ObDASIRScanRtDef *&ir_scan_rtdef,
+    const ObDASIRAuxLookupCtDef *&aux_lookup_ctdef,
+    ObDASIRAuxLookupRtDef *&aux_lookup_rtdef,
+    const ObDASSortCtDef *&sort_ctdef,
+    ObDASSortRtDef *&sort_rtdef)
+{
+  int ret = OB_SUCCESS;
+  ir_scan_ctdef = nullptr;
+  ir_scan_rtdef = nullptr;
+  aux_lookup_ctdef = nullptr;
+  aux_lookup_rtdef = nullptr;
+  sort_ctdef = nullptr;
+  sort_rtdef = nullptr;
+  const ObDASBaseCtDef *inner_ctdef = child_ctdef;
+  ObDASBaseRtDef *inner_rtdef = child_rtdef;
+  if (OB_ISNULL(child_ctdef) || OB_ISNULL(child_rtdef)
+      || child_ctdef->op_type_ != child_rtdef->op_type_) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (child_ctdef->op_type_ == DAS_OP_SORT) {
+    const ObDASSortCtDef *candidate_sort_ctdef = static_cast<const ObDASSortCtDef *>(child_ctdef);
+    if (child_ctdef->children_cnt_ != 1 || child_rtdef->children_cnt_ != 1
+        || OB_ISNULL(child_ctdef->children_) || OB_ISNULL(child_rtdef->children_)
+        || OB_ISNULL(child_ctdef->children_[0]) || OB_ISNULL(child_rtdef->children_[0])
+        || OB_NOT_NULL(candidate_sort_ctdef->limit_expr_)
+        || OB_NOT_NULL(candidate_sort_ctdef->offset_expr_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      sort_ctdef = candidate_sort_ctdef;
+      sort_rtdef = static_cast<ObDASSortRtDef *>(child_rtdef);
+      inner_ctdef = child_ctdef->children_[0];
+      inner_rtdef = child_rtdef->children_[0];
+    }
+  }
+  if (OB_FAIL(ret)) {
+  } else if (inner_ctdef->op_type_ != inner_rtdef->op_type_) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (inner_ctdef->op_type_ == DAS_OP_IR_AUX_LOOKUP && OB_ISNULL(sort_ctdef)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (inner_ctdef->op_type_ == DAS_OP_IR_AUX_LOOKUP) {
+    if (inner_ctdef->children_cnt_ != 2 || inner_rtdef->children_cnt_ != 2
+        || OB_ISNULL(inner_ctdef->children_) || OB_ISNULL(inner_rtdef->children_)
+        || OB_ISNULL(inner_ctdef->children_[0]) || OB_ISNULL(inner_rtdef->children_[0])
+        || OB_ISNULL(inner_ctdef->children_[1]) || OB_ISNULL(inner_rtdef->children_[1])
+        || inner_ctdef->children_[0]->op_type_ != DAS_OP_IR_SCAN
+        || inner_rtdef->children_[0]->op_type_ != DAS_OP_IR_SCAN
+        || inner_ctdef->children_[1]->op_type_ != DAS_OP_TABLE_SCAN
+        || inner_rtdef->children_[1]->op_type_ != DAS_OP_TABLE_SCAN
+        || inner_ctdef->children_[1]->op_type_ != inner_rtdef->children_[1]->op_type_) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      aux_lookup_ctdef = static_cast<const ObDASIRAuxLookupCtDef *>(inner_ctdef);
+      aux_lookup_rtdef = static_cast<ObDASIRAuxLookupRtDef *>(inner_rtdef);
+      inner_ctdef = inner_ctdef->children_[0];
+      inner_rtdef = inner_rtdef->children_[0];
+    }
+  }
+  if (OB_FAIL(ret)) {
+  } else if (inner_ctdef->op_type_ != DAS_OP_IR_SCAN || inner_rtdef->op_type_ != DAS_OP_IR_SCAN
+             || inner_ctdef->children_cnt_ != inner_rtdef->children_cnt_
+             || (inner_ctdef->children_cnt_ > 0
+                 && (OB_ISNULL(inner_ctdef->children_) || OB_ISNULL(inner_rtdef->children_)))) {
+    ret = OB_ERR_UNEXPECTED;
+  } else {
+    for (int64_t i = 0; OB_SUCC(ret) && i < inner_ctdef->children_cnt_; ++i) {
+      if (OB_ISNULL(inner_ctdef->children_[i]) || OB_ISNULL(inner_rtdef->children_[i])
+          || inner_ctdef->children_[i]->op_type_ != inner_rtdef->children_[i]->op_type_) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+    }
+    if (OB_SUCC(ret)) {
+      ir_scan_ctdef = static_cast<const ObDASIRScanCtDef *>(inner_ctdef);
+      ir_scan_rtdef = static_cast<ObDASIRScanRtDef *>(inner_rtdef);
+    }
+  }
+  return ret;
+}
+
+int ObDASIterUtils::validate_match_child_exprs(
+    const ObDASBaseCtDef *child_ctdef,
+    const ObExpr *domain_id_expr,
+    const ObExpr *relevance_expr,
+    const ObExpr *canonical_domain_id_expr,
+    const ObExpr *canonical_relevance_expr)
+{
+  int ret = OB_SUCCESS;
+  if (OB_ISNULL(child_ctdef) || OB_ISNULL(domain_id_expr) || OB_ISNULL(relevance_expr)
+      || OB_ISNULL(canonical_domain_id_expr) || OB_ISNULL(canonical_relevance_expr)
+      || (child_ctdef->op_type_ != DAS_OP_IR_SCAN
+          && child_ctdef->op_type_ != DAS_OP_SORT
+          && child_ctdef->op_type_ != DAS_OP_IR_ES_MATCH)
+      || domain_id_expr->datum_meta_.type_ != canonical_domain_id_expr->datum_meta_.type_
+      || domain_id_expr->datum_meta_.cs_type_ != canonical_domain_id_expr->datum_meta_.cs_type_
+      || domain_id_expr->datum_meta_.scale_ != canonical_domain_id_expr->datum_meta_.scale_
+      || domain_id_expr->datum_meta_.precision_ != canonical_domain_id_expr->datum_meta_.precision_
+      || relevance_expr->datum_meta_.type_ != canonical_relevance_expr->datum_meta_.type_
+      || relevance_expr->datum_meta_.cs_type_ != canonical_relevance_expr->datum_meta_.cs_type_
+      || relevance_expr->datum_meta_.scale_ != canonical_relevance_expr->datum_meta_.scale_
+      || relevance_expr->datum_meta_.precision_ != canonical_relevance_expr->datum_meta_.precision_) {
+    ret = OB_ERR_UNEXPECTED;
+  } else {
+    const ObDASAttachCtDef *attach_ctdef = static_cast<const ObDASAttachCtDef *>(child_ctdef);
+    bool found_domain = false;
+    bool found_relevance = false;
+    for (int64_t i = 0; i < attach_ctdef->result_output_.count(); ++i) {
+      found_domain = found_domain || attach_ctdef->result_output_.at(i) == domain_id_expr;
+      found_relevance = found_relevance || attach_ctdef->result_output_.at(i) == relevance_expr;
+    }
+    if (!found_domain || !found_relevance) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (child_ctdef->op_type_ == DAS_OP_SORT) {
+      const ObDASSortCtDef *sort_ctdef = static_cast<const ObDASSortCtDef *>(child_ctdef);
+      common::ObDatumCmpFuncType expected_cmp_func = ObDatumFuncs::get_nullsafe_cmp_func(
+          domain_id_expr->datum_meta_.type_,
+          domain_id_expr->datum_meta_.type_,
+          common::NULL_FIRST,
+          domain_id_expr->datum_meta_.cs_type_,
+          domain_id_expr->datum_meta_.scale_,
+          domain_id_expr->obj_meta_.has_lob_header(),
+          domain_id_expr->datum_meta_.precision_,
+          domain_id_expr->datum_meta_.precision_);
+      if (sort_ctdef->sort_exprs_.count() != 1
+          || sort_ctdef->sort_collations_.count() != 1
+          || sort_ctdef->sort_cmp_funcs_.count() != 1
+          || sort_ctdef->sort_exprs_.at(0) != domain_id_expr
+          || sort_ctdef->sort_collations_.at(0).field_idx_ != 0
+          || sort_ctdef->sort_collations_.at(0).cs_type_ != domain_id_expr->datum_meta_.cs_type_
+          || !sort_ctdef->sort_collations_.at(0).is_ascending_
+          || sort_ctdef->sort_collations_.at(0).null_pos_ != common::NULL_FIRST
+          || OB_ISNULL(expected_cmp_func)
+          || sort_ctdef->sort_cmp_funcs_.at(0).cmp_func_ != expected_cmp_func) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+    }
+  }
+  return ret;
+}
+
+int ObDASIterUtils::validate_match_child_expr_arrays(
+    const ObDASIREsMatchCtDef *match_ctdef)
+{
+  int ret = OB_SUCCESS;
+  if (OB_ISNULL(match_ctdef) || match_ctdef->children_cnt_ <= 0
+      || OB_ISNULL(match_ctdef->children_)
+      || match_ctdef->children_cnt_ != match_ctdef->children_domain_id_exprs_.count()
+      || match_ctdef->children_cnt_ != match_ctdef->children_relevance_exprs_.count()
+      || OB_ISNULL(match_ctdef->inv_scan_domain_id_col_)
+      || OB_ISNULL(match_ctdef->relevance_proj_col_)) {
+    ret = OB_ERR_UNEXPECTED;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < match_ctdef->children_cnt_; ++i) {
+    if (OB_FAIL(validate_match_child_exprs(
+            match_ctdef->children_[i],
+            match_ctdef->children_domain_id_exprs_.at(i),
+            match_ctdef->children_relevance_exprs_.at(i),
+            match_ctdef->inv_scan_domain_id_col_,
+            match_ctdef->relevance_proj_col_))) {
+    }
+  }
+  return ret;
+}
+
+int ObDASIterUtils::validate_match_score_exprs(
+    const ObDASIREsScoreCtDef *match_score_ctdef)
+{
+  int ret = OB_SUCCESS;
+  const ObExpr *canonical_domain_expr = nullptr;
+  const ObExpr *canonical_relevance_expr = nullptr;
+  if (OB_ISNULL(match_score_ctdef) || match_score_ctdef->children_cnt_ <= 0
+      || OB_ISNULL(match_score_ctdef->children_)) {
+    ret = OB_ERR_UNEXPECTED;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < match_score_ctdef->children_cnt_; ++i) {
+    const ObDASBaseCtDef *child_ctdef = match_score_ctdef->children_[i];
+    if (OB_ISNULL(child_ctdef) || child_ctdef->op_type_ != DAS_OP_IR_ES_MATCH) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      const ObDASIREsMatchCtDef *part_ctdef = static_cast<const ObDASIREsMatchCtDef *>(child_ctdef);
+      if (0 == i) {
+        canonical_domain_expr = part_ctdef->inv_scan_domain_id_col_;
+        canonical_relevance_expr = part_ctdef->relevance_proj_col_;
+      }
+      if (OB_FAIL(validate_match_child_exprs(part_ctdef,
+                                             part_ctdef->inv_scan_domain_id_col_,
+                                             part_ctdef->relevance_proj_col_,
+                                             canonical_domain_expr,
+                                             canonical_relevance_expr))) {
+      } else {
+        bool found_relevance = false;
+        for (int64_t j = 0; !found_relevance && j < match_score_ctdef->result_output_.count(); ++j) {
+          found_relevance = match_score_ctdef->result_output_.at(j) == part_ctdef->relevance_proj_col_;
+        }
+        if (!found_relevance) {
+          ret = OB_ERR_UNEXPECTED;
+        }
+      }
+    }
+  }
+  if (OB_SUCC(ret)) {
+    bool found_canonical_domain = false;
+    for (int64_t i = 0; !found_canonical_domain && i < match_score_ctdef->result_output_.count(); ++i) {
+      found_canonical_domain = match_score_ctdef->result_output_.at(i) == canonical_domain_expr;
+    }
+    if (!found_canonical_domain) {
+      ret = OB_ERR_UNEXPECTED;
     }
   }
   return ret;

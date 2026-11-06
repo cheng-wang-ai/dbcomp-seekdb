@@ -138,6 +138,7 @@ ObDASMatchIter::ObDASMatchIter()
     relevance_collector_(nullptr),
     children_relevance_exprs_(),
     children_domain_id_exprs_(),
+    max_score_sources_(),
     iter_domain_ids_(),
     next_round_iter_idxes_(),
     buffered_domain_ids_(),
@@ -161,8 +162,20 @@ int ObDASMatchIter::inner_init(ObDASIterParam &param)
   ObDASMatchIterParam &match_param = static_cast<ObDASMatchIterParam &>(param);
   if (OB_ISNULL(match_param.eval_ctx_)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (match_param.children_relevance_exprs_.count() == 0) {
-    // do nothing
+  } else if ((nullptr == match_param.ir_match_part_score_ctdef_)
+             != (nullptr == match_param.ir_match_part_score_rtdef_)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (match_param.children_relevance_exprs_.count() == 0
+             || match_param.children_relevance_exprs_.count()
+                != match_param.children_domain_id_exprs_.count()) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_NOT_NULL(match_param.ir_match_part_score_ctdef_)
+             && match_param.max_score_sources_.count()
+                != match_param.children_relevance_exprs_.count()) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_ISNULL(match_param.ir_match_part_score_ctdef_)
+             && !match_param.max_score_sources_.empty()) {
+    ret = OB_ERR_UNEXPECTED;
   } else {
     lib::ContextParam mem_param;
     mem_param.set_mem_attr("DasMatchIter", ObCtxIds::DEFAULT_CTX_ID);
@@ -215,8 +228,31 @@ int ObDASMatchIter::inner_init(ObDASIterParam &param)
     } else if (OB_FAIL(children_domain_id_exprs_.prepare_allocate(match_param.children_domain_id_exprs_.count()))) {
     } 
     for (int64_t i = 0; OB_SUCC(ret) && i < match_param.children_relevance_exprs_.count(); ++i) {
-      children_relevance_exprs_[i] = match_param.children_relevance_exprs_.at(i);
-      children_domain_id_exprs_[i] = match_param.children_domain_id_exprs_.at(i);
+      ObExpr *relevance_expr = match_param.children_relevance_exprs_.at(i);
+      ObExpr *domain_expr = match_param.children_domain_id_exprs_.at(i);
+      if (OB_ISNULL(relevance_expr) || OB_ISNULL(domain_expr)
+          || domain_expr->datum_meta_.type_ != domain_id_expr_->datum_meta_.type_
+          || domain_expr->datum_meta_.cs_type_ != domain_id_expr_->datum_meta_.cs_type_
+          || domain_expr->datum_meta_.scale_ != domain_id_expr_->datum_meta_.scale_
+          || domain_expr->datum_meta_.precision_ != domain_id_expr_->datum_meta_.precision_) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        children_relevance_exprs_[i] = relevance_expr;
+        children_domain_id_exprs_[i] = domain_expr;
+      }
+    }
+    if (OB_SUCC(ret) && !match_param.max_score_sources_.empty()) {
+      max_score_sources_.set_allocator(&myself_allocator_);
+      if (OB_FAIL(max_score_sources_.init(match_param.max_score_sources_.count()))) {
+      } else if (OB_FAIL(max_score_sources_.prepare_allocate(match_param.max_score_sources_.count()))) {
+      }
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && i < match_param.max_score_sources_.count(); ++i) {
+      if (OB_ISNULL(match_param.max_score_sources_.at(i))) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        max_score_sources_[i] = match_param.max_score_sources_.at(i);
+      }
     }
     const int64_t children_cnt = children_relevance_exprs_.count();
     if (OB_FAIL(ret)) {
@@ -264,7 +300,10 @@ int ObDASMatchIter::do_table_scan()
   int ret = OB_SUCCESS;
   if (OB_UNLIKELY(!is_inited_)) {
     ret = OB_NOT_INIT;
-  } else if (children_relevance_exprs_.count() != children_cnt_) {
+  } else if (children_relevance_exprs_.count() != children_cnt_
+             || children_domain_id_exprs_.count() != children_cnt_
+             || (is_match_part_score_iter() && max_score_sources_.count() != children_cnt_)
+             || (is_match_score_iter() && !max_score_sources_.empty())) {
     ret = OB_ERR_UNEXPECTED;
   } else {
     for (int64_t i = 0; i < next_round_iter_idxes_.count(); ++i) {
@@ -285,6 +324,7 @@ int ObDASMatchIter::do_table_scan()
 int ObDASMatchIter::rescan()
 {
   int ret = OB_SUCCESS;
+  max_query_score_ = -1.0;
   for (int64_t i = 0; OB_SUCC(ret) && i < children_cnt_; ++i) {
     ObDASIter *child = children_[i];
     if (OB_ISNULL(child)) {
@@ -309,6 +349,7 @@ int ObDASMatchIter::inner_reuse()
     next_round_iter_idxes_[i] = i;
   }
   next_round_cnt_ = children_cnt_;
+  max_query_score_ = -1.0;
   if (OB_NOT_NULL(mem_context_)) {
     mem_context_->reset_remain_one_page();
   }
@@ -332,6 +373,7 @@ int ObDASMatchIter::inner_release()
   }
   children_relevance_exprs_.reset();
   children_domain_id_exprs_.reset();
+  max_score_sources_.reset();
   iter_domain_ids_.reset();
   next_round_iter_idxes_.reset();
   buffered_domain_ids_.reset();
@@ -348,6 +390,7 @@ int ObDASMatchIter::inner_release()
   domain_id_expr_ = nullptr;
   set_datum_func_ = nullptr;
   next_round_cnt_ = 0;
+  max_query_score_ = -1.0;
   is_inited_ = false;
   return ret;
 }
@@ -368,7 +411,7 @@ int ObDASMatchIter::inner_get_next_row()
       ObExpr *output_relevance_expr = ir_match_part_score_ctdef_->relevance_proj_col_;
       const bool is_min_max_norm = ir_match_part_score_rtdef_->score_norm_function_ == ObMatchScoreNorm::SCORE_NORM_MIN_MAX;
       double max_query_score = 0.0;
-      ObDASTRMergeIter *tr_merge_iter = is_min_max_norm ? static_cast<ObDASTRMergeIter *>(children_[0]) : nullptr;
+      ObDASTRMergeIter *tr_merge_iter = is_min_max_norm ? get_max_score_source(0) : nullptr;
       if (OB_ISNULL(input_relevance_expr)) {
         ret = OB_ERR_UNEXPECTED;
       } else if (input_relevance_expr != output_relevance_expr) {
@@ -430,7 +473,7 @@ int ObDASMatchIter::inner_get_next_rows(int64_t &count, int64_t capacity)
       ObExpr *output_relevance_expr = ir_match_part_score_ctdef_->relevance_proj_col_;
       const bool is_min_max_norm = ir_match_part_score_rtdef_->score_norm_function_ == ObMatchScoreNorm::SCORE_NORM_MIN_MAX;
       double max_query_score = 0.0;
-      ObDASTRMergeIter *tr_merge_iter = is_min_max_norm ? static_cast<ObDASTRMergeIter *>(children_[0]) : nullptr;
+      ObDASTRMergeIter *tr_merge_iter = is_min_max_norm ? get_max_score_source(0) : nullptr;
       if (OB_ISNULL(input_relevance_expr)) {
         ret = OB_ERR_UNEXPECTED;
       } else if (input_relevance_expr != output_relevance_expr) {
@@ -524,7 +567,7 @@ int ObDASMatchIter::fill_merge_heap()
       if (is_match_part_score_iter()) {
         if (need_get_max_query_score) {
           double max_query_score = 0.0;
-          ObDASTRMergeIter *tr_merge_iter = static_cast<ObDASTRMergeIter *>(children_[iter_idx]);
+          ObDASTRMergeIter *tr_merge_iter = get_max_score_source(iter_idx);
           if (OB_ISNULL(tr_merge_iter)) {
             ret = OB_ERR_UNEXPECTED;
           } else if (OB_FAIL(tr_merge_iter->get_query_max_score(max_query_score))) {
@@ -557,6 +600,12 @@ int ObDASMatchIter::fill_merge_heap()
     next_round_cnt_ = 0;
   }
   return ret;
+}
+
+ObDASTRMergeIter *ObDASMatchIter::get_max_score_source(const int64_t child_idx) const
+{
+  return child_idx >= 0 && child_idx < max_score_sources_.count()
+      ? max_score_sources_.at(child_idx) : nullptr;
 }
 
 int ObDASMatchIter::collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id)

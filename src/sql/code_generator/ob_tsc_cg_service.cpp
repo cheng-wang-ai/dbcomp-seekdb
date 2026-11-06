@@ -4490,20 +4490,127 @@ int ObTscCgService::generate_match_ctdef(const ObLogTableScan &op,
   ObIAllocator &ctdef_alloc = cg_.phy_plan_->get_allocator();
   ObSEArray<ObDASIREsMatchCtDef *, 4> es_match_ctdefs;
   ObSEArray<ObDASIRScanCtDef *, 4> ir_scan_ctdefs;
+  ObSEArray<ObDASBaseCtDef *, 4> match_child_ctdefs;
+  ObSEArray<ObExpr *, 4> match_child_domain_exprs;
+  ObSEArray<ObExpr *, 4> match_child_relevance_exprs;
   ObSEArray<ObMatchFunRawExpr *, 4> check_repeat_exprs;
+  bool has_sequence = false;
+  bool has_native = false;
+  uint64_t shared_doc_id_idx_tid = OB_INVALID_ID;
+  ObExpr *base_pk_expr = nullptr;
+  ObDatumMeta canonical_domain_meta;
+  bool canonical_domain_meta_set = false;
   if (op.is_text_retrieval_scan() || op.has_func_lookup() || op.use_index_merge()) {
     ret = OB_NOT_SUPPORTED;
     LOG_USER_ERROR(OB_NOT_SUPPORTED, "match and other match agaisnt is");
+  } else if (OB_UNLIKELY(match_tr_infos.empty())) {
+    ret = OB_ERR_UNEXPECTED;
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && i < match_tr_infos.count(); ++i) {
+    const ObTextRetrievalInfo &tr_info = match_tr_infos.at(i);
+    if (tr_info.requires_mapping()) {
+      has_sequence = true;
+      if (OB_INVALID_ID == tr_info.doc_id_idx_tid_) {
+        ret = OB_SCHEMA_ERROR;
+      } else if (OB_INVALID_ID == shared_doc_id_idx_tid) {
+        shared_doc_id_idx_tid = tr_info.doc_id_idx_tid_;
+      } else if (shared_doc_id_idx_tid != tr_info.doc_id_idx_tid_) {
+        ret = OB_SCHEMA_ERROR;
+      }
+    } else if (tr_info.uses_native_rowkey()) {
+      has_native = true;
+    } else {
+      ret = OB_SCHEMA_ERROR;
+    }
+  }
+  const bool all_sequence = has_sequence && !has_native;
+  if (OB_SUCC(ret) && !all_sequence) {
+    if (OB_UNLIKELY(1 != op.get_rowkey_exprs().count())
+        || OB_ISNULL(op.get_rowkey_exprs().at(0))) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(cg_.generate_rt_expr(*op.get_rowkey_exprs().at(0), base_pk_expr))) {
+    } else if (OB_ISNULL(base_pk_expr)) {
+      ret = OB_ERR_UNEXPECTED;
+    }
   }
   for (int64_t i = 0; OB_SUCC(ret) && i < match_tr_infos.count(); ++i) {
     cg_ctx.reset();
     cg_ctx.set_match_idx(i);
-    ObDASBaseCtDef *ir_scan_ctdef = nullptr;
-    if (OB_FAIL(ObDASTaskFactory::alloc_das_ctdef(DAS_OP_IR_SCAN, ctdef_alloc, ir_scan_ctdef))) {
-    } else if (OB_FAIL(generate_text_ir_ctdef(op, cg_ctx, tsc_ctdef, tsc_ctdef.scan_ctdef_, ir_scan_ctdef))) {
-    } else if (OB_UNLIKELY(ir_scan_ctdef->op_type_ != DAS_OP_IR_SCAN)) {
+    const ObTextRetrievalInfo &tr_info = match_tr_infos.at(i);
+    ObDASBaseCtDef *ir_base_ctdef = nullptr;
+    ObDASBaseCtDef *child_ctdef = nullptr;
+    ObDASIRScanCtDef *ir_scan_ctdef = nullptr;
+    ObExpr *child_domain_expr = nullptr;
+    ObExpr *child_relevance_expr = nullptr;
+    if (OB_FAIL(ObDASTaskFactory::alloc_das_ctdef(DAS_OP_IR_SCAN, ctdef_alloc, ir_base_ctdef))) {
+    } else if (OB_FAIL(generate_text_ir_ctdef(op, cg_ctx, tsc_ctdef, tsc_ctdef.scan_ctdef_, ir_base_ctdef))) {
+    } else if (OB_UNLIKELY(ir_base_ctdef->op_type_ != DAS_OP_IR_SCAN)) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (OB_FAIL(ir_scan_ctdefs.push_back(static_cast<ObDASIRScanCtDef *>(ir_scan_ctdef)))) {
+    } else if (FALSE_IT(ir_scan_ctdef = static_cast<ObDASIRScanCtDef *>(ir_base_ctdef))) {
+    } else if (OB_ISNULL(child_relevance_expr = ir_scan_ctdef->relevance_proj_col_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (all_sequence) {
+      child_ctdef = ir_scan_ctdef;
+      child_domain_expr = ir_scan_ctdef->inv_scan_domain_id_col_;
+    } else if (tr_info.requires_mapping()) {
+      ObDASIRAuxLookupCtDef *aux_lookup_ctdef = nullptr;
+      ObDASSortCtDef *sort_ctdef = nullptr;
+      ObSEArray<ObExpr *, 1> sort_exprs;
+      if (OB_FAIL(generate_doc_id_lookup_ctdef(op,
+                                               tsc_ctdef,
+                                               ir_scan_ctdef,
+                                               ir_scan_ctdef->inv_scan_domain_id_col_,
+                                               aux_lookup_ctdef,
+                                               tr_info.doc_id_idx_tid_))) {
+      } else if (OB_FAIL(append_fts_relavence_project_col(aux_lookup_ctdef, ir_scan_ctdef))) {
+      } else if (OB_FAIL(sort_exprs.push_back(base_pk_expr))) {
+      } else if (OB_FAIL(generate_das_sort_ctdef(sort_exprs, aux_lookup_ctdef, sort_ctdef))) {
+      } else {
+        child_ctdef = sort_ctdef;
+        child_domain_expr = base_pk_expr;
+      }
+    } else {
+      ObDASSortCtDef *sort_ctdef = nullptr;
+      ObSEArray<ObExpr *, 1> sort_exprs;
+      if (OB_UNLIKELY(ir_scan_ctdef->inv_scan_domain_id_col_ != base_pk_expr)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(sort_exprs.push_back(base_pk_expr))) {
+      } else if (OB_FAIL(generate_das_sort_ctdef(sort_exprs, ir_scan_ctdef, sort_ctdef))) {
+      } else {
+        child_ctdef = sort_ctdef;
+        child_domain_expr = base_pk_expr;
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_ISNULL(child_ctdef) || OB_ISNULL(child_domain_expr)
+               || OB_ISNULL(child_relevance_expr)
+               || OB_UNLIKELY(!ObDASTaskFactory::is_attached(child_ctdef->op_type_))) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      const ExprFixedArray &child_outputs = static_cast<ObDASAttachCtDef *>(child_ctdef)->result_output_;
+      bool found_domain = false;
+      bool found_relevance = false;
+      for (int64_t j = 0; j < child_outputs.count(); ++j) {
+        found_domain = found_domain || child_outputs.at(j) == child_domain_expr;
+        found_relevance = found_relevance || child_outputs.at(j) == child_relevance_expr;
+      }
+      if (!found_domain || !found_relevance) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (!canonical_domain_meta_set) {
+        canonical_domain_meta = child_domain_expr->datum_meta_;
+        canonical_domain_meta_set = true;
+      } else if (canonical_domain_meta.type_ != child_domain_expr->datum_meta_.type_
+                 || canonical_domain_meta.cs_type_ != child_domain_expr->datum_meta_.cs_type_
+                 || canonical_domain_meta.scale_ != child_domain_expr->datum_meta_.scale_
+                 || canonical_domain_meta.precision_ != child_domain_expr->datum_meta_.precision_) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_FAIL(ir_scan_ctdefs.push_back(ir_scan_ctdef))) {
+    } else if (OB_FAIL(match_child_ctdefs.push_back(child_ctdef))) {
+    } else if (OB_FAIL(match_child_domain_exprs.push_back(child_domain_expr))) {
+    } else if (OB_FAIL(match_child_relevance_exprs.push_back(child_relevance_expr))) {
     }
   }
   for (int64_t i = 0; OB_SUCC(ret) && i < match_tr_infos.count(); ++i) {
@@ -4520,7 +4627,7 @@ int ObTscCgService::generate_match_ctdef(const ObLogTableScan &op,
       ObMatchFunRawExpr *match_expr = tr_info.match_expr_;
       if (OB_FAIL(ir_scan_ctdefs_idx.push_back(i))) {
       }
-      for (int64_t j = i + 1; OB_SUCC(ret) && j < ir_scan_ctdefs.count(); ++j) {
+      for (int64_t j = i + 1; OB_SUCC(ret) && j < match_tr_infos.count(); ++j) {
         const ObTextRetrievalInfo &next_tr_info = match_tr_infos.at(j);
         if (match_expr == next_tr_info.match_expr_ && OB_FAIL(ir_scan_ctdefs_idx.push_back(j))) {
         }
@@ -4538,15 +4645,27 @@ int ObTscCgService::generate_match_ctdef(const ObLogTableScan &op,
           ret = OB_ALLOCATE_MEMORY_FAILED;
         } else if (OB_FAIL(cg_.mark_expr_self_produced(tr_info.match_expr_))) {
         } else if (OB_FAIL(cg_.generate_rt_expr(*tr_info.match_expr_, es_match_ctdef->relevance_proj_col_))) {
-        } else if (FALSE_IT(es_match_ctdef->inv_scan_domain_id_col_ = ir_scan_ctdefs.at(i)->inv_scan_domain_id_col_)) {
+        } else if (FALSE_IT(es_match_ctdef->inv_scan_domain_id_col_ = match_child_domain_exprs.at(i))) {
         } else if (OB_FAIL(cg_.generate_rt_expr(*tr_info.match_expr_->get_param_text_expr(), es_match_ctdef->es_param_text_expr_))) {
         } else {
           es_match_ctdef->children_cnt_ = ir_scan_ctdefs_idx.count();
           for (int64_t j = 0; j < ir_scan_ctdefs_idx.count(); ++j) {
-            es_match_ctdef->children_[j] = ir_scan_ctdefs.at(ir_scan_ctdefs_idx.at(j));
+            const int64_t child_idx = ir_scan_ctdefs_idx.at(j);
+            if (FALSE_IT(es_match_ctdef->children_[j] = match_child_ctdefs.at(child_idx))) {
+            } else if (OB_FAIL(es_match_ctdef->children_domain_id_exprs_.push_back(
+                           match_child_domain_exprs.at(child_idx)))) {
+            } else if (OB_FAIL(es_match_ctdef->children_relevance_exprs_.push_back(
+                           match_child_relevance_exprs.at(child_idx)))) {
+            }
           }
           ObSEArray<ObExpr *, 4> result_output;
-          if (OB_FAIL(result_output.push_back(ir_scan_ctdefs.at(ir_scan_ctdefs_idx.at(0))->inv_scan_domain_id_col_))) {
+          if (OB_FAIL(ret)) {
+          } else if (OB_UNLIKELY(es_match_ctdef->children_domain_id_exprs_.count()
+                                 != es_match_ctdef->children_cnt_)
+                     || OB_UNLIKELY(es_match_ctdef->children_relevance_exprs_.count()
+                                    != es_match_ctdef->children_cnt_)) {
+            ret = OB_ERR_UNEXPECTED;
+          } else if (OB_FAIL(result_output.push_back(es_match_ctdef->inv_scan_domain_id_col_))) {
           } else if (OB_FAIL(result_output.push_back(es_match_ctdef->relevance_proj_col_))) {
           } else if (OB_FAIL(es_match_ctdef->result_output_.assign(result_output))) {
           }
@@ -4583,7 +4702,10 @@ int ObTscCgService::generate_match_ctdef(const ObLogTableScan &op,
       }
     }
     if (OB_FAIL(ret)) {
-    } else if (OB_FAIL(result_output.push_back(ir_scan_ctdefs.at(0)->inv_scan_domain_id_col_))) {
+    } else if (OB_UNLIKELY(es_match_ctdefs.empty())
+               || OB_ISNULL(es_match_ctdefs.at(0)->inv_scan_domain_id_col_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(result_output.push_back(es_match_ctdefs.at(0)->inv_scan_domain_id_col_))) {
     } else if (OB_FAIL(match_all_score_ctdef->result_output_.assign(result_output))) {
     } else {
       root_ctdef = match_all_score_ctdef;
@@ -4591,12 +4713,13 @@ int ObTscCgService::generate_match_ctdef(const ObLogTableScan &op,
   }
 
   // sort ctdef
-  if (OB_SUCC(ret) && op.get_index_back() && !op.need_skip_rowkey_doc()) {
+  if (OB_SUCC(ret) && op.get_index_back() && all_sequence) {
     ObDASIRAuxLookupCtDef *aux_lookup_ctdef = nullptr;
     ObDASBaseCtDef *ir_output_ctdef = root_ctdef;
     ObExpr *index_back_doc_id_column = ir_scan_ctdefs.at(0)->inv_scan_domain_id_col_;
     if (OB_FAIL(generate_doc_id_lookup_ctdef(
-        op, tsc_ctdef, ir_output_ctdef, index_back_doc_id_column, aux_lookup_ctdef))) {
+        op, tsc_ctdef, ir_output_ctdef, index_back_doc_id_column, aux_lookup_ctdef,
+        shared_doc_id_idx_tid))) {
     } else {
       ObArray<ObExpr*> result_outputs;
       if (OB_FAIL(result_outputs.assign(match_all_score_ctdef->result_output_))) {

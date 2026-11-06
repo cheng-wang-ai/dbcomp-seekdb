@@ -28,6 +28,7 @@
 #include "sql/das/iter/ob_das_func_data_iter.h"
 #include "sql/das/iter/ob_das_iter_utils.h"
 #include "sql/das/iter/ob_das_scan_iter.h"
+#include "sql/das/iter/sparse_retrieval/ob_das_match_iter.h"
 #include "sql/das/iter/ob_das_text_retrieval_merge_iter.h"
 #include "storage/fts/ob_fts_doc_word_iterator.h"
 
@@ -91,6 +92,67 @@ public:
         ir_scan_ctdef.inv_scan_domain_id_col_,
         docid_lookup_ctdef->rowkey_exprs_,
         OB_ISNULL(main_lookup_ctdef) ? nullptr : &main_lookup_ctdef->rowkey_exprs_);
+  }
+
+  static int resolve_match_child(
+      const ObDASBaseCtDef *child_ctdef,
+      ObDASBaseRtDef *child_rtdef,
+      const ObDASIRScanCtDef *&ir_scan_ctdef,
+      const ObDASIRAuxLookupCtDef *&aux_lookup_ctdef,
+      const ObDASSortCtDef *&sort_ctdef)
+  {
+    ObDASIRScanRtDef *ir_scan_rtdef = nullptr;
+    ObDASIRAuxLookupRtDef *aux_lookup_rtdef = nullptr;
+    ObDASSortRtDef *sort_rtdef = nullptr;
+    return ObDASIterUtils::resolve_match_child_shape(
+        child_ctdef, child_rtdef, ir_scan_ctdef, ir_scan_rtdef,
+        aux_lookup_ctdef, aux_lookup_rtdef, sort_ctdef, sort_rtdef);
+  }
+
+  static int validate_match_exprs(
+      const ObDASBaseCtDef *child_ctdef,
+      const ObExpr *domain_id_expr,
+      const ObExpr *relevance_expr,
+      const ObExpr *canonical_domain_id_expr,
+      const ObExpr *canonical_relevance_expr)
+  {
+    return ObDASIterUtils::validate_match_child_exprs(
+        child_ctdef, domain_id_expr, relevance_expr,
+        canonical_domain_id_expr, canonical_relevance_expr);
+  }
+
+  static int validate_match_expr_arrays(const ObDASIREsMatchCtDef &match_ctdef)
+  {
+    return ObDASIterUtils::validate_match_child_expr_arrays(&match_ctdef);
+  }
+
+  static int validate_match_score_exprs(const ObDASIREsScoreCtDef &match_score_ctdef)
+  {
+    return ObDASIterUtils::validate_match_score_exprs(&match_score_ctdef);
+  }
+};
+
+class ObDASMatchIterTestPeer
+{
+public:
+  static int set_sources(ObDASMatchIter &iter,
+                         ObDASTRMergeIter *first,
+                         ObDASTRMergeIter *second)
+  {
+    int ret = OB_SUCCESS;
+    iter.max_score_sources_.set_allocator(&iter.myself_allocator_);
+    if (OB_FAIL(iter.max_score_sources_.init(2))) {
+    } else if (OB_FAIL(iter.max_score_sources_.prepare_allocate(2))) {
+    } else {
+      iter.max_score_sources_[0] = first;
+      iter.max_score_sources_[1] = second;
+    }
+    return ret;
+  }
+
+  static ObDASTRMergeIter *get_source(const ObDASMatchIter &iter, const int64_t idx)
+  {
+    return iter.get_max_score_source(idx);
   }
 };
 
@@ -630,6 +692,211 @@ void test_ir_scan_function_lookup_rowkey_validation()
           "reject singular direct IR output that mismatches main lookup rowkey");
 }
 
+void test_match_child_shapes_and_sources()
+{
+  ObArenaAllocator allocator("MatchShape");
+  sql::ObDASIRScanCtDef ir_ctdef(allocator);
+  sql::ObDASIRScanRtDef ir_rtdef;
+  sql::ObDASIRAuxLookupCtDef aux_ctdef(allocator);
+  sql::ObDASIRAuxLookupRtDef aux_rtdef;
+  sql::ObDASSortCtDef sort_ctdef(allocator);
+  sql::ObDASSortRtDef sort_rtdef;
+  sql::ObDASScanCtDef lookup_ctdef(allocator);
+  sql::ObDASScanRtDef lookup_rtdef;
+  const sql::ObDASIRScanCtDef *resolved_ir = nullptr;
+  const sql::ObDASIRAuxLookupCtDef *resolved_aux = nullptr;
+  const sql::ObDASSortCtDef *resolved_sort = nullptr;
+
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::resolve_match_child(
+              &ir_ctdef, &ir_rtdef, resolved_ir, resolved_aux, resolved_sort)
+              && &ir_ctdef == resolved_ir && nullptr == resolved_aux && nullptr == resolved_sort,
+          "accept raw IR match child");
+
+  sql::ObDASBaseCtDef *sort_ir_ctdef_children[] = {&ir_ctdef};
+  sql::ObDASBaseRtDef *sort_ir_rtdef_children[] = {&ir_rtdef};
+  sort_ctdef.children_ = sort_ir_ctdef_children;
+  sort_ctdef.children_cnt_ = 1;
+  sort_rtdef.children_ = sort_ir_rtdef_children;
+  sort_rtdef.children_cnt_ = 1;
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::resolve_match_child(
+              &sort_ctdef, &sort_rtdef, resolved_ir, resolved_aux, resolved_sort)
+              && &ir_ctdef == resolved_ir && nullptr == resolved_aux && &sort_ctdef == resolved_sort,
+          "accept SORT(IR) match child");
+  sql::ObExpr child_limit_expr;
+  sort_ctdef.limit_expr_ = &child_limit_expr;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::resolve_match_child(
+              &sort_ctdef, &sort_rtdef, resolved_ir, resolved_aux, resolved_sort),
+          "reject truncated SORT match child");
+  sort_ctdef.limit_expr_ = nullptr;
+
+  sql::ObDASBaseCtDef *aux_ctdef_children[] = {&ir_ctdef, &lookup_ctdef};
+  sql::ObDASBaseRtDef *aux_rtdef_children[] = {&ir_rtdef, &lookup_rtdef};
+  aux_ctdef.children_ = aux_ctdef_children;
+  aux_ctdef.children_cnt_ = 2;
+  aux_rtdef.children_ = aux_rtdef_children;
+  aux_rtdef.children_cnt_ = 2;
+  sql::ObDASBaseCtDef *sort_aux_ctdef_children[] = {&aux_ctdef};
+  sql::ObDASBaseRtDef *sort_aux_rtdef_children[] = {&aux_rtdef};
+  sort_ctdef.children_ = sort_aux_ctdef_children;
+  sort_rtdef.children_ = sort_aux_rtdef_children;
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::resolve_match_child(
+              &sort_ctdef, &sort_rtdef, resolved_ir, resolved_aux, resolved_sort)
+              && &ir_ctdef == resolved_ir && &aux_ctdef == resolved_aux
+              && &sort_ctdef == resolved_sort,
+          "accept SORT(AUX(IR)) match child");
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::resolve_match_child(
+              &aux_ctdef, &aux_rtdef, resolved_ir, resolved_aux, resolved_sort),
+          "reject bare AUX match child");
+
+  sql::ObExpr domain_expr;
+  sql::ObExpr relevance_expr;
+  sql::ObExpr canonical_domain_expr;
+  sql::ObExpr canonical_relevance_expr;
+  domain_expr.datum_meta_ = make_meta(ObUInt64Type, CS_TYPE_BINARY);
+  canonical_domain_expr.datum_meta_ = domain_expr.datum_meta_;
+  relevance_expr.datum_meta_ = make_meta(ObDoubleType, CS_TYPE_BINARY);
+  canonical_relevance_expr.datum_meta_ = relevance_expr.datum_meta_;
+  require(OB_SUCCESS == sort_ctdef.result_output_.push_back(&domain_expr)
+              && OB_SUCCESS == sort_ctdef.result_output_.push_back(&relevance_expr),
+          "build match child top output");
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject empty match child sort contract");
+  sql::ObSortFieldCollation field_collation(
+      0, domain_expr.datum_meta_.cs_type_, true, NULL_FIRST);
+  sql::ObSortCmpFunc cmp_func;
+  cmp_func.cmp_func_ = ObDatumFuncs::get_nullsafe_cmp_func(
+      domain_expr.datum_meta_.type_, domain_expr.datum_meta_.type_,
+      field_collation.null_pos_, field_collation.cs_type_,
+      domain_expr.datum_meta_.scale_, domain_expr.obj_meta_.has_lob_header(),
+      domain_expr.datum_meta_.precision_, domain_expr.datum_meta_.precision_);
+  require(nullptr != cmp_func.cmp_func_
+              && OB_SUCCESS == sort_ctdef.sort_exprs_.init(1)
+              && OB_SUCCESS == sort_ctdef.sort_collations_.init(1)
+              && OB_SUCCESS == sort_ctdef.sort_cmp_funcs_.init(1)
+              && OB_SUCCESS == sort_ctdef.sort_exprs_.push_back(&domain_expr)
+              && OB_SUCCESS == sort_ctdef.sort_collations_.push_back(field_collation)
+              && OB_SUCCESS == sort_ctdef.sort_cmp_funcs_.push_back(cmp_func),
+          "build canonical ascending match child sort contract");
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "accept canonical SORT(AUX(IR)) match child order");
+  sort_ctdef.children_ = sort_ir_ctdef_children;
+  sort_rtdef.children_ = sort_ir_rtdef_children;
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "accept canonical SORT(IR) match child order");
+  sort_ctdef.children_ = sort_aux_ctdef_children;
+  sort_rtdef.children_ = sort_aux_rtdef_children;
+  sort_ctdef.sort_exprs_.at(0) = &relevance_expr;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject relevance-keyed match child sort");
+  sort_ctdef.sort_exprs_.at(0) = &domain_expr;
+  sort_ctdef.sort_collations_.at(0).is_ascending_ = false;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject descending match child sort");
+  sort_ctdef.sort_collations_.at(0).is_ascending_ = true;
+  sort_ctdef.sort_cmp_funcs_.at(0).cmp_func_ = nullptr;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject mismatched match child sort comparator");
+  sort_ctdef.sort_cmp_funcs_.at(0) = cmp_func;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, nullptr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject null aligned match expression");
+  sql::ObExpr wrong_domain_expr;
+  wrong_domain_expr.datum_meta_ = make_meta(ObVarcharType, CS_TYPE_BINARY);
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &wrong_domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject match domain metadata mismatch");
+  sql::ObExpr missing_relevance_expr;
+  missing_relevance_expr.datum_meta_ = relevance_expr.datum_meta_;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &missing_relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject match expression missing from top output");
+
+  sql::ObDASIREsMatchCtDef match_ctdef(allocator);
+  sql::ObDASBaseCtDef *match_children[] = {&sort_ctdef};
+  match_ctdef.children_ = match_children;
+  match_ctdef.children_cnt_ = 1;
+  match_ctdef.inv_scan_domain_id_col_ = &canonical_domain_expr;
+  match_ctdef.relevance_proj_col_ = &canonical_relevance_expr;
+  require(OB_SUCCESS == match_ctdef.children_domain_id_exprs_.push_back(&domain_expr)
+              && OB_SUCCESS == match_ctdef.children_relevance_exprs_.push_back(&relevance_expr),
+          "build aligned match expression arrays");
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_match_expr_arrays(match_ctdef),
+          "accept aligned match child expression arrays");
+  match_ctdef.children_relevance_exprs_.reset();
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_expr_arrays(match_ctdef),
+          "reject match child expression count mismatch");
+  sort_ctdef.sort_cmp_funcs_.reset();
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_exprs(
+              &sort_ctdef, &domain_expr, &relevance_expr,
+              &canonical_domain_expr, &canonical_relevance_expr),
+          "reject match child sort comparator count mismatch");
+
+  sql::ObDASTRMergeIter first_source;
+  sql::ObDASTRMergeIter second_source;
+  sql::ObDASMatchIter match_iter;
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::set_sources(
+              match_iter, &first_source, &second_source),
+          "store typed match max-score sources");
+  require(&first_source == sql::ObDASMatchIterTestPeer::get_source(match_iter, 0)
+              && &second_source == sql::ObDASMatchIterTestPeer::get_source(match_iter, 1),
+          "preserve single and multi-child max-score source alignment");
+  require(nullptr == sql::ObDASMatchIterTestPeer::get_source(match_iter, -1)
+              && nullptr == sql::ObDASMatchIterTestPeer::get_source(match_iter, 2),
+          "reject max-score source index outside aligned array");
+}
+
+void test_match_score_canonical_domain_projection()
+{
+  ObArenaAllocator allocator("MatchScoreExpr");
+  sql::ObDASIREsMatchCtDef first_part(allocator);
+  sql::ObDASIREsMatchCtDef second_part(allocator);
+  sql::ObDASIREsScoreCtDef score_ctdef(allocator);
+  sql::ObExpr first_domain;
+  sql::ObExpr second_domain;
+  sql::ObExpr first_relevance;
+  sql::ObExpr second_relevance;
+  first_domain.datum_meta_ = make_meta(ObVarcharType, CS_TYPE_BINARY);
+  second_domain.datum_meta_ = first_domain.datum_meta_;
+  first_relevance.datum_meta_ = make_meta(ObDoubleType, CS_TYPE_BINARY);
+  second_relevance.datum_meta_ = first_relevance.datum_meta_;
+  first_part.inv_scan_domain_id_col_ = &first_domain;
+  first_part.relevance_proj_col_ = &first_relevance;
+  second_part.inv_scan_domain_id_col_ = &second_domain;
+  second_part.relevance_proj_col_ = &second_relevance;
+  require(OB_SUCCESS == first_part.result_output_.push_back(&first_domain)
+              && OB_SUCCESS == first_part.result_output_.push_back(&first_relevance)
+              && OB_SUCCESS == second_part.result_output_.push_back(&second_domain)
+              && OB_SUCCESS == second_part.result_output_.push_back(&second_relevance),
+          "build distinct match part outputs");
+  sql::ObDASBaseCtDef *score_children[] = {&first_part, &second_part};
+  score_ctdef.children_ = score_children;
+  score_ctdef.children_cnt_ = 2;
+  require(OB_SUCCESS == score_ctdef.result_output_.push_back(&first_domain)
+              && OB_SUCCESS == score_ctdef.result_output_.push_back(&first_relevance)
+              && OB_SUCCESS == score_ctdef.result_output_.push_back(&second_relevance),
+          "build aggregate output with one canonical domain");
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_match_score_exprs(score_ctdef),
+          "accept distinct equal-meta part domains with one canonical outer projection");
+  second_domain.datum_meta_ = make_meta(ObUInt64Type, CS_TYPE_BINARY);
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_match_score_exprs(score_ctdef),
+          "reject aggregate match part domain metadata mismatch");
+}
+
 void init_doc_word_schema(ObTableSchema &schema, const ObIndexType index_type)
 {
   schema.set_table_id(600101);
@@ -961,6 +1228,8 @@ int main()
   oceanbase::test_functional_child_key_sorting();
   oceanbase::test_functional_current_row_frame_capture();
   oceanbase::test_ir_scan_function_lookup_rowkey_validation();
+  oceanbase::test_match_child_shapes_and_sources();
+  oceanbase::test_match_score_canonical_domain_projection();
   oceanbase::test_doc_word_classifier();
   oceanbase::test_doc_word_ranges();
   std::puts("fts_direct_pk_runtime_test: PASS");

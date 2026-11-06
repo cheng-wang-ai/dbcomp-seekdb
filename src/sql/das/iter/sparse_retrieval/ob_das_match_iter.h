@@ -61,7 +61,8 @@ struct ObDASMatchIterParam : public ObDASIterParam
       ir_match_part_score_rtdef_(nullptr),
       domain_id_expr_(nullptr),
       children_relevance_exprs_(),
-      children_domain_id_exprs_()
+      children_domain_id_exprs_(),
+      max_score_sources_()
   {}
 
   virtual bool is_valid() const override
@@ -74,6 +75,7 @@ struct ObDASMatchIterParam : public ObDASIterParam
   ObExpr *domain_id_expr_;
   ObSEArray<ObExpr *, 4> children_relevance_exprs_;
   ObSEArray<ObExpr *, 4> children_domain_id_exprs_;
+  ObSEArray<ObDASTRMergeIter *, 4> max_score_sources_;
 };
 
 struct ObDASMatchMergeCmp
@@ -106,6 +108,7 @@ typedef common::ObLoserTree<ObDASMatchMergeItem, ObDASMatchMergeCmp>
 
 class ObDASMatchIter : public ObDASIter
 {
+  friend class ObDASMatchIterTestPeer;
 public:
   ObDASMatchIter();
   virtual ~ObDASMatchIter();
@@ -132,6 +135,7 @@ private:
   int filter_on_demand(const int64_t count, const double relevance, bool &need_project);
   int cache_result(int64_t &count, const ObDatum &id_datum, const double relevance);
   int project_results(const int64_t count);
+  ObDASTRMergeIter *get_max_score_source(const int64_t child_idx) const;
 
 public:
   bool is_match_part_score_iter() { return nullptr != ir_match_part_score_ctdef_ && nullptr != ir_match_part_score_rtdef_; }
@@ -147,6 +151,7 @@ private:
   ObDASMatchRelevanceCollector *relevance_collector_;
   ObFixedArray<ObExpr *, ObIAllocator> children_relevance_exprs_;
   ObFixedArray<ObExpr *, ObIAllocator> children_domain_id_exprs_;
+  ObFixedArray<ObDASTRMergeIter *, ObIAllocator> max_score_sources_;
   ObFixedArray<ObDocIdExt, ObIAllocator> iter_domain_ids_; //cache from lose tree
   ObFixedArray<int64_t, ObIAllocator> next_round_iter_idxes_;
   ObFixedArray<ObDocIdExt, ObIAllocator> buffered_domain_ids_; // cache for output
