@@ -129,7 +129,13 @@ void add_column(ObTableSchema &schema,
     }
   }
   require(OB_SUCCESS == column.set_column_name(name), "set column name");
-  require(OB_SUCCESS == schema.add_column(column), "add column");
+  const int add_ret = schema.add_column(column);
+  if (OB_SUCCESS != add_ret) {
+    std::fprintf(stderr, "add_column failed: ret=%d id=%llu type=%d name=%s\n",
+                 add_ret, static_cast<unsigned long long>(column_id),
+                 static_cast<int>(data_type), name);
+  }
+  require(OB_SUCCESS == add_ret, "add column");
   if (column_id > schema.get_max_used_column_id()) {
     schema.set_max_used_column_id(column_id);
   }
@@ -634,6 +640,8 @@ void test_stage2a_aux_marker_transport()
 
   ObTableSchema aux_schema(&allocator);
   init_aux_schema(aux_schema, INDEX_TYPE_FTS_INDEX_LOCAL);
+  // Production set_basic_infos copies this before building auxiliary columns.
+  aux_schema.set_max_used_column_id(base_schema.get_max_used_column_id());
   require(OB_SUCCESS == ObFtsIndexBuilderUtil::set_fts_index_table_columns(
               arg, base_schema, aux_schema),
           "copy direct PK into real FTS aux schema");
@@ -650,6 +658,7 @@ void test_stage2a_aux_marker_transport()
 
   ObTableSchema conflicting_aux_schema(&allocator);
   init_aux_schema(conflicting_aux_schema, INDEX_TYPE_FTS_INDEX_LOCAL);
+  conflicting_aux_schema.set_max_used_column_id(base_schema.get_max_used_column_id());
   require(OB_SUCCESS == ObFtsIndexBuilderUtil::set_fts_index_table_columns(
               arg, base_schema, conflicting_aux_schema),
           "copy direct PK into conflicting FTS aux schema");
