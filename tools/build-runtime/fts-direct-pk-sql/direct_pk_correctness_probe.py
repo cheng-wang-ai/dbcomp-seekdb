@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Bounded real-SQL semantic probe for a future direct BIGINT FTS document ID.
 
-This probe is intentionally outside the frozen competition tests.  Legacy mode
-checks SQL semantics only.  Direct mode cannot pass until a real, source-backed
-auxiliary-schema inspector is added; successful SQL semantics alone are then a
-COVERAGE_BOUNDARY.
+This probe is intentionally outside the frozen competition tests. Legacy mode
+checks SQL semantics and collects persisted schema evidence when accessible.
+Direct mode remains a COVERAGE_BOUNDARY until actual query routing is verified;
+successful semantics and catalog inspection alone do not establish that claim.
 """
 
 from __future__ import annotations
@@ -30,6 +30,12 @@ IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 INT64_MIN = -(2**63)
 INT64_MAX = 2**63 - 1
 UINT64_MAX = 2**64 - 1
+# Exact current-source values from ob_obj_type.h, ob_schema_struct.h and
+# ob_charset.h. Only low-word column flags are persisted in __all_column.
+INT_TYPE, UINT_TYPE, VARCHAR_TYPE, BINARY_COLLATION = 5, 10, 22, 63
+DIRECT_FLAG, DOC_ID_FLAG, WORD_FLAG = 1 << 18, 1 << 22, 1 << 25
+MAPPING_TYPES = {11, 12, 15, 18}
+FTS_TYPES = MAPPING_TYPES | {13, 14, 16, 17, 19, 20}
 
 
 class ProbeFailure(RuntimeError):
@@ -441,11 +447,162 @@ def run_scenario(client: Client, db: str, scenario: Scenario) -> dict[str, Any]:
             "checks": checks, "final": validate_state(client, db, scenario, state, tokens)}
 
 
-def verify_aux_structure(_client: Client, _db: str, mode: str) -> dict[str, Any]:
-    # Current production selectors are disabled and no stable catalog contract for
-    # the new marker exists. Never infer mapping absence from an unreadable catalog.
-    return {"mode": mode, "verified": False, "index_used": "unverified",
-            "reason": "native direct-ID auxiliary marker inspector is not implemented"}
+def catalog_integer(value: str, label: str) -> int:
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)", value):
+        raise ProbeFailure(f"non-canonical catalog integer: {label}")
+    return int(value)
+
+
+def catalog_query(client: Client, sql: str) -> list[list[str]]:
+    try:
+        return client.run(sql)
+    except ProbeFailure as exc:
+        raise CoverageBoundary(f"catalog SQL unavailable: {exc}") from exc
+
+
+def read_catalog_columns(client: Client, table_id: int) -> list[dict[str, Any]]:
+    rows = catalog_query(client,
+        "SELECT column_id,column_name,rowkey_position,data_type,data_length,"
+        "nullable,collation_type,column_flags FROM oceanbase.__all_column "
+        f"WHERE table_id={table_id} ORDER BY column_id")
+    if not rows:
+        raise ProbeFailure("column catalog returned no rows for a known table")
+    columns = []
+    names = ("id", "name", "position", "type", "length", "nullable", "collation", "flags")
+    for row in rows:
+        if len(row) != len(names):
+            raise ProbeFailure("successful column catalog read has an unexpected shape")
+        columns.append({key: value if key == "name" else catalog_integer(value, key)
+                        for key, value in zip(names, row)})
+    if len({column["id"] for column in columns}) != len(columns):
+        raise ProbeFailure("duplicate catalog column IDs")
+    return columns
+
+
+def check_persisted_family(mode: str, expected_type: int,
+                           base_columns: list[dict[str, Any]],
+                           auxiliaries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Check observed catalog rows, never infer missing mappings from failed reads."""
+    if mode not in {"legacy", "direct"}:
+        raise ValueError("mode must be legacy or direct")
+    primary = [column for column in base_columns if column["position"] > 0]
+    if len(primary) != 1 or primary[0]["name"] != "id" or primary[0]["position"] != 1:
+        raise ProbeFailure("probe base table has an unexpected primary key")
+    primary = primary[0]
+    if (primary["type"] != expected_type or primary["nullable"] != 0
+            or primary["flags"] & (DIRECT_FLAG | DOC_ID_FLAG)):
+        raise ProbeFailure("base primary-key metadata or marker provenance is wrong")
+    families = [aux for aux in auxiliaries if aux["index_type"] in FTS_TYPES]
+    if len({aux["id"] for aux in families}) != len(families):
+        raise ProbeFailure("duplicate auxiliary table IDs")
+    expected_types = [13, 14] if mode == "direct" else [11, 12, 13, 14]
+    if sorted(aux["index_type"] for aux in families) != expected_types:
+        raise ProbeFailure("observed FTS family contradicts the expected mapping mode")
+    if any(aux["status"] != 2 for aux in families):
+        raise ProbeFailure("FTS auxiliary is not available after successful CREATE")
+    inverse = next(aux for aux in families if aux["index_type"] == 13)
+    docword = next(aux for aux in families if aux["index_type"] == 14)
+    if docword["name"] != inverse["name"] + "_fts_doc_word":
+        raise ProbeFailure("inverse/docword auxiliary names are not an exact pair")
+    generated = [column for column in base_columns if column["flags"] & DOC_ID_FLAG]
+    if any(column["flags"] & DIRECT_FLAG for column in base_columns):
+        raise ProbeFailure("direct marker must exist only on auxiliary column copies")
+    if mode == "direct" and generated:
+        raise ProbeFailure("fresh direct-only probe table unexpectedly has a generated DOC_ID")
+    if mode == "legacy" and len(generated) != 1:
+        raise ProbeFailure("legacy base must have exactly one generated DOC_ID")
+    if mode == "legacy":
+        generated_doc = generated[0]
+        if ((generated_doc["type"], generated_doc["length"], generated_doc["collation"],
+             generated_doc["nullable"], generated_doc["position"])
+                != (VARCHAR_TYPE, 16, BINARY_COLLATION, 0, 0)
+                or generated_doc["flags"] & WORD_FLAG):
+            raise ProbeFailure("base generated DOC_ID metadata is inconsistent")
+    expected_id = primary["id"] if mode == "direct" else generated[0]["id"]
+    word_ids = []
+    word_metadata = []
+    for aux, doc_position, word_position in ((inverse, 2, 1), (docword, 1, 2)):
+        columns = aux["columns"]
+        doc_flag = DIRECT_FLAG if mode == "direct" else DOC_ID_FLAG
+        docs = [column for column in columns if column["flags"] & doc_flag]
+        words = [column for column in columns if column["flags"] & WORD_FLAG]
+        if len(docs) != 1 or len(words) != 1:
+            raise ProbeFailure("auxiliary lacks a unique persisted docID/word marker")
+        doc, word = docs[0], words[0]
+        if (doc["id"] != expected_id or doc["position"] != doc_position
+                or word["position"] != word_position or doc["id"] == word["id"]
+                or doc["nullable"] != 0
+                or sorted(column["position"] for column in columns
+                          if column["position"] > 0) != [1, 2]):
+            raise ProbeFailure("auxiliary source identity or rowkey order is wrong")
+        if word["flags"] & (DIRECT_FLAG | DOC_ID_FLAG):
+            raise ProbeFailure("word marker conflicts with a docID role")
+        # WORD_SEGMENT retains the source column's default nullable metadata;
+        # becoming an auxiliary rowkey does not change it to NOT NULL.
+        if (word["type"] != VARCHAR_TYPE or word["length"] <= 0
+                or word["nullable"] not in (0, 1) or word["collation"] <= 0):
+            raise ProbeFailure("word column metadata is invalid")
+        forbidden = DOC_ID_FLAG if mode == "direct" else DIRECT_FLAG
+        if any(column["flags"] & forbidden for column in columns) or doc["flags"] & WORD_FLAG:
+            raise ProbeFailure("conflicting generated/native docID markers")
+        if mode == "direct":
+            if doc["type"] != expected_type:
+                raise ProbeFailure("native docID signedness differs from the base PK")
+        elif (doc["type"], doc["length"], doc["collation"]) != (VARCHAR_TYPE, 16, BINARY_COLLATION):
+            raise ProbeFailure("generated DOC_ID is not binary varchar(16)")
+        word_ids.append(word["id"])
+        word_metadata.append(tuple(word[key] for key in ("type", "length", "nullable", "collation")))
+    if len(set(word_ids)) != 1:
+        raise ProbeFailure("inverse/docword word-column identities differ")
+    if len(set(word_metadata)) != 1:
+        raise ProbeFailure("inverse/docword word-column metadata differs")
+    return {"verified": True, "doc_id_column_id": expected_id,
+            "inverse_table_id": inverse["id"], "docword_table_id": docword["id"],
+            "mapping_table_ids": [aux["id"] for aux in families
+                                  if aux["index_type"] in MAPPING_TYPES],
+            "doc_id_type": expected_type if mode == "direct" else VARCHAR_TYPE}
+
+
+def verify_aux_structure(client: Client, db: str, mode: str) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "mode": mode, "verified": False, "scope": "persisted_schema_only",
+        "index_used": "unverified", "query_routing_verified": False, "tables": [],
+    }
+    try:
+        for scenario in (SIGNED, UNSIGNED):
+            rows = catalog_query(client,
+                "SELECT b.table_id FROM oceanbase.__all_database d "
+                "JOIN oceanbase.__all_table b ON b.database_id=d.database_id "
+                f"WHERE d.database_name={sql_text(db)} AND b.table_name={sql_text(scenario.table)}")
+            if len(rows) != 1 or len(rows[0]) != 1:
+                raise ProbeFailure("successful base catalog read is empty, ambiguous or malformed")
+            base_id = catalog_integer(rows[0][0], "base table ID")
+            base_columns = read_catalog_columns(client, base_id)
+            # Read every child, including every mapping type; never select only FTS pairs.
+            rows = catalog_query(client,
+                "SELECT table_id,index_type,index_status,table_name FROM oceanbase.__all_table "
+                f"WHERE data_table_id={base_id} ORDER BY table_id")
+            if not rows:
+                raise ProbeFailure("auxiliary catalog returned no rows after successful CREATE")
+            auxiliaries = []
+            for row in rows:
+                if len(row) != 4:
+                    raise ProbeFailure("successful auxiliary catalog read has an unexpected shape")
+                aux = {"id": catalog_integer(row[0], "auxiliary table ID"),
+                       "index_type": catalog_integer(row[1], "index type"),
+                       "status": catalog_integer(row[2], "index status"), "name": row[3]}
+                if aux["index_type"] in {13, 14}:
+                    aux["columns"] = read_catalog_columns(client, aux["id"])
+                auxiliaries.append(aux)
+            result["tables"].append({"table": scenario.table, "base_table_id": base_id,
+                "base_columns": base_columns, "auxiliaries": auxiliaries,
+                **check_persisted_family(mode, UINT_TYPE if scenario.unsigned else INT_TYPE,
+                                         base_columns, auxiliaries)})
+        result["verified"] = True
+        result["reason"] = "persisted schema verified; query routing still requires independent evidence"
+    except CoverageBoundary as exc:
+        result["reason"] = str(exc)
+    return result
 
 
 def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, Any]:
@@ -469,7 +626,7 @@ def run_probe(client: Client, mode: str, token: str | None = None) -> dict[str, 
                        "WITH PARSER beng")
             report["scenarios"].append(run_scenario(client, db, scenario))
         report["aux_structure"] = verify_aux_structure(client, db, mode)
-        if mode == "direct" and not report["aux_structure"]["verified"]:
+        if mode == "direct" and not report["aux_structure"]["query_routing_verified"]:
             raise CoverageBoundary(report["aux_structure"]["reason"])
         report["status"] = "SCOPED_PASS"
     except CoverageBoundary as exc:

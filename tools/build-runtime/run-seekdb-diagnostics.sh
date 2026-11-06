@@ -893,6 +893,12 @@ PY
             --expected-mode legacy --timeout 90 \
             --output "$output_dir/fts-direct-pk-sql.json" \
             > "$output_dir/fts-direct-pk-sql.log" 2>&1
+        timeout --kill-after=15s 600s \
+          python3 "$script_dir/fts-direct-pk-sql/direct_pk_build_probe.py" \
+            --obclient "$client" --host 127.0.0.1 --port "$mysql_port" --user root \
+            --expected-mode legacy --timeout 120 \
+            --output "$output_dir/fts-direct-pk-build.json" \
+            > "$output_dir/fts-direct-pk-build.log" 2>&1
       fi
       if [[ "$check_fts_aux_reuse" == "1" ]]; then
         python3 "$script_dir/fts-aux-reuse/fts_aux_reuse_probe.py" \

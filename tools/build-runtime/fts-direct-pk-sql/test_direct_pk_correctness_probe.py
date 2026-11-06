@@ -1,6 +1,7 @@
 """Harness tests only: mocks never establish real seekdb correctness."""
 
 import importlib.util
+from copy import deepcopy
 from pathlib import Path
 import stat
 import sys
@@ -144,7 +145,11 @@ class SqlAndOwnershipTests(unittest.TestCase):
         self.assertIn("UNHEX('", sql)
 
     def run_mocked(self, client, mode="legacy"):
-        with patch.object(probe, "run_scenario", return_value={"mock_only": True}):
+        # These tests isolate lifecycle ownership; catalog rejection has separate tests.
+        with patch.object(probe, "run_scenario", return_value={"mock_only": True}), patch.object(
+                probe, "verify_aux_structure", return_value={
+                    "verified": False, "query_routing_verified": False,
+                    "reason": "catalog not exercised by ownership test"}):
             return probe.run_probe(client, mode, "0123456789abcdef")
 
     def test_foreign_database_collision_never_triggers_drop(self):
@@ -224,6 +229,152 @@ class ScenarioTests(unittest.TestCase):
             self.assertIs(old_snapshot[-1][0], old_snapshot[-2][0])
             self.assertEqual(old_snapshot[-1][1], old_snapshot[-2][1])
             self.assertTrue(any("COMMIT" in str(sql) for _, sql in client.events))
+
+
+class PersistedSchemaTests(unittest.TestCase):
+    @staticmethod
+    def column(column_id, name, position, obj_type, flags=0, length=8, collation=63,
+               nullable=0):
+        return {"id": column_id, "name": name, "position": position, "type": obj_type,
+                "length": length, "nullable": nullable, "collation": collation, "flags": flags}
+
+    def fixture(self, mode="direct", unsigned=False):
+        obj_type = probe.UINT_TYPE if unsigned else probe.INT_TYPE
+        base = [self.column(16, "id", 1, obj_type)]
+        doc_id, doc_type, doc_flag, doc_len = 16, obj_type, probe.DIRECT_FLAG, 8
+        if mode == "legacy":
+            doc_id, doc_type, doc_flag, doc_len = 20, probe.VARCHAR_TYPE, probe.DOC_ID_FLAG, 16
+            base.append(self.column(doc_id, "__doc_id", 0, doc_type, doc_flag, doc_len))
+        inverse = {"id": 101, "index_type": 13, "status": 2, "name": "__idx_100_fti",
+                   "columns": [self.column(21, "word", 1, probe.VARCHAR_TYPE, probe.WORD_FLAG, 128, nullable=1),
+                               self.column(doc_id, "doc", 2, doc_type, doc_flag, doc_len)]}
+        forward = {"id": 102, "index_type": 14, "status": 2, "name": "__idx_100_fti_fts_doc_word",
+                   "columns": [self.column(doc_id, "doc", 1, doc_type, doc_flag, doc_len),
+                               self.column(21, "word", 2, probe.VARCHAR_TYPE, probe.WORD_FLAG, 128, nullable=1)]}
+        aux = [inverse, forward]
+        if mode == "legacy":
+            aux += [{"id": 103, "index_type": 11, "status": 2, "name": "rowkey_doc"},
+                    {"id": 104, "index_type": 12, "status": 2, "name": "doc_rowkey"}]
+        return obj_type, base, aux
+
+    def test_positive_native_and_generated_shapes(self):
+        for mode in ("legacy", "direct"):
+            for unsigned in (False, True):
+                with self.subTest(mode=mode, unsigned=unsigned):
+                    obj_type, base, aux = self.fixture(mode, unsigned)
+                    result = probe.check_persisted_family(mode, obj_type, base, aux)
+                    self.assertTrue(result["verified"])
+                    self.assertEqual(len(result["mapping_table_ids"]), 0 if mode == "direct" else 2)
+
+    def test_wrong_native_metadata_or_role_is_rejected(self):
+        obj_type, base, original = self.fixture()
+        mutations = [
+            lambda aux: aux[0]["columns"][1].update(type=probe.UINT_TYPE),
+            lambda aux: aux[0]["columns"][1].update(position=1),
+            lambda aux: aux[1]["columns"][0].update(id=17),
+            lambda aux: aux[1]["columns"][1].update(id=22),
+            lambda aux: aux[0]["columns"][1].update(nullable=1),
+            lambda aux: aux[1]["columns"][0].update(flags=probe.DIRECT_FLAG | probe.DOC_ID_FLAG),
+            lambda aux: aux[1]["columns"][0].update(flags=0),
+            lambda aux: aux[1].update(name="__idx_100_fti_extra_fts_doc_word"),
+            lambda aux: aux[0].update(status=1),
+            lambda aux: aux[0]["columns"].append(self.column(30, "duplicate", 0, obj_type, probe.DIRECT_FLAG)),
+        ]
+        for mutate in mutations:
+            aux = deepcopy(original)
+            mutate(aux)
+            with self.assertRaises(probe.ProbeFailure):
+                probe.check_persisted_family("direct", obj_type, base, aux)
+
+    def test_every_mapping_variant_prevents_native_absence_claim(self):
+        for index_type in probe.MAPPING_TYPES:
+            obj_type, base, aux = self.fixture()
+            aux.append({"id": 999, "index_type": index_type, "status": 2, "name": "mapping"})
+            with self.subTest(index_type=index_type), self.assertRaises(probe.ProbeFailure):
+                probe.check_persisted_family("direct", obj_type, base, aux)
+
+    def test_generated_requires_both_mapping_tables_and_binary_length(self):
+        obj_type, base, original = self.fixture("legacy")
+        for remove in (2, 3):
+            aux = deepcopy(original)
+            del aux[remove]
+            with self.assertRaises(probe.ProbeFailure):
+                probe.check_persisted_family("legacy", obj_type, base, aux)
+        for field, value in (("length", 8), ("collation", 46), ("type", probe.INT_TYPE)):
+            aux = deepcopy(original)
+            aux[0]["columns"][1][field] = value
+            with self.subTest(field=field), self.assertRaises(probe.ProbeFailure):
+                probe.check_persisted_family("legacy", obj_type, base, aux)
+
+    def test_base_marker_never_substitutes_for_aux_provenance(self):
+        obj_type, base, aux = self.fixture()
+        base[0]["flags"] = probe.DIRECT_FLAG
+        with self.assertRaises(probe.ProbeFailure):
+            probe.check_persisted_family("direct", obj_type, base, aux)
+
+    def test_base_producer_metadata_must_match_this_fresh_fixture(self):
+        obj_type, base, aux = self.fixture()
+        base.append(self.column(20, "unexpected_doc", 0, probe.VARCHAR_TYPE, probe.DOC_ID_FLAG, 16))
+        with self.assertRaises(probe.ProbeFailure):
+            probe.check_persisted_family("direct", obj_type, base, aux)
+        for field, value in (("type", probe.INT_TYPE), ("length", 8), ("collation", 0),
+                             ("nullable", 1), ("flags", probe.DOC_ID_FLAG | probe.WORD_FLAG)):
+            obj_type, base, aux = self.fixture("legacy")
+            base[1][field] = value
+            with self.subTest(field=field), self.assertRaises(probe.ProbeFailure):
+                probe.check_persisted_family("legacy", obj_type, base, aux)
+
+    def test_word_type_and_pair_metadata_are_validated(self):
+        obj_type, base, aux = self.fixture()
+        aux[0]["columns"][0]["type"] = probe.INT_TYPE
+        aux[1]["columns"][1]["type"] = probe.INT_TYPE
+        with self.assertRaises(probe.ProbeFailure):
+            probe.check_persisted_family("direct", obj_type, base, aux)
+        for field, value in (("length", 64), ("collation", 46), ("nullable", 0), ("nullable", 2)):
+            obj_type, base, aux = self.fixture()
+            aux[1]["columns"][1][field] = value
+            with self.subTest(field=field), self.assertRaises(probe.ProbeFailure):
+                probe.check_persisted_family("direct", obj_type, base, aux)
+
+    def test_successful_but_empty_or_malformed_catalogs_fail(self):
+        _, base, _ = self.fixture()
+        keys = ("id", "name", "position", "type", "length", "nullable", "collation", "flags")
+        columns = [[str(column[key]) for key in keys] for column in base]
+        responses = [
+            [[]],                                      # empty base
+            [[["100"], ["101"]]],                    # ambiguous base
+            [[["100", "extra"]]],                   # malformed base
+            [[["100"]], []],                          # empty columns
+            [[["100"]], [["16", "id"]]],           # malformed columns
+            [[["100"]], columns, []],                 # empty auxiliaries
+            [[["100"]], columns, [["101", "13"]]], # malformed auxiliaries
+        ]
+        for answer in responses:
+            client = RecordingClient()
+            with self.subTest(answer=answer), patch.object(client, "run", side_effect=answer):
+                with self.assertRaises(probe.ProbeFailure):
+                    probe.verify_aux_structure(client, "fts_direct_pk_probe_0123456789abcdef", "direct")
+        with patch.object(probe, "run_scenario", return_value={}):
+            report = probe.run_probe(RecordingClient(), "legacy", "0123456789abcdef")
+        self.assertEqual(report["status"], "FAIL")
+        self.assertTrue(report["cleanup"]["passed"])
+
+    def test_unavailable_catalog_is_not_positive_absence(self):
+        client = RecordingClient()
+        with patch.object(client, "run", side_effect=probe.ProbeFailure("catalog denied")):
+            result = probe.verify_aux_structure(client, "fts_direct_pk_probe_0123456789abcdef", "direct")
+        self.assertFalse(result["verified"])
+        self.assertFalse(result["query_routing_verified"])
+        self.assertIn("unavailable", result["reason"])
+
+    def test_schema_proof_alone_cannot_make_direct_mode_pass(self):
+        with patch.object(probe, "run_scenario", return_value={}), patch.object(
+                probe, "verify_aux_structure", return_value={
+                    "verified": True, "query_routing_verified": False,
+                    "reason": "schema verified; query routing unverified"}):
+            result = probe.run_probe(RecordingClient(), "direct", "0123456789abcdef")
+        self.assertEqual(result["status"], "COVERAGE_BOUNDARY")
+        self.assertTrue(result["aux_structure"]["verified"])
 
 
 FAKE_CLIENT = r'''#!/usr/bin/env python3

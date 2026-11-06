@@ -9,7 +9,7 @@ repo="$tmp/repo"
 helper="$tmp/helper"
 mkdir -p "$repo/.github/script/seekdb" "$repo/tools/benchmark" \
   "$repo/build_release/src/observer" "$repo/deps/3rd/u01/obclient/bin" \
-  "$helper/fts-sort-correctness"
+  "$helper/fts-sort-correctness" "$helper/fts-direct-pk-sql"
 cp "$source_dir/run-seekdb-diagnostics.sh" "$helper/"
 cp "$source_dir/collect-fts-markers.py" "$helper/"
 cp "$source_dir/run-selected-mysqltests.py" "$helper/"
@@ -24,6 +24,8 @@ EOF
 cat > "$repo/.github/script/seekdb/sdb.py" <<'PY'
 #!/usr/bin/env python3
 import os, pathlib, sys
+with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "lifecycle", "a") as f:
+    f.write(sys.argv[1] + "\n")
 if sys.argv[1] == "start":
     base = pathlib.Path(sys.argv[sys.argv.index("--base-dir") + 1])
     (base / "log").mkdir(parents=True, exist_ok=True)
@@ -36,6 +38,7 @@ PY
 cat > "$repo/tools/benchmark/fts_large_bench.sh" <<'EOF'
 #!/usr/bin/env bash
 echo benchmark >> "$RUNNER_TEMP/benchmark-count"
+echo benchmark >> "$RUNNER_TEMP/probe-order"
 printf 'rows: 20000\n' > "$OUTPUT"
 EOF
 cat > "$repo/tools/benchmark/fts_large_bench_score.py" <<'PY'
@@ -45,6 +48,8 @@ PY
 cat > "$helper/fts-sort-correctness/fts_sort_correctness.py" <<'PY'
 #!/usr/bin/env python3
 import json, os, pathlib, sys
+with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-order", "a") as f:
+    f.write("correctness\n")
 out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
 with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-count", "a") as f: f.write("1\n")
 probe_number = sum(1 for _ in open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-count"))
@@ -55,6 +60,19 @@ with open(base / "log/seekdb.log", "a") as f:
 out.write_text(json.dumps({"status": "passed"}))
 if os.environ.get("FAIL_PROBE") == str(probe_number): raise SystemExit(7)
 PY
+for probe in correctness build; do
+  cat > "$helper/fts-direct-pk-sql/direct_pk_${probe}_probe.py" <<'PY'
+import json, os, pathlib, sys
+kind = pathlib.Path(__file__).stem.removeprefix("direct_pk_").removesuffix("_probe")
+with open(pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-order", "a") as f:
+    f.write("direct-" + kind + "\n")
+assert sys.argv[sys.argv.index("--expected-mode") + 1] == "legacy"
+out = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+out.write_text(json.dumps({"scope": "shell orchestration fixture only"}))
+if os.environ.get("FAIL_DIRECT_PROBE") == kind:
+    raise SystemExit(9)
+PY
+done
 : > "$repo/deps/3rd/u01/obclient/bin/obclient"
 : > "$repo/deps/3rd/u01/obclient/bin/mysqltest"
 chmod +x "$repo/build_release/src/observer/seekdb" \
@@ -70,6 +88,27 @@ run_fixture() {
 }
 run_fixture normal
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 1
+test "$(cat "$tmp/runner/probe-order")" = $'benchmark\ncorrectness'
+for failure in none correctness build; do
+  rm -rf "$tmp/runner" && mkdir -p "$tmp/runner"
+  set +e
+  RUNNER_TEMP="$tmp/runner" RUN_FTS=1 PROFILE_FTS=0 RUN_FTS_CORRECTNESS=1 \
+    CHECK_FTS_DIRECT_PK_SQL=1 FTS_DIAGNOSTICS_MODE=normal DIAGNOSTIC_PHASE=fts \
+    FAIL_DIRECT_PROBE="$failure" \
+    bash "$helper/run-seekdb-diagnostics.sh" "$repo" "$tmp/output-direct-$failure"
+  status=$?
+  set -e
+  expected=$'benchmark\ncorrectness\ndirect-correctness'
+  if [[ "$failure" != "correctness" ]]; then expected+=$'\ndirect-build'; fi
+  test "$(cat "$tmp/runner/probe-order")" = "$expected"
+  test "$(tail -1 "$tmp/runner/lifecycle")" = destroy
+  if [[ "$failure" == "none" ]]; then
+    test "$status" -eq 0
+    test -s "$tmp/output-direct-none/fts-direct-pk-build.json"
+  else
+    test "$status" -eq 9
+  fi
+done
 run_fixture pending-schema
 test "$(wc -l < "$tmp/runner/probe-count")" -eq 3
 test "$(wc -l < "$tmp/runner/benchmark-count")" -eq 1

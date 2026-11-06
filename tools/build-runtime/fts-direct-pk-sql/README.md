@@ -21,14 +21,31 @@ python3 tools/build-runtime/fts-direct-pk-sql/direct_pk_correctness_probe.py \
   --timeout 90 --expected-mode legacy --output /tmp/direct-pk-probe.json
 ```
 
-`legacy` can return `SCOPED_PASS`, meaning only the live semantic cases passed.
-`direct` currently returns `COVERAGE_BOUNDARY` after semantics because the
-production direct selector is disabled and a source-backed auxiliary marker and
-native-ID inspector does not yet exist. An unreadable catalog is never treated as
-proof that mappings are absent.
+`legacy` can return `SCOPED_PASS`, meaning the live semantic cases passed.
+The inspector also reads `oceanbase.__all_table` and `__all_column` to check the
+persisted family, source column ID, signedness, low-word flags and rowkey order.
+Inverse rowkeys are `[word, docID]`; docword rowkeys are `[docID, word]`. Every
+mapping type is included in the family read. Unavailable catalogs remain an
+explicit evidence gap; readable metadata contradicting the expected mode fails.
+
+`direct` still returns `COVERAGE_BOUNDARY` even after positive persisted-schema
+evidence, because query routing and actual index use are not yet independently
+verified. High-word in-memory column flags are not stored in `__all_column` and
+are not claimed by this inspector. The production direct selector remains disabled.
 
 This first version does not cover restart, compaction/GC, failed/cancelled DDL,
 partitioned or composite fallback, multiple FTS indexes, or MV/SPIV coexistence.
 Those remain promotion gates. Syntax/unit harness checks are not a live SQL pass.
 
-The optional `check_fts_direct_pk` diagnostic input runs this in legacy mode after the fixed timed workload and existing correctness probe. A 600-second external cap bounds the whole probe, in addition to per-command timeouts. Timeout or any nonzero result fails the diagnostic; the owned server is disposed by the existing lifecycle cleanup. Default runs are unchanged.
+`direct_pk_build_probe.py` uses the same client, state oracle and catalog inspector
+for prefilled index builds. Each signed/unsigned table starts with four boundary
+rows and 128 fillers. After checking the first index build, it drops the named
+index, verifies retained rows, changes a primary key and text, deletes and reuses
+a boundary key, and rebuilds. Checking every historical token detects stale
+postings. This is additional SQL evidence, without a performance measurement.
+
+The optional `check_fts_direct_pk` diagnostic input runs both probes in legacy
+mode after the fixed timed workload and existing correctness probe. Each probe
+has a 600-second external cap, in addition to per-command timeouts. Timeout or
+any nonzero result fails the diagnostic; the owned server is disposed by the
+existing lifecycle cleanup. Default runs are unchanged.
