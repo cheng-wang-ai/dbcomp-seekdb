@@ -74,6 +74,7 @@ void ObFTDocWordScanIterator::reset()
   // remains part of table_param_ after reset and is reused by the next scan,
   // so allocator_ must live until table_param_ is destroyed.
   scan_allocator_.reset();
+  docid_type_ = ObDocIDType::INVALID;
   is_inited_ = false;
 }
 
@@ -116,10 +117,8 @@ int ObFTDocWordScanIterator::do_scan(const uint64_t table_id, const ObDatum &doc
     ret = OB_NOT_INIT;
   } else if (OB_UNLIKELY(OB_INVALID_ID == table_id)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (need_rescan) {
-    reuse();
-  }
-  if (FAILEDx(build_key_range(table_id, doc_id_datum, scan_param_.key_ranges_))) {
+  } else if (need_rescan && OB_FAIL(reuse())) {
+  } else if (OB_FAIL(build_key_range(table_id, doc_id_datum, scan_param_.key_ranges_))) {
   } else if (need_rescan && OB_FAIL(do_table_rescan())) {
   } else if (!need_rescan && OB_FAIL(do_table_scan())) {
   }
@@ -204,7 +203,9 @@ int ObFTDocWordScanIterator::build_table_param(
   
   share::schema::ObSchemaGetterGuard schema_guard;
   const share::schema::ObTableSchema *table_schema = nullptr;
-  uint64_t generated_doc_id_col = OB_INVALID_ID;
+  uint64_t doc_id_col_id = OB_INVALID_ID;
+  uint64_t word_col_id = OB_INVALID_ID;
+  docid_type_ = ObDocIDType::INVALID;
   column_ids.reset();
   if (OB_UNLIKELY(OB_INVALID_ID == table_id)) {
     ret = OB_INVALID_ARGUMENT;
@@ -215,17 +216,66 @@ int ObFTDocWordScanIterator::build_table_param(
   } else if (OB_FAIL(table_schema->get_column_ids(column_ids))) {
   } else if (OB_UNLIKELY(4 != column_ids.count())) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (OB_FAIL(classify_doc_word_schema(
+                 *table_schema, docid_type_, doc_id_col_id, word_col_id))) {
   } else if (OB_FAIL(table_param.convert(*table_schema, column_ids, sql::ObStoragePushdownFlag()))) {
-  } else {
-    if (OB_FAIL(table_schema->get_docid_col_id(generated_doc_id_col))) {
-      if (ret == OB_ERR_INDEX_KEY_NOT_FOUND) {
-        ret = OB_SUCCESS;
-        docid_type_ = ObDocIDType::HIDDEN_INC_PK;
-      } else {
-      }
-    } else {
-      docid_type_ = ObDocIDType::TABLET_SEQUENCE;
+  }
+  return ret;
+}
+
+int ObFTDocWordScanIterator::classify_doc_word_schema(
+    const share::schema::ObTableSchema &table_schema,
+    ObDocIDType &doc_id_type,
+    uint64_t &doc_id_col_id,
+    uint64_t &word_col_id)
+{
+  int ret = OB_SUCCESS;
+  uint64_t first_rowkey_col_id = OB_INVALID_ID;
+  uint64_t second_rowkey_col_id = OB_INVALID_ID;
+  const share::schema::ObColumnSchemaV2 *doc_id_col = nullptr;
+  const share::schema::ObColumnSchemaV2 *word_col = nullptr;
+  doc_id_type = ObDocIDType::INVALID;
+  doc_id_col_id = OB_INVALID_ID;
+  word_col_id = OB_INVALID_ID;
+  if (OB_UNLIKELY(!table_schema.is_valid() || !table_schema.is_fts_doc_word_aux()
+                  || 2 != table_schema.get_rowkey_column_num())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_FAIL(table_schema.get_rowkey_info().get_column_id(0, first_rowkey_col_id))) {
+  } else if (OB_FAIL(table_schema.get_rowkey_info().get_column_id(1, second_rowkey_col_id))) {
+  } else if (OB_FAIL(table_schema.get_fulltext_typed_col_ids(
+                 doc_id_col_id, doc_id_type, word_col_id))) {
+  } else if (OB_UNLIKELY(first_rowkey_col_id != doc_id_col_id
+                         || second_rowkey_col_id != word_col_id
+                         || OB_ISNULL(doc_id_col = table_schema.get_column_schema(doc_id_col_id))
+                         || OB_ISNULL(word_col = table_schema.get_column_schema(word_col_id))
+                         || !doc_id_col->is_rowkey_column()
+                         || !word_col->is_rowkey_column()
+                         || !word_col->is_word_segment_column())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (ObDocIDType::TABLET_SEQUENCE == doc_id_type) {
+    if (OB_UNLIKELY(ObVarcharType != doc_id_col->get_data_type()
+                    || CS_TYPE_BINARY != doc_id_col->get_collation_type()
+                    || OB_DOC_ID_COLUMN_BYTE_LENGTH != doc_id_col->get_data_length()
+                    || !doc_id_col->is_doc_id_column())) {
+      ret = OB_SCHEMA_ERROR;
     }
+  } else if (ObDocIDType::HIDDEN_INC_PK == doc_id_type) {
+    if (OB_UNLIKELY(ObUInt64Type != doc_id_col->get_data_type()
+                    || OB_HIDDEN_PK_INCREMENT_COLUMN_ID != doc_id_col_id)) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else if (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type) {
+    if (OB_UNLIKELY(ObIntType != doc_id_col->get_data_type()
+                    || !doc_id_col->is_fts_direct_doc_id_column())) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else if (ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type) {
+    if (OB_UNLIKELY(ObUInt64Type != doc_id_col->get_data_type()
+                    || !doc_id_col->is_fts_direct_doc_id_column())) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  } else {
+    ret = OB_SCHEMA_ERROR;
   }
   return ret;
 }
@@ -234,19 +284,47 @@ int ObFTDocWordScanIterator::build_key_range(const uint64_t table_id,
                                              const ObDatum &doc_id_datum,
                                              common::ObIArray<ObNewRange> &rowkey_range)
 {
+  return build_doc_word_key_range(
+      table_id, docid_type_, doc_id_datum, allocator_, rowkey_range);
+}
+
+int ObFTDocWordScanIterator::build_doc_word_key_range(
+    const uint64_t table_id,
+    const ObDocIDType doc_id_type,
+    const ObDatum &doc_id_datum,
+    common::ObIAllocator &allocator,
+    common::ObIArray<ObNewRange> &rowkey_range)
+{
   int ret = OB_SUCCESS;
-  static int64_t ROWKEY_COLUMN_COUNT = 2;
+  static const int64_t ROWKEY_COLUMN_COUNT = 2;
   common::ObNewRange range;
   common::ObObj *objs = nullptr;
   if (OB_UNLIKELY(OB_INVALID_ID == table_id)) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_ISNULL(objs = OB_NEW_ARRAY(common::ObObj, &allocator_, ROWKEY_COLUMN_COUNT * 2))) {
+  } else if (OB_UNLIKELY(doc_id_datum.is_null() || OB_ISNULL(doc_id_datum.ptr_))) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_UNLIKELY(((ObDocIDType::HIDDEN_INC_PK == doc_id_type
+                           || ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type
+                           || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type)
+                          && sizeof(uint64_t) != doc_id_datum.len_)
+                         || (ObDocIDType::TABLET_SEQUENCE == doc_id_type
+                             && OB_DOC_ID_COLUMN_BYTE_LENGTH != doc_id_datum.len_)
+                         || (ObDocIDType::TABLET_SEQUENCE != doc_id_type
+                             && ObDocIDType::HIDDEN_INC_PK != doc_id_type
+                             && ObDocIDType::DIRECT_SIGNED_BIGINT_PK != doc_id_type
+                             && ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK != doc_id_type))) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_ISNULL(objs = OB_NEW_ARRAY(common::ObObj, &allocator, ROWKEY_COLUMN_COUNT * 2))) {
     ret = OB_ALLOCATE_MEMORY_FAILED;
   } else {
-    if (docid_type_ == ObDocIDType::HIDDEN_INC_PK) {
+    if (ObDocIDType::HIDDEN_INC_PK == doc_id_type
+        || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type) {
       objs[0].set_uint64(doc_id_datum.get_uint64());
       objs[2].set_uint64(doc_id_datum.get_uint64());
-    } else if (docid_type_ == ObDocIDType::TABLET_SEQUENCE) {
+    } else if (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == doc_id_type) {
+      objs[0].set_int(doc_id_datum.get_int());
+      objs[2].set_int(doc_id_datum.get_int());
+    } else if (ObDocIDType::TABLET_SEQUENCE == doc_id_type) {
       objs[0].set_varbinary(doc_id_datum.get_string());
       objs[2].set_varbinary(doc_id_datum.get_string());
     }

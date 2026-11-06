@@ -23,6 +23,50 @@ namespace oceanbase
 namespace sql
 {
 
+namespace
+{
+int get_obj_datum_payload_size(const common::ObObj &obj,
+                               common::ObObjDatumMapType &map_type,
+                               int64_t &payload_size)
+{
+  int ret = common::OB_SUCCESS;
+  payload_size = 0;
+  map_type = common::OBJ_DATUM_MAPPING_MAX;
+  if (OB_UNLIKELY(!obj.is_valid_type())) {
+    ret = common::OB_INVALID_ARGUMENT;
+  } else if (obj.is_null()) {
+    map_type = common::OBJ_DATUM_NULL;
+  } else if (common::OBJ_DATUM_MAPPING_MAX
+             == (map_type = common::ObDatum::get_obj_datum_map_type(obj.get_type()))) {
+    ret = common::OB_INVALID_ARGUMENT;
+  } else if (common::OBJ_DATUM_STRING == map_type) {
+    payload_size = obj.get_string_len();
+    if (OB_UNLIKELY(payload_size < 0
+                    || (payload_size > 0 && OB_ISNULL(obj.get_string_ptr())))) {
+      ret = common::OB_INVALID_ARGUMENT;
+    }
+  } else if (common::OBJ_DATUM_NUMBER == map_type) {
+    const int64_t digit_count = obj.get_number_digit_length();
+    const int64_t digit_bytes = obj.get_number_byte_length();
+    if (OB_UNLIKELY(digit_count < 0 || digit_bytes < 0
+                    || (digit_bytes > 0 && OB_ISNULL(obj.get_number_digits())))) {
+      ret = common::OB_INVALID_ARGUMENT;
+    } else {
+      payload_size = sizeof(obj.get_number_desc()) + digit_bytes;
+    }
+  } else if (common::OBJ_DATUM_DECIMALINT == map_type) {
+    payload_size = obj.get_int_bytes();
+    if (OB_UNLIKELY(payload_size < 0
+                    || (payload_size > 0 && OB_ISNULL(obj.get_decimal_int())))) {
+      ret = common::OB_INVALID_ARGUMENT;
+    }
+  } else {
+    payload_size = common::ObDatum::get_reserved_size(map_type);
+  }
+  return ret;
+}
+}
+
 ObTextBlockMaxSpec::ObTextBlockMaxSpec(common::ObIAllocator &alloc)
   : col_types_(alloc),
     col_store_idxes_(alloc),
@@ -224,7 +268,15 @@ const ObDatum &ObDocIdExt::get_datum() const
 int ObDocIdExt::from_obj(const ObObj &obj)
 {
   int ret = common::OB_SUCCESS;
-  if (OB_FAIL(datum_.from_obj(obj))) {
+  ObObjDatumMapType map_type = OBJ_DATUM_MAPPING_MAX;
+  int64_t payload_size = 0;
+  char datum_buf[OB_DOC_ID_EXT_SIZE] = {0};
+  ObDatum datum(datum_buf, 0, false);
+  if (OB_FAIL(get_obj_datum_payload_size(obj, map_type, payload_size))) {
+  } else if (OB_UNLIKELY(payload_size > OB_DOC_ID_EXT_SIZE)) {
+    ret = OB_BUF_NOT_ENOUGH;
+  } else if (OB_FAIL(datum.from_obj(obj, map_type))) {
+  } else if (OB_FAIL(from_datum(datum))) {
   }
   return ret;
 }
@@ -232,8 +284,14 @@ int ObDocIdExt::from_obj(const ObObj &obj)
 int ObDocIdExt::from_datum(const ObDatum &datum)
 {
   int ret = common::OB_SUCCESS;
+  ObDocIdExt candidate;
   int64_t dummy_pos = 0;
-  if (OB_FAIL(datum_.deep_copy(datum, buf_, OB_DOC_ID_EXT_SIZE, dummy_pos))) {
+  if (OB_UNLIKELY(!datum.is_null() && datum.len_ > 0 && OB_ISNULL(datum.ptr_))) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_FAIL(candidate.datum_.deep_copy(
+                 datum, candidate.buf_, OB_DOC_ID_EXT_SIZE, dummy_pos))) {
+  } else {
+    *this = candidate;
   }
   return ret;
 }

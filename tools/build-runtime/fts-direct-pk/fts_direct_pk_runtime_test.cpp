@@ -1,0 +1,667 @@
+/*
+ * Copyright (c) 2025 OceanBase.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "lib/allocator/page_arena.h"
+#include "share/ob_i_lob_read_service.h"
+#include "share/ob_lob_access_utils.h"
+#include "share/schema/ob_column_schema.h"
+#include "share/schema/ob_table_schema.h"
+#include "sql/das/iter/ob_das_scan_iter.h"
+#include "sql/das/iter/ob_das_text_retrieval_merge_iter.h"
+#include "storage/fts/ob_fts_doc_word_iterator.h"
+
+namespace oceanbase
+{
+namespace
+{
+
+using namespace common;
+using namespace share;
+using namespace share::schema;
+
+void require(const bool condition, const char *message)
+{
+  if (!condition) {
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::abort();
+  }
+}
+
+class AbortLobReadService final : public ObILobReadService
+{
+public:
+  int get_outrow_lob_full_data(
+      ObLobTextIterCtx &, ObCollationType, bool, bool, ObIAllocator *) override
+  {
+    std::abort();
+  }
+  int get_delta_lob_full_data(
+      ObLobTextIterCtx &, ObObjType, ObCollationType, ObLobLocatorV2 &,
+      ObIAllocator *, ObString &) override
+  {
+    std::abort();
+  }
+  int get_outrow_prefix_data(
+      ObLobTextIterCtx &, ObCollationType, bool, bool, ObIAllocator *, uint32_t) override
+  {
+    std::abort();
+  }
+  int get_first_block(
+      ObLobTextIterCtx &, ObCollationType, bool, bool, ObIAllocator *, ObString &,
+      ObTextStringIterState &) override
+  {
+    std::abort();
+  }
+  int get_next_block_inner(
+      ObLobTextIterCtx &, ObCollationType, bool, bool, ObString &,
+      ObTextStringIterState &) override
+  {
+    std::abort();
+  }
+  int get_outrow_char_len(
+      ObLobTextIterCtx &, ObCollationType, ObIAllocator *, int64_t &) override
+  {
+    std::abort();
+  }
+  void free_lob_query_iter(ObLobTextIterCtx &) override
+  {
+    std::abort();
+  }
+};
+
+class MergeIterTestPeer : public sql::ObDASTextRetrievalMergeIter
+{
+public:
+  static int init_adapter(
+      const ObDatumMeta &meta,
+      sql::ObDocIdExt &default_doc_id,
+      void (*&setter)(ObDatum &, const sql::ObDocIdExt &))
+  {
+    return init_doc_id_adapter(meta, default_doc_id, setter);
+  }
+};
+
+ObDatumMeta make_meta(const ObObjType type, const ObCollationType collation)
+{
+  ObDatumMeta meta;
+  meta.type_ = type;
+  meta.cs_type_ = collation;
+  return meta;
+}
+
+int set_int_doc_id(sql::ObDocIdExt &doc_id, int64_t &value)
+{
+  ObDatum datum(reinterpret_cast<const char *>(&value), 0, false);
+  datum.set_int(value);
+  return doc_id.from_datum(datum);
+}
+
+int set_uint_doc_id(sql::ObDocIdExt &doc_id, uint64_t &value)
+{
+  ObDatum datum(reinterpret_cast<const char *>(&value), 0, false);
+  datum.set_uint(value);
+  return doc_id.from_datum(datum);
+}
+
+int set_string_doc_id(sql::ObDocIdExt &doc_id, const ObString &value)
+{
+  ObDatum datum;
+  datum.set_string(value);
+  return doc_id.from_datum(datum);
+}
+
+void test_doc_id_ownership()
+{
+  sql::ObDocIdExt signed_id;
+  int64_t signed_value = INT64_MIN;
+  require(OB_SUCCESS == set_int_doc_id(signed_id, signed_value), "own signed datum");
+  signed_value = 7;
+  require(INT64_MIN == signed_id.get_datum().get_int(), "signed datum survives source mutation");
+  require(OB_SUCCESS == signed_id.from_datum(signed_id.get_datum()), "self alias deep copy");
+  require(INT64_MIN == signed_id.get_datum().get_int(), "self alias preserves value");
+
+  ObObj signed_obj;
+  signed_obj.set_int(-1);
+  require(OB_SUCCESS == signed_id.from_obj(signed_obj), "own signed ObObj");
+  signed_obj.set_int(99);
+  require(-1 == signed_id.get_datum().get_int(), "signed ObObj conversion owns bytes");
+
+  char source_string[] = "0123456789abcdef";
+  ObObj string_obj;
+  string_obj.set_varbinary(ObString(sizeof(source_string) - 1, source_string));
+  sql::ObDocIdExt string_id;
+  require(OB_SUCCESS == string_id.from_obj(string_obj), "own string ObObj");
+  source_string[0] = 'x';
+  require('0' == string_id.get_datum().ptr_[0], "string ObObj conversion owns bytes");
+
+  sql::ObDocIdExt assigned;
+  {
+    sql::ObDocIdExt source;
+    uint64_t value = UINT64_MAX;
+    require(OB_SUCCESS == set_uint_doc_id(source, value), "own assignment source");
+    assigned = source;
+  }
+  require(UINT64_MAX == assigned.get_datum().get_uint64(), "assignment survives source lifetime");
+
+  sql::ObDocIdExt preserved = assigned;
+  char oversized[41] = {0};
+  ObDatum oversized_datum(oversized, sizeof(oversized), false);
+  require(OB_SUCCESS != assigned.from_datum(oversized_datum), "reject oversized datum");
+  require(assigned == preserved, "oversized failure preserves old value");
+  ObDatum malformed(nullptr, sizeof(uint64_t), false);
+  require(OB_INVALID_ARGUMENT == assigned.from_datum(malformed), "reject null pointer with nonzero length");
+  require(assigned == preserved, "malformed failure preserves old value");
+
+  char oversized_obj_buf[41] = {0};
+  ObObj oversized_obj;
+  oversized_obj.set_varbinary(ObString(sizeof(oversized_obj_buf), oversized_obj_buf));
+  require(OB_SUCCESS != assigned.from_obj(oversized_obj), "reject oversized ObObj");
+  require(assigned == preserved, "ObObj failure preserves old value");
+
+  alignas(8) char decimal_int_512[64] = {0};
+  ObObj oversized_decimal;
+  oversized_decimal.set_decimal_int(
+      sizeof(decimal_int_512), 0,
+      reinterpret_cast<ObDecimalInt *>(decimal_int_512));
+  require(OB_BUF_NOT_ENOUGH == assigned.from_obj(oversized_decimal),
+          "reject 64-byte decimal int before conversion");
+  require(assigned == preserved, "decimal int overflow preserves old value");
+
+  ObObj malformed_decimal;
+  malformed_decimal.set_decimal_int(
+      -1, 0, reinterpret_cast<ObDecimalInt *>(decimal_int_512));
+  require(OB_INVALID_ARGUMENT == assigned.from_obj(malformed_decimal),
+          "reject malformed decimal int length before conversion");
+  require(assigned == preserved, "malformed decimal int preserves old value");
+
+  int64_t minus_one = -1;
+  uint64_t uint_max = UINT64_MAX;
+  sql::ObDocIdExt raw_signed;
+  sql::ObDocIdExt raw_unsigned;
+  require(OB_SUCCESS == set_int_doc_id(raw_signed, minus_one), "own raw signed value");
+  require(OB_SUCCESS == set_uint_doc_id(raw_unsigned, uint_max), "own raw unsigned value");
+  require(raw_signed == raw_unsigned, "untyped raw identity permits equal signed and unsigned bytes");
+  uint64_t signed_hash = 0;
+  uint64_t unsigned_hash = 0;
+  require(OB_SUCCESS == raw_signed.hash(signed_hash), "hash raw signed value");
+  require(OB_SUCCESS == raw_unsigned.hash(unsigned_hash), "hash raw unsigned value");
+  require(signed_hash == unsigned_hash, "equal raw values have equal hash");
+}
+
+void test_merge_adapter()
+{
+  sql::ObDocIdExt default_id;
+  void (*setter)(ObDatum &, const sql::ObDocIdExt &) = nullptr;
+
+  require(OB_SUCCESS == MergeIterTestPeer::init_adapter(
+              make_meta(ObIntType, CS_TYPE_BINARY), default_id, setter),
+          "initialize signed merge adapter");
+  require(nullptr != setter && 0 == default_id.get_datum().get_int(), "signed zero default");
+  int64_t signed_value = -1;
+  sql::ObDocIdExt signed_id;
+  require(OB_SUCCESS == set_int_doc_id(signed_id, signed_value), "prepare signed projection");
+  int64_t projected_signed = 0;
+  ObDatum signed_output(reinterpret_cast<const char *>(&projected_signed), 0, false);
+  setter(signed_output, signed_id);
+  require(-1 == signed_output.get_int(), "project signed scalar datum");
+
+  require(OB_SUCCESS == MergeIterTestPeer::init_adapter(
+              make_meta(ObUInt64Type, CS_TYPE_BINARY), default_id, setter),
+          "initialize unsigned merge adapter");
+  require(nullptr != setter && 0 == default_id.get_datum().get_uint64(), "unsigned zero default");
+  uint64_t unsigned_value = UINT64_MAX;
+  sql::ObDocIdExt unsigned_id;
+  require(OB_SUCCESS == set_uint_doc_id(unsigned_id, unsigned_value), "prepare unsigned projection");
+  uint64_t projected_unsigned = 0;
+  ObDatum unsigned_output(reinterpret_cast<const char *>(&projected_unsigned), 0, false);
+  setter(unsigned_output, unsigned_id);
+  require(UINT64_MAX == unsigned_output.get_uint64(), "project unsigned scalar datum");
+
+  char sequence_bytes[OB_DOC_ID_COLUMN_BYTE_LENGTH] = {0};
+  sequence_bytes[0] = 3;
+  sql::ObDocIdExt sequence_id;
+  require(OB_SUCCESS == set_string_doc_id(
+              sequence_id, ObString(sizeof(sequence_bytes), sequence_bytes)),
+          "prepare sequence projection");
+  require(OB_SUCCESS == MergeIterTestPeer::init_adapter(
+              make_meta(ObVarcharType, CS_TYPE_BINARY), default_id, setter),
+          "initialize sequence merge adapter");
+  require(nullptr != setter
+          && OB_DOC_ID_COLUMN_BYTE_LENGTH == default_id.get_datum().len_,
+          "sequence sixteen-byte zero default");
+  ObDatum sequence_output;
+  setter(sequence_output, sequence_id);
+  require(ObDatum::binary_equal(sequence_output, sequence_id.get_datum()),
+          "project sequence scalar datum");
+
+  require(OB_SUCCESS != MergeIterTestPeer::init_adapter(
+              make_meta(ObDoubleType, CS_TYPE_BINARY), default_id, setter),
+          "reject double merge metadata");
+  require(nullptr == setter, "unsupported metadata clears setter");
+  require(OB_SUCCESS != MergeIterTestPeer::init_adapter(
+              make_meta(ObVarcharType, CS_TYPE_UTF8MB4_BIN), default_id, setter),
+          "reject nonbinary sequence metadata");
+}
+
+void compare_with_kernel(
+    const ObDatumMeta &meta,
+    const sql::ObDocIdExt &left,
+    const sql::ObDocIdExt &right,
+    const int expected_sign,
+    const ObDatumAccessContext &access_ctx)
+{
+  ObArray<sql::ObDocIdExt> ids;
+  require(OB_SUCCESS == ids.push_back(left) && OB_SUCCESS == ids.push_back(right),
+          "build comparator inputs");
+  sql::ObIRIterLoserTreeCmp comparator;
+  require(OB_SUCCESS == comparator.init(meta, &ids, &access_ctx), "initialize real comparator");
+  sql::ObIRIterLoserTreeItem left_item;
+  sql::ObIRIterLoserTreeItem right_item;
+  left_item.iter_idx_ = 0;
+  right_item.iter_idx_ = 1;
+  int64_t cmp_ret = 0;
+  require(OB_SUCCESS == comparator.cmp(left_item, right_item, cmp_ret), "compare real doc IDs");
+  require((expected_sign < 0 && cmp_ret < 0)
+          || (0 == expected_sign && 0 == cmp_ret)
+          || (expected_sign > 0 && cmp_ret > 0),
+          "metadata comparator ordering");
+}
+
+void test_kernel_comparator()
+{
+  AbortLobReadService abort_lob_service;
+  ObLobReadOptions read_options(abort_lob_service);
+  ObDatumAccessContext access_ctx(read_options);
+
+  int64_t signed_values[] = {INT64_MIN, -1, 0, INT64_MAX};
+  for (int64_t i = 0; i + 1 < ARRAYSIZEOF(signed_values); ++i) {
+    sql::ObDocIdExt left;
+    sql::ObDocIdExt right;
+    require(OB_SUCCESS == set_int_doc_id(left, signed_values[i]), "build signed comparator left");
+    require(OB_SUCCESS == set_int_doc_id(right, signed_values[i + 1]), "build signed comparator right");
+    compare_with_kernel(make_meta(ObIntType, CS_TYPE_BINARY), left, right, -1, access_ctx);
+  }
+
+  uint64_t unsigned_values[] = {0, static_cast<uint64_t>(INT64_MAX) + 1, UINT64_MAX};
+  for (int64_t i = 0; i + 1 < ARRAYSIZEOF(unsigned_values); ++i) {
+    sql::ObDocIdExt left;
+    sql::ObDocIdExt right;
+    require(OB_SUCCESS == set_uint_doc_id(left, unsigned_values[i]), "build unsigned comparator left");
+    require(OB_SUCCESS == set_uint_doc_id(right, unsigned_values[i + 1]), "build unsigned comparator right");
+    compare_with_kernel(make_meta(ObUInt64Type, CS_TYPE_BINARY), left, right, -1, access_ctx);
+  }
+
+  ObDocId first_sequence(1, 9);
+  ObDocId second_sequence(2, 1);
+  sql::ObDocIdExt first;
+  sql::ObDocIdExt second;
+  require(OB_SUCCESS == set_string_doc_id(first, first_sequence.get_string()), "build first sequence ID");
+  require(OB_SUCCESS == set_string_doc_id(second, second_sequence.get_string()), "build second sequence ID");
+  ObDatumBasicFuncs *binary_funcs = ObDatumFuncs::get_basic_func(ObVarcharType, CS_TYPE_BINARY);
+  require(nullptr != binary_funcs && nullptr != binary_funcs->null_first_cmp_,
+          "resolve real binary comparator");
+  int expected_cmp = 0;
+  require(OB_SUCCESS == binary_funcs->null_first_cmp_(
+              first.get_datum(), second.get_datum(), expected_cmp, &access_ctx),
+          "compare sequence IDs with real binary comparator");
+  compare_with_kernel(make_meta(ObVarcharType, CS_TYPE_BINARY),
+                      first, second, expected_cmp, access_ctx);
+
+  ObArray<sql::ObDocIdExt> ids;
+  require(OB_SUCCESS == ids.push_back(first), "build invalid comparator input");
+  sql::ObIRIterLoserTreeCmp comparator;
+  require(OB_SUCCESS != comparator.init(
+              make_meta(ObDoubleType, CS_TYPE_BINARY), &ids, &access_ctx),
+          "reject unsupported comparator metadata");
+}
+
+void init_doc_word_schema(ObTableSchema &schema, const ObIndexType index_type)
+{
+  schema.set_table_id(600101);
+  schema.set_data_table_id(600001);
+  schema.set_database_id(600000);
+  schema.set_schema_version(1);
+  schema.set_table_type(USER_INDEX);
+  schema.set_index_type(index_type);
+  schema.set_charset_type(CHARSET_UTF8MB4);
+  schema.set_collation_type(CS_TYPE_UTF8MB4_BIN);
+  require(OB_SUCCESS == schema.set_table_name(ObString::make_string("__idx_600001_fts_doc_word")),
+          "set docword table name");
+}
+
+void add_schema_column(
+    ObTableSchema &schema,
+    ObIAllocator &allocator,
+    const uint64_t column_id,
+    const ObObjType type,
+    const int64_t flags,
+    const char *name,
+    const int64_t rowkey_position,
+    const ObCollationType collation = CS_TYPE_BINARY,
+    const int64_t data_length = 0)
+{
+  ObColumnSchemaV2 column(&allocator);
+  column.set_table_id(schema.get_table_id());
+  column.set_column_id(column_id);
+  column.set_data_type(type);
+  column.set_column_flags(flags);
+  column.set_nullable(false);
+  column.set_rowkey_position(rowkey_position);
+  if (ObVarcharType == type) {
+    column.set_data_length(data_length);
+    column.set_collation_type(collation);
+    column.set_charset_type(ObCharset::charset_type_by_coll(collation));
+  }
+  require(OB_SUCCESS == column.set_column_name(name), "set runtime schema column name");
+  require(OB_SUCCESS == schema.add_column(column), "add runtime schema column");
+  if (column_id > schema.get_max_used_column_id()) {
+    schema.set_max_used_column_id(column_id);
+  }
+}
+
+uint64_t build_doc_word_schema(
+    ObTableSchema &schema,
+    ObIAllocator &allocator,
+    const ObDocIDType doc_id_type,
+    const bool direct_marker = true,
+    const bool reverse_rowkeys = false,
+    const ObIndexType index_type = INDEX_TYPE_FTS_DOC_WORD_LOCAL)
+{
+  init_doc_word_schema(schema, index_type);
+  uint64_t doc_id_col_id = OB_APP_MIN_COLUMN_ID;
+  ObObjType doc_id_obj_type = ObIntType;
+  int64_t doc_id_flags = 0;
+  ObCollationType doc_id_collation = CS_TYPE_BINARY;
+  int64_t doc_id_length = 0;
+  if (ObDocIDType::TABLET_SEQUENCE == doc_id_type) {
+    doc_id_col_id = OB_APP_MIN_COLUMN_ID + 2;
+    doc_id_obj_type = ObVarcharType;
+    doc_id_flags = GENERATED_DOC_ID_COLUMN_FLAG;
+    doc_id_length = OB_DOC_ID_COLUMN_BYTE_LENGTH;
+  } else if (ObDocIDType::HIDDEN_INC_PK == doc_id_type) {
+    doc_id_col_id = OB_HIDDEN_PK_INCREMENT_COLUMN_ID;
+    doc_id_obj_type = ObUInt64Type;
+  } else if (ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == doc_id_type) {
+    doc_id_obj_type = ObUInt64Type;
+    doc_id_flags = direct_marker ? FTS_DIRECT_DOC_ID_COLUMN_FLAG : 0;
+  } else {
+    doc_id_flags = direct_marker ? FTS_DIRECT_DOC_ID_COLUMN_FLAG : 0;
+  }
+  const uint64_t word_col_id = OB_APP_MIN_COLUMN_ID + 1;
+  add_schema_column(schema, allocator, doc_id_col_id, doc_id_obj_type,
+                    doc_id_flags, "doc_id", reverse_rowkeys ? 2 : 1,
+                    doc_id_collation, doc_id_length);
+  add_schema_column(schema, allocator, word_col_id, ObVarcharType,
+                    GENERATED_FTS_WORD_SEGMENT_COLUMN_FLAG, "word",
+                    reverse_rowkeys ? 1 : 2, CS_TYPE_UTF8MB4_BIN, 128);
+  add_schema_column(schema, allocator, OB_APP_MIN_COLUMN_ID + 3, ObUInt64Type,
+                    GENERATED_FTS_WORD_COUNT_COLUMN_FLAG, "word_count", 0);
+  add_schema_column(schema, allocator, OB_APP_MIN_COLUMN_ID + 4, ObUInt64Type,
+                    GENERATED_FTS_DOC_LENGTH_COLUMN_FLAG, "doc_length", 0);
+  require(schema.is_valid(), "runtime docword schema is valid");
+  return doc_id_col_id;
+}
+
+void test_doc_word_classifier()
+{
+  ObArenaAllocator allocator;
+  const ObDocIDType types[] = {
+      ObDocIDType::TABLET_SEQUENCE,
+      ObDocIDType::HIDDEN_INC_PK,
+      ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+      ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK,
+  };
+  for (const ObDocIDType expected_type : types) {
+    ObTableSchema schema(&allocator);
+    const uint64_t expected_doc_id = build_doc_word_schema(schema, allocator, expected_type);
+    ObDocIDType actual_type = ObDocIDType::INVALID;
+    uint64_t doc_id_col_id = OB_INVALID_ID;
+    uint64_t word_col_id = OB_INVALID_ID;
+    require(OB_SUCCESS == storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, actual_type, doc_id_col_id, word_col_id),
+            "classify persisted docword schema");
+    require(expected_type == actual_type
+            && expected_doc_id == doc_id_col_id
+            && OB_APP_MIN_COLUMN_ID + 1 == word_col_id,
+            "persisted docword schema identity");
+  }
+
+  {
+    ObTableSchema schema(&allocator);
+    build_doc_word_schema(schema, allocator, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, false);
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t doc_id = OB_INVALID_ID;
+    uint64_t word = OB_INVALID_ID;
+    require(OB_SUCCESS != storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, type, doc_id, word),
+            "reject missing direct marker");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    build_doc_word_schema(schema, allocator, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, true, true);
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t doc_id = OB_INVALID_ID;
+    uint64_t word = OB_INVALID_ID;
+    require(OB_SUCCESS != storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, type, doc_id, word),
+            "reject wrong docword rowkey order");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    const uint64_t doc_id = build_doc_word_schema(
+        schema, allocator, ObDocIDType::TABLET_SEQUENCE);
+    schema.get_column_schema(doc_id)->set_data_length(8);
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t actual_doc_id = OB_INVALID_ID;
+    uint64_t word = OB_INVALID_ID;
+    require(OB_SUCCESS != storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, type, actual_doc_id, word),
+            "reject wrong sequence length");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    const uint64_t doc_id = build_doc_word_schema(
+        schema, allocator, ObDocIDType::TABLET_SEQUENCE);
+    schema.get_column_schema(doc_id)->set_collation_type(CS_TYPE_UTF8MB4_BIN);
+    schema.get_column_schema(doc_id)->set_charset_type(CHARSET_UTF8MB4);
+    require(schema.is_valid(), "nonbinary sequence fixture remains valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t actual_doc_id = OB_INVALID_ID;
+    uint64_t word = OB_INVALID_ID;
+    require(OB_SUCCESS != storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, type, actual_doc_id, word),
+            "reject nonbinary sequence collation");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    const uint64_t doc_id = build_doc_word_schema(
+        schema, allocator, ObDocIDType::HIDDEN_INC_PK);
+    schema.get_column_schema(doc_id)->set_data_type(ObIntType);
+    require(schema.is_valid(), "signed hidden fixture remains valid");
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t actual_doc_id = OB_INVALID_ID;
+    uint64_t word = OB_INVALID_ID;
+    require(OB_SUCCESS != storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, type, actual_doc_id, word),
+            "reject signed hidden doc ID metadata");
+  }
+  {
+    ObTableSchema schema(&allocator);
+    build_doc_word_schema(schema, allocator, ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                          true, false, INDEX_TYPE_FTS_INDEX_LOCAL);
+    ObDocIDType type = ObDocIDType::INVALID;
+    uint64_t doc_id = OB_INVALID_ID;
+    uint64_t word = OB_INVALID_ID;
+    require(OB_SUCCESS != storage::ObFTDocWordScanIterator::classify_doc_word_schema(
+                schema, type, doc_id, word),
+            "reject non-docword auxiliary schema");
+  }
+}
+
+void assert_range_value(
+    const ObNewRange &range,
+    const ObObjType expected_type,
+    const int64_t signed_value,
+    const uint64_t unsigned_value,
+    const ObString *string_value)
+{
+  const ObObj &start = range.start_key_.get_obj_ptr()[0];
+  const ObObj &end = range.end_key_.get_obj_ptr()[0];
+  require(expected_type == start.get_type() && expected_type == end.get_type(),
+          "range ObObj type");
+  if (ObIntType == expected_type) {
+    require(signed_value == start.get_int() && signed_value == end.get_int(),
+            "signed range value");
+  } else if (ObUInt64Type == expected_type) {
+    require(unsigned_value == start.get_uint64() && unsigned_value == end.get_uint64(),
+            "unsigned range value");
+  } else {
+    require(nullptr != string_value
+            && 0 == start.get_string().compare(*string_value)
+            && 0 == end.get_string().compare(*string_value)
+            && CS_TYPE_BINARY == start.get_collation_type()
+            && CS_TYPE_BINARY == end.get_collation_type(),
+            "sequence range value");
+  }
+  require(range.border_flag_.inclusive_start() && range.border_flag_.inclusive_end(),
+          "range bounds are inclusive");
+  require(range.start_key_.get_obj_ptr()[1].is_min_value()
+          && range.end_key_.get_obj_ptr()[1].is_max_value(),
+          "range word bounds are min and max");
+}
+
+void test_doc_word_ranges()
+{
+  ObArenaAllocator allocator;
+  ObArray<ObNewRange> ranges;
+  const uint64_t table_id = 600101;
+
+  int64_t signed_values[] = {INT64_MIN, -1, 0, INT64_MAX};
+  for (const int64_t expected_value : signed_values) {
+    int64_t value = expected_value;
+    ObDatum datum(reinterpret_cast<const char *>(&value), 0, false);
+    datum.set_int(value);
+    ranges.reset();
+    require(OB_SUCCESS == storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+                table_id, ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+                datum, allocator, ranges),
+            "build signed docword range");
+    require(1 == ranges.count(), "one signed docword range");
+    assert_range_value(ranges.at(0), ObIntType, value, 0, nullptr);
+  }
+
+  uint64_t unsigned_values[] = {0, static_cast<uint64_t>(INT64_MAX) + 1, UINT64_MAX};
+  for (const uint64_t expected_value : unsigned_values) {
+    uint64_t value = expected_value;
+    ObDatum datum(reinterpret_cast<const char *>(&value), 0, false);
+    datum.set_uint(value);
+    ranges.reset();
+    require(OB_SUCCESS == storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+                table_id, ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK,
+                datum, allocator, ranges),
+            "build unsigned docword range");
+    require(1 == ranges.count(), "one unsigned docword range");
+    assert_range_value(ranges.at(0), ObUInt64Type, 0, value, nullptr);
+  }
+
+  uint64_t hidden_value = UINT64_MAX;
+  ObDatum hidden_datum(reinterpret_cast<const char *>(&hidden_value), 0, false);
+  hidden_datum.set_uint(hidden_value);
+  ranges.reset();
+  require(OB_SUCCESS == storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::HIDDEN_INC_PK,
+              hidden_datum, allocator, ranges),
+          "build hidden docword range");
+  assert_range_value(ranges.at(0), ObUInt64Type, 0, hidden_value, nullptr);
+
+  ObDocId sequence_values[] = {ObDocId(1, 9), ObDocId(2, 1)};
+  for (const ObDocId &sequence : sequence_values) {
+    const ObString sequence_string = sequence.get_string();
+    ObDatum datum;
+    datum.set_string(sequence_string);
+    ranges.reset();
+    require(OB_SUCCESS == storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+                table_id, ObDocIDType::TABLET_SEQUENCE,
+                datum, allocator, ranges),
+            "build sequence docword range");
+    require(1 == ranges.count(), "one sequence docword range");
+    assert_range_value(ranges.at(0), ObVarcharType, 0, 0, &sequence_string);
+  }
+  char zero_sequence[OB_DOC_ID_COLUMN_BYTE_LENGTH] = {0};
+  ObString zero_string(sizeof(zero_sequence), zero_sequence);
+  ObDatum zero_datum;
+  zero_datum.set_string(zero_string);
+  ranges.reset();
+  require(OB_SUCCESS == storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::TABLET_SEQUENCE,
+              zero_datum, allocator, ranges),
+          "build zero sequence docword range");
+  assert_range_value(ranges.at(0), ObVarcharType, 0, 0, &zero_string);
+
+  const int64_t initial_count = ranges.count();
+  ObDatum null_datum;
+  null_datum.set_null();
+  require(OB_SUCCESS != storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::TABLET_SEQUENCE,
+              null_datum, allocator, ranges),
+          "reject null range payload");
+  require(initial_count == ranges.count(), "null payload appends no range");
+  ObDatum malformed(nullptr, OB_DOC_ID_COLUMN_BYTE_LENGTH, false);
+  require(OB_SUCCESS != storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::TABLET_SEQUENCE,
+              malformed, allocator, ranges),
+          "reject null range pointer");
+  require(initial_count == ranges.count(), "malformed payload appends no range");
+  char wrong_length[8] = {0};
+  ObDatum wrong_length_datum(wrong_length, sizeof(wrong_length), false);
+  require(OB_SUCCESS != storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::TABLET_SEQUENCE,
+              wrong_length_datum, allocator, ranges),
+          "reject wrong sequence length");
+  require(initial_count == ranges.count(), "wrong length appends no range");
+  char wrong_numeric_length[sizeof(uint32_t)] = {0};
+  ObDatum wrong_numeric_datum(
+      wrong_numeric_length, sizeof(wrong_numeric_length), false);
+  require(OB_SUCCESS != storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+              wrong_numeric_datum, allocator, ranges),
+          "reject wrong numeric length");
+  require(initial_count == ranges.count(), "wrong numeric length appends no range");
+  require(OB_SUCCESS != storage::ObFTDocWordScanIterator::build_doc_word_key_range(
+              table_id, ObDocIDType::INVALID,
+              zero_datum, allocator, ranges),
+          "reject invalid doc ID type");
+  require(initial_count == ranges.count(), "invalid type appends no range");
+}
+
+} // namespace
+} // namespace oceanbase
+
+int main()
+{
+  oceanbase::test_doc_id_ownership();
+  oceanbase::test_merge_adapter();
+  oceanbase::test_kernel_comparator();
+  oceanbase::test_doc_word_classifier();
+  oceanbase::test_doc_word_ranges();
+  std::puts("fts_direct_pk_runtime_test: PASS");
+  return 0;
+}

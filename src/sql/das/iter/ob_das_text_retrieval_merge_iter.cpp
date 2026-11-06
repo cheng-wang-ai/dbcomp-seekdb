@@ -29,6 +29,16 @@ using namespace share;
 namespace sql
 {
 
+namespace
+{
+bool is_supported_text_doc_id_meta(const ObDatumMeta &doc_id_meta)
+{
+  return ObIntType == doc_id_meta.type_
+      || ObUInt64Type == doc_id_meta.type_
+      || (ObVarcharType == doc_id_meta.type_ && CS_TYPE_BINARY == doc_id_meta.cs_type_);
+}
+}
+
 ObIRIterLoserTreeItem::ObIRIterLoserTreeItem()
   : relevance_(0), iter_idx_(-1)
 {
@@ -52,14 +62,16 @@ int ObIRIterLoserTreeCmp::init(
   int ret = OB_SUCCESS;
   if (OB_ISNULL(iter_doc_ids) || OB_ISNULL(datum_access_ctx)) {
     ret = OB_ERR_UNEXPECTED;
+  } else if (OB_UNLIKELY(!is_supported_text_doc_id_meta(doc_id_meta))) {
+    ret = OB_INVALID_ARGUMENT;
   } else {
     iter_doc_ids_ = iter_doc_ids;
     datum_access_ctx_ = datum_access_ctx;
     common::ObDatumBasicFuncs *basic_funcs = ObDatumFuncs::get_basic_func(doc_id_meta.type_, doc_id_meta.cs_type_);
-    cmp_func_ = basic_funcs->null_first_cmp_;
-    if (OB_ISNULL(cmp_func_)) {
+    if (OB_ISNULL(basic_funcs) || OB_ISNULL(basic_funcs->null_first_cmp_)) {
       ret = OB_ERR_UNEXPECTED;
     } else {
+      cmp_func_ = basic_funcs->null_first_cmp_;
       is_inited_ = true;
     }
   }
@@ -117,6 +129,32 @@ ObDASTextRetrievalMergeIter::ObDASTextRetrievalMergeIter()
     set_datum_func_(nullptr),
     is_inited_(false)
 {
+}
+
+int ObDASTextRetrievalMergeIter::init_doc_id_adapter(
+    const ObDatumMeta &doc_id_meta,
+    ObDocIdExt &default_doc_id,
+    SetDocIdDatumFunc &set_datum_func)
+{
+  int ret = OB_SUCCESS;
+  char default_doc_id_buf[OB_DOC_ID_COLUMN_BYTE_LENGTH] = {0};
+  ObDatum default_doc_id_datum(default_doc_id_buf, 0, false);
+  set_datum_func = nullptr;
+  if (ObIntType == doc_id_meta.type_) {
+    default_doc_id_datum.set_int(0);
+    set_datum_func = set_datum_int;
+  } else if (ObUInt64Type == doc_id_meta.type_) {
+    default_doc_id_datum.set_uint(0);
+    set_datum_func = set_datum_uint;
+  } else if (ObVarcharType == doc_id_meta.type_ && CS_TYPE_BINARY == doc_id_meta.cs_type_) {
+    default_doc_id_datum.set_string(default_doc_id_buf, sizeof(default_doc_id_buf));
+    set_datum_func = set_datum_shallow;
+  } else {
+    ret = OB_INVALID_ARGUMENT;
+  }
+  if (OB_SUCC(ret) && OB_FAIL(default_doc_id.from_datum(default_doc_id_datum))) {
+  }
+  return ret;
 }
 
 int ObDASTextRetrievalMergeIter::do_table_scan()
@@ -237,8 +275,8 @@ int ObDASTextRetrievalMergeIter::build_query_tokens(const ObDASIRScanCtDef *ir_c
     const ObObjMeta &meta = search_text->obj_meta_;
     int64_t doc_length = 0;
     storage::ObFTParseHelper tokenize_helper;
-    common::ObSEArray<ObFTWord, 16> tokens;
-    hash::ObHashMap<ObFTWord, int64_t> token_map;
+    common::ObSEArray<storage::ObFTWord, 16> tokens;
+    hash::ObHashMap<storage::ObFTWord, int64_t> token_map;
     const int64_t ft_word_bkt_cnt = MAX(search_text_string.length() / 10, 2);
     if (OB_FAIL(tokenize_helper.init(&alloc, parser_name, parser_properties))) {
     } else if (OB_FAIL(token_map.create(ft_word_bkt_cnt, common::ObMemAttr("FTWordMap")))) {
@@ -249,10 +287,10 @@ int ObDASTextRetrievalMergeIter::build_query_tokens(const ObDASIRScanCtDef *ir_c
                            doc_length,
                            token_map))) {
     } else {
-      for (hash::ObHashMap<ObFTWord, int64_t>::const_iterator iter = token_map.begin();
+      for (hash::ObHashMap<storage::ObFTWord, int64_t>::const_iterator iter = token_map.begin();
           OB_SUCC(ret) && iter != token_map.end();
           ++iter) {
-        const ObFTWord &token = iter->first;
+        const storage::ObFTWord &token = iter->first;
         ObString token_string;
         if (OB_FAIL(ob_write_string(alloc, token.get_word().get_string(), token_string))) {
         } else if (OB_FAIL(query_tokens.push_back(token_string))) {
@@ -314,18 +352,12 @@ int ObDASTextRetrievalMergeIter::inner_init(ObDASIterParam &param)
     relation_type_ = ir_ctdef_->mode_flag_ == BOOLEAN_MODE ? BOOLEAN : DISJUNCTIVE;
     force_return_docid_ = retrieval_param.force_return_docid_; // from param
 
-    ObDatum default_docid_datum;
-    uint64_t default_docid_uint = 0;
-    char default_docid_string[16] = {0};
-    if (ir_ctdef_->inv_scan_domain_id_col_->datum_meta_.type_ == common::ObUInt64Type) {
-      default_docid_datum.uint_ = &default_docid_uint;
-      default_docid_datum.set_uint(0);
-      set_datum_func_ = set_datum_int;
-    } else {
-      default_docid_datum.set_string(default_docid_string, sizeof(default_docid_string));
-      set_datum_func_ = set_datum_shallow;
-    }
-    if (OB_FAIL(default_docid_.from_datum(default_docid_datum))) {
+    if (OB_ISNULL(ir_ctdef_->inv_scan_domain_id_col_)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(init_doc_id_adapter(
+                   ir_ctdef_->inv_scan_domain_id_col_->datum_meta_,
+                   default_docid_,
+                   set_datum_func_))) {
     }
 
     if (OB_FAIL(ret)) {
@@ -629,7 +661,7 @@ int ObDASTextRetrievalMergeIter::init_total_doc_cnt_param(
   } else if (OB_ISNULL(ctdef) || OB_ISNULL(rtdef)) {
     ret = OB_ERR_UNEXPECTED;
   } else {
-    ObTableScanParam &scan_param = whole_doc_agg_param_;
+    storage::ObTableScanParam &scan_param = whole_doc_agg_param_;
     
     scan_param.tx_lock_timeout_ = rtdef->tx_lock_timeout_;
     scan_param.index_id_ = ctdef->ref_table_id_;

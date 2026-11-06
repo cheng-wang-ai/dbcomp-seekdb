@@ -117,6 +117,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     -static-libgcc
     -static-libstdc++
     ${link_malloc_hook})
+
+  add_executable(fts_direct_pk_runtime_test EXCLUDE_FROM_ALL
+    ${CMAKE_SOURCE_DIR}/tools/build-runtime/fts-direct-pk/fts_direct_pk_runtime_test.cpp)
+  target_link_libraries(fts_direct_pk_runtime_test PRIVATE
+    -Wl,--start-group
+    ob_malloc
+    oceanbase_static
+    ob_sql_static
+    ob_storage_static
+    ob_share_static
+    sql_nio
+    -Wl,--end-group
+    -static-libgcc
+    -static-libstdc++
+    ${link_malloc_hook})
 endif()
 
 if(ENABLE_SANITY)

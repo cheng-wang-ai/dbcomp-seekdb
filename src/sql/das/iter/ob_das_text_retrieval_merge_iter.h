@@ -134,7 +134,12 @@ protected:
   virtual int inner_get_next_row() override;
   virtual int inner_get_next_rows(int64_t &count, int64_t capacity) override;
 protected:
+  typedef void (*SetDocIdDatumFunc)(ObDatum &, const ObDocIdExt &);
   virtual int check_and_prepare();
+  static int init_doc_id_adapter(
+      const ObDatumMeta &doc_id_meta,
+      ObDocIdExt &default_doc_id,
+      SetDocIdDatumFunc &set_datum_func);
   int project_result(const ObDocIdExt &docid, const double relevance);
   int project_relevance(const ObDocIdExt &docid, const double relevance);
   int project_docid();
@@ -150,6 +155,10 @@ protected:
   inline static void set_datum_int(ObDatum &datum, const ObDocIdExt &docid)
   {
     datum.set_int(docid.get_datum().get_int());
+  }
+  inline static void set_datum_uint(ObDatum &datum, const ObDocIdExt &docid)
+  {
+    datum.set_uint(docid.get_datum().get_uint64());
   }
   inline static void set_datum_shallow(ObDatum &datum, const ObDocIdExt &docid)
   {
@@ -178,7 +187,7 @@ protected:
   int64_t rangekey_size_;
   int64_t next_written_idx_;
   ObDASScanIter *whole_doc_cnt_iter_;
-  ObTableScanParam whole_doc_agg_param_;
+  storage::ObTableScanParam whole_doc_agg_param_;
   common::ObLimitParam limit_param_;
   int64_t input_row_cnt_;
   int64_t output_row_cnt_;
@@ -186,7 +195,7 @@ protected:
   bool force_return_docid_; // for function lookup
   bool doc_cnt_calculated_;
   bool doc_cnt_iter_acquired_;
-  void (*set_datum_func_)(ObDatum &, const ObDocIdExt &);
+  SetDocIdDatumFunc set_datum_func_;
   bool is_inited_;
 };
 

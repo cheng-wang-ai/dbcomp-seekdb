@@ -43,6 +43,18 @@ public:
   int do_scan(const uint64_t table_id, const ObDatum &row_mapping_id);
   int get_next_row(blocksstable::ObDatumRow *&datum_row);
 
+  static int classify_doc_word_schema(
+      const share::schema::ObTableSchema &table_schema,
+      ObDocIDType &doc_id_type,
+      uint64_t &doc_id_col_id,
+      uint64_t &word_col_id);
+  static int build_doc_word_key_range(
+      const uint64_t table_id,
+      const ObDocIDType doc_id_type,
+      const ObDatum &doc_id_datum,
+      common::ObIAllocator &allocator,
+      common::ObIArray<ObNewRange> &rowkey_range);
+
   void reset();
 
   TO_STRING_KV(KP(doc_word_iter_), K(scan_param_), K(table_param_));
