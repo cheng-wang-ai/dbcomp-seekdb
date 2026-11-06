@@ -66,6 +66,12 @@ private:
   // temporary context for multiple das scan in one table scan operator
   struct DASScanCGCtx
   {
+    enum FTSMappingRole
+    {
+      FTS_MAPPING_NONE = 0,
+      FTS_DOC_TO_ROWKEY,
+      FTS_ROWKEY_TO_DOC
+    };
     DASScanCGCtx()
       : curr_func_lookup_idx_(OB_INVALID_ID),
         is_func_lookup_(false),
@@ -73,6 +79,9 @@ private:
         is_es_match_(false),
         curr_merge_fts_idx_(OB_INVALID_ID),
         is_merge_fts_index_(false),
+        fts_mapping_role_(FTS_MAPPING_NONE),
+        fts_mapping_tid_(OB_INVALID_ID),
+        fts_mapping_output_rowkey_(false),
         is_vec_iter_func_lookup_(false)
     {}
     void reset()
@@ -83,6 +92,9 @@ private:
       is_es_match_ = false;
       curr_merge_fts_idx_ = OB_INVALID_ID;
       is_merge_fts_index_ = false;
+      fts_mapping_role_ = FTS_MAPPING_NONE;
+      fts_mapping_tid_ = OB_INVALID_ID;
+      fts_mapping_output_rowkey_ = false;
       is_vec_iter_func_lookup_  = false;
     }
     void set_func_lookup_idx(const int64_t idx)
@@ -113,6 +125,14 @@ private:
     {
       is_merge_fts_index_ = true;
     }
+    void set_fts_mapping(const FTSMappingRole role,
+                         const uint64_t table_id,
+                         const bool output_rowkey = false)
+    {
+      fts_mapping_role_ = role;
+      fts_mapping_tid_ = table_id;
+      fts_mapping_output_rowkey_ = output_rowkey;
+    }
     bool is_rowkey_doc_scan_in_func_lookup() const
     { 
       return is_func_lookup_ && OB_INVALID_ID == curr_func_lookup_idx_;
@@ -129,6 +149,9 @@ private:
     /* used by fts index in index merge */
     int64_t curr_merge_fts_idx_;
     bool is_merge_fts_index_;
+    FTSMappingRole fts_mapping_role_;
+    uint64_t fts_mapping_tid_;
+    bool fts_mapping_output_rowkey_;
     /* used by fts index in index merge */
     /* used by fts index in vector iter scan */
     bool is_vec_iter_func_lookup_;
@@ -281,7 +304,8 @@ private:
                                    ObTableScanCtDef &tsc_ctdef,
                                    ObDASBaseCtDef *ir_scan_ctdef,
                                    ObExpr *doc_id_expr,
-                                   ObDASIRAuxLookupCtDef *&aux_lookup_ctdef);
+                                   ObDASIRAuxLookupCtDef *&aux_lookup_ctdef,
+                                   const uint64_t doc_id_index_tid = OB_INVALID_ID);
   int generate_das_scan_ctdef_with_doc_id(const ObLogTableScan &op,
                                           ObTableScanCtDef &tsc_ctdef,
                                           ObDASScanCtDef *scan_ctdef,
@@ -336,6 +360,9 @@ private:
                                       ObIndexMergeNode *node,
                                       common::ObIAllocator &alloc,
                                       ObDASIndexMergeCtDef *&root_ctdef);
+  int find_merge_fts_tr_info_idx(const ObLogTableScan &op,
+                                 const ObIndexMergeNode &node,
+                                 int64_t &tr_info_idx) const;
 
   int generate_functional_lookup_ctdef(const ObLogTableScan &op,
                                        ObTableScanCtDef &tsc_ctdef,

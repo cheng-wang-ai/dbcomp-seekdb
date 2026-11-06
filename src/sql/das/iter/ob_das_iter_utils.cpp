@@ -1833,6 +1833,49 @@ int ObDASIterUtils::create_domain_lookup_sub_tree(ObTableScanParam &scan_param,
   return ret;
 }
 
+int ObDASIterUtils::validate_function_lookup_rowkey_exprs(
+    const ExprFixedArray *rowkey_scan_output_exprs,
+    const ObExpr *rowkey_scan_output_expr,
+    const ExprFixedArray &docid_lookup_rowkey_exprs,
+    const ExprFixedArray *main_lookup_rowkey_exprs)
+{
+  int ret = OB_SUCCESS;
+  if (OB_UNLIKELY((nullptr == rowkey_scan_output_exprs) == (nullptr == rowkey_scan_output_expr))
+      || OB_UNLIKELY(docid_lookup_rowkey_exprs.empty())
+      || (OB_NOT_NULL(main_lookup_rowkey_exprs)
+          && OB_UNLIKELY(main_lookup_rowkey_exprs->empty()))) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_NOT_NULL(rowkey_scan_output_exprs)) {
+    for (int64_t i = 0; OB_SUCC(ret) && i < docid_lookup_rowkey_exprs.count(); ++i) {
+      bool found = false;
+      for (int64_t j = 0; !found && j < rowkey_scan_output_exprs->count(); ++j) {
+        found = rowkey_scan_output_exprs->at(j) == docid_lookup_rowkey_exprs.at(i);
+      }
+      if (OB_UNLIKELY(!found)) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+    }
+    for (int64_t i = 0; OB_SUCC(ret) && OB_NOT_NULL(main_lookup_rowkey_exprs)
+        && i < main_lookup_rowkey_exprs->count(); ++i) {
+      bool found = false;
+      for (int64_t j = 0; !found && j < rowkey_scan_output_exprs->count(); ++j) {
+        found = rowkey_scan_output_exprs->at(j) == main_lookup_rowkey_exprs->at(i);
+      }
+      if (OB_UNLIKELY(!found)) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+    }
+  } else if (OB_UNLIKELY(1 != docid_lookup_rowkey_exprs.count()
+                         || rowkey_scan_output_expr != docid_lookup_rowkey_exprs.at(0))) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (OB_NOT_NULL(main_lookup_rowkey_exprs)
+             && OB_UNLIKELY(1 != main_lookup_rowkey_exprs->count()
+                            || rowkey_scan_output_expr != main_lookup_rowkey_exprs->at(0))) {
+    ret = OB_ERR_UNEXPECTED;
+  }
+  return ret;
+}
+
 int ObDASIterUtils::create_function_lookup_tree(ObTableScanParam &scan_param,
                                                common::ObIAllocator &alloc,
                                                const ObDASBaseCtDef *attach_ctdef,
@@ -2088,36 +2131,29 @@ int ObDASIterUtils::create_function_lookup_tree(ObTableScanParam &scan_param,
   }
 
   // check exprs
-  if (func_lookup_ctdef->has_doc_id_lookup()) {
-    docid_lookup_rowkey_exprs =  &static_cast<const ObDASScanCtDef *>(func_lookup_ctdef->get_doc_id_lookup_scan_ctdef())->rowkey_exprs_;
-    bool find = false;
-    for (int i = 0; OB_SUCC(ret) && i < docid_lookup_rowkey_exprs->count(); i++) {
-      for (int j = 0; OB_SUCC(ret) && !find && j < rowkey_scan_output_exprs->count(); j++) {
-        if (rowkey_scan_output_exprs->at(j) == docid_lookup_rowkey_exprs->at(i)) {
-          find = true;
-        }
+  if (OB_FAIL(ret)) {
+  } else if (func_lookup_ctdef->has_doc_id_lookup()) {
+    const ObDASBaseCtDef *docid_lookup_ctdef = func_lookup_ctdef->get_doc_id_lookup_scan_ctdef();
+    const ObDASBaseCtDef *main_lookup_ctdef = func_lookup_ctdef->has_main_table_lookup()
+        ? func_lookup_ctdef->get_main_lookup_scan_ctdef() : nullptr;
+    if (OB_ISNULL(docid_lookup_ctdef)
+        || OB_UNLIKELY(ObDASOpType::DAS_OP_TABLE_SCAN != docid_lookup_ctdef->op_type_)
+        || (func_lookup_ctdef->has_main_table_lookup()
+            && (OB_ISNULL(main_lookup_ctdef)
+                || OB_UNLIKELY(ObDASOpType::DAS_OP_TABLE_SCAN != main_lookup_ctdef->op_type_)))) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      docid_lookup_rowkey_exprs =
+          &static_cast<const ObDASScanCtDef *>(docid_lookup_ctdef)->rowkey_exprs_;
+      if (OB_NOT_NULL(main_lookup_ctdef)) {
+        main_lookup_rowkey_exprs =
+            &static_cast<const ObDASScanCtDef *>(main_lookup_ctdef)->rowkey_exprs_;
       }
-      if (OB_UNLIKELY(!find)) {
-        ret = OB_ERR_UNEXPECTED;
-      } else {
-        find = false;
-      }
-    }
-
-    if (OB_SUCC(ret) && func_lookup_ctdef->has_main_table_lookup()) {
-      find = false;
-      main_lookup_rowkey_exprs = &static_cast<const ObDASScanCtDef *>(func_lookup_ctdef->get_main_lookup_scan_ctdef())->rowkey_exprs_;
-      for (int i = 0; OB_SUCC(ret) && i < main_lookup_rowkey_exprs->count(); i++) {
-        for (int j = 0; OB_SUCC(ret) && !find && j < rowkey_scan_output_exprs->count(); j++) {
-          if (rowkey_scan_output_exprs->at(j) == main_lookup_rowkey_exprs->at(i)) {
-            find = true;
-          }
-        }
-        if (OB_UNLIKELY(!find)) {
-          ret = OB_ERR_UNEXPECTED;
-        } else {
-          find = false;
-        }
+      if (OB_FAIL(validate_function_lookup_rowkey_exprs(
+              rowkey_scan_output_exprs,
+              rowkey_scan_output_expr,
+              *docid_lookup_rowkey_exprs,
+              main_lookup_rowkey_exprs))) {
       }
     }
   } else {
@@ -2263,6 +2299,7 @@ int ObDASIterUtils::create_functional_lookup_sub_tree(ObTableScanParam &scan_par
       fts_merge_iter_param.tr_merge_iters_ = data_table_iters;
       fts_merge_iter_param.iter_count_ = func_lookup_cnt;
       fts_merge_iter_param.doc_id_expr_ = func_lookup_ctdef->lookup_domain_id_expr_;
+      fts_merge_iter_param.func_domain_id_exprs_ = &func_lookup_ctdef->func_domain_id_exprs_;
       fts_merge_iter_param.trans_desc_ = trans_desc;
       fts_merge_iter_param.snapshot_ = snapshot;
       if (func_lookup_ctdef->has_main_table_lookup()) {

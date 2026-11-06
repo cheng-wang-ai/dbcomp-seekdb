@@ -3710,15 +3710,15 @@ int ObLogTableScan::prepare_text_retrieval_dep_exprs(ObTextRetrievalInfo &tr_inf
           token_col_id = col_schema->get_column_id();
         } else if (col_schema_in_data_table->is_doc_length_column()) {
           doc_length_col_id = col_schema->get_column_id();
-        } else if (col_schema_in_data_table->is_doc_id_column() && OB_ISNULL(docid_or_rowkey_column)) {
+        } else if (col_schema->get_column_id() == tr_info.doc_id_col_id_
+                   && tr_info.requires_mapping()
+                   && OB_ISNULL(docid_or_rowkey_column)) {
           // NOTE :
           // create doc id expr
           // Since currently, doc id column on main table schema is a special "virtual generated" column,
           // which can not be calculated by its expr record on schema
           // So we use its column ref expr on index table for index back / projection instead
-          if (need_skip_rowkey_doc()) {
-            // do nothing
-          } else if (OB_FAIL(build_column_expr(*expr_factory, *col_schema, docid_or_rowkey_column))) {
+          if (OB_FAIL(build_column_expr(*expr_factory, *col_schema, docid_or_rowkey_column))) {
           }
         } else {
         }
@@ -3749,13 +3749,26 @@ int ObLogTableScan::prepare_text_retrieval_dep_exprs(ObTextRetrievalInfo &tr_inf
           doc_length_column->set_column_attr(get_table_name(), col_schema->get_column_name_str());
           doc_length_column->set_database_name(table_item->database_name_);
         }
-      } else if (col_schema->is_rowkey_column() && need_skip_rowkey_doc()) {
-        if (rowkey_exprs_.count() != 1) {
-          ret = OB_ERR_UNEXPECTED;
-        } else if ((static_cast<ObColumnRefRawExpr *>(rowkey_exprs_.at(0)))->get_column_id() != col_schema->get_column_id()) {
-          ret = OB_ERR_UNEXPECTED;
+      } else if (col_schema->get_column_id() == tr_info.doc_id_col_id_ && tr_info.uses_native_rowkey()) {
+        const bool is_expected_type =
+            (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == tr_info.doc_id_type_
+             && ObIntType == col_schema->get_data_type())
+            || ((ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == tr_info.doc_id_type_
+                 || ObDocIDType::HIDDEN_INC_PK == tr_info.doc_id_type_)
+                && ObUInt64Type == col_schema->get_data_type());
+        if (OB_UNLIKELY(!col_schema->is_rowkey_column() || !is_expected_type)) {
+          ret = OB_SCHEMA_ERROR;
         } else {
-          docid_or_rowkey_column = static_cast<ObColumnRefRawExpr *>(rowkey_exprs_.at(0));
+          for (int64_t j = 0; OB_SUCC(ret) && OB_ISNULL(docid_or_rowkey_column)
+               && j < rowkey_exprs_.count(); ++j) {
+            ObRawExpr *rowkey_expr = rowkey_exprs_.at(j);
+            if (OB_ISNULL(rowkey_expr) || !rowkey_expr->is_column_ref_expr()) {
+              ret = OB_ERR_UNEXPECTED;
+            } else if (static_cast<ObColumnRefRawExpr *>(rowkey_expr)->get_column_id()
+                       == tr_info.doc_id_col_id_) {
+              docid_or_rowkey_column = static_cast<ObColumnRefRawExpr *>(rowkey_expr);
+            }
+          }
         }
       }
     }
@@ -3805,7 +3818,20 @@ int ObLogTableScan::prepare_func_lookup_dep_exprs()
   ObSqlSchemaGuard *schema_guard = nullptr;
   const ObTableSchema *table_schema = nullptr;
   ObArray<uint64_t> rowkey_cids;
-  if (need_skip_rowkey_doc()) {
+  uint64_t rowkey_doc_tid = OB_INVALID_ID;
+  for (int64_t i = 0; OB_SUCC(ret) && i < lookup_tr_infos_.count(); ++i) {
+    const ObTextRetrievalInfo &tr_info = lookup_tr_infos_.at(i);
+    if (!tr_info.requires_mapping()) {
+      // do nothing
+    } else if (OB_INVALID_ID == tr_info.rowkey_idx_tid_) {
+      ret = OB_SCHEMA_ERROR;
+    } else if (OB_INVALID_ID == rowkey_doc_tid) {
+      rowkey_doc_tid = tr_info.rowkey_idx_tid_;
+    } else if (rowkey_doc_tid != tr_info.rowkey_idx_tid_) {
+      ret = OB_SCHEMA_ERROR;
+    }
+  }
+  if (OB_FAIL(ret) || OB_INVALID_ID == rowkey_doc_tid) {
     // do nothing
   } else if (OB_ISNULL(get_plan()) || OB_ISNULL(schema_guard = get_plan()->get_optimizer_context().get_sql_schema_guard())) {
     ret = OB_ERR_UNEXPECTED;
@@ -3814,7 +3840,7 @@ int ObLogTableScan::prepare_func_lookup_dep_exprs()
     ret = OB_ERR_UNEXPECTED;
   } else {
     const ObTableSchema *rowkey_doc_schema = nullptr;
-    if (OB_FAIL(schema_guard->get_table_schema(rowkey_doc_tid_, rowkey_doc_schema))) {
+    if (OB_FAIL(schema_guard->get_table_schema(rowkey_doc_tid, rowkey_doc_schema))) {
     } else if (OB_ISNULL(rowkey_doc_schema)) {
       ret = OB_ERR_UNEXPECTED;
     } else if (OB_FAIL(rowkey_doc_schema->get_rowkey_column_ids(rowkey_cids))) {

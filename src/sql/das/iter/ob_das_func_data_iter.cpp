@@ -37,6 +37,7 @@ ObDASFuncDataIterParam::ObDASFuncDataIterParam()
     main_lookup_rtdef_(nullptr),
     main_lookup_iter_(nullptr),
     doc_id_expr_(nullptr),
+    func_domain_id_exprs_(nullptr),
     trans_desc_(nullptr),
     snapshot_(nullptr)
 {}
@@ -47,6 +48,9 @@ ObDASFuncDataIterParam::~ObDASFuncDataIterParam()
 
 ObDASFuncDataIter::ObDASFuncDataIter()
    :ObDASIter(),
+    domain_id_exprs_(),
+    cmp_funcs_(),
+    child_doc_ids_(),
     tr_merge_iters_(nullptr),
     iter_count_(0),
     main_lookup_ctdef_(nullptr),
@@ -55,7 +59,6 @@ ObDASFuncDataIter::ObDASFuncDataIter()
     main_lookup_tablet_id_(0),
     main_lookup_param_(),
     merge_memctx_(),
-    doc_ids_(),
     read_count_(0),
     start_table_scan_(false)
   {}
@@ -126,14 +129,34 @@ int ObDASFuncDataIter::set_scan_rowkey(ObEvalCtx *eval_ctx,
                                        int64_t group_id)
 {
   int ret = OB_SUCCESS;
-  if (OB_ISNULL(eval_ctx) || OB_UNLIKELY(1 != rowkey_exprs.count())) {
+  const int64_t ordinal = get_doc_id_count();
+  ObSEArray<ObDocIdExt, 4> row_doc_ids;
+  if (OB_ISNULL(eval_ctx) || OB_UNLIKELY(1 != rowkey_exprs.count())
+      || OB_UNLIKELY(domain_id_exprs_.count() != iter_count_)
+      || OB_UNLIKELY(child_doc_ids_.count() != iter_count_)) {
     ret = OB_INVALID_ARGUMENT;
   } else {
-    ObDocIdExt doc_id;
-    const ObExpr *expr = rowkey_exprs.at(0);
-    ObDatum &col_datum = expr->locate_expr_datum(*eval_ctx);
-    if (OB_FAIL(doc_id.from_datum(col_datum))) {
-    } else if (OB_FAIL(add_doc_id(doc_id))) {
+    for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; ++i) {
+      ObDocIdExt doc_id;
+      ObDatum &col_datum = domain_id_exprs_.at(i)->locate_expr_datum(*eval_ctx);
+      if (OB_FAIL(doc_id.from_datum(col_datum))) {
+      } else if (OB_FAIL(row_doc_ids.push_back(doc_id))) {
+      }
+    }
+    int64_t appended_count = 0;
+    for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; ++i) {
+      if (OB_UNLIKELY(child_doc_ids_.at(i).count() != ordinal)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(child_doc_ids_.at(i).push_back(
+                     std::make_pair(row_doc_ids.at(i), ordinal)))) {
+      } else {
+        ++appended_count;
+      }
+    }
+    if (OB_FAIL(ret)) {
+      for (int64_t i = 0; i < appended_count; ++i) {
+        child_doc_ids_.at(i).pop_back();
+      }
     }
   }
   if (OB_SUCC(ret) && has_main_lookup_iter() && nullptr != lookup_ctdef
@@ -152,8 +175,6 @@ int ObDASFuncDataIter::inner_init(ObDASIterParam &param)
     lib::ContextParam param;
     param.set_mem_attr("FTSMerge", ObCtxIds::DEFAULT_CTX_ID).set_properties(lib::USE_TL_PAGE_OPTIONAL);
     if (OB_FAIL(CURRENT_CONTEXT->CREATE_CONTEXT(merge_memctx_, param))) {
-    } else if (OB_ISNULL(merge_param.doc_id_expr_)) {
-      ret = OB_ERR_UNEXPECTED;
     } else {
       tr_merge_iters_ = merge_param.tr_merge_iters_;
       iter_count_ = merge_param.iter_count_;
@@ -161,14 +182,34 @@ int ObDASFuncDataIter::inner_init(ObDASIterParam &param)
       main_lookup_rtdef_ = merge_param.main_lookup_rtdef_;
       main_lookup_iter_ = merge_param.main_lookup_iter_;
       read_count_ = 0;
-      common::ObDatumBasicFuncs *basic_funcs = ObDatumFuncs::get_basic_func(merge_param.doc_id_expr_->datum_meta_.type_,
-                                                                        merge_param.doc_id_expr_->datum_meta_.cs_type_);
-      cmp_func_ = basic_funcs->null_first_cmp_;
-      if (main_lookup_iter_ && OB_FAIL(init_main_lookup_scan_param(main_lookup_param_,
-                                                                   main_lookup_ctdef_,
-                                                                   main_lookup_rtdef_,
-                                                                   merge_param.trans_desc_,
-                                                                   merge_param.snapshot_))) {
+      const bool use_legacy_expr = OB_ISNULL(merge_param.func_domain_id_exprs_)
+          || merge_param.func_domain_id_exprs_->empty();
+      if ((!use_legacy_expr && merge_param.func_domain_id_exprs_->count() != iter_count_)
+          || (use_legacy_expr && OB_ISNULL(merge_param.doc_id_expr_))) {
+        ret = OB_ERR_UNEXPECTED;
+      }
+      for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; ++i) {
+        ObExpr *expr = use_legacy_expr
+            ? merge_param.doc_id_expr_ : merge_param.func_domain_id_exprs_->at(i);
+        common::ObDatumBasicFuncs *basic_funcs = nullptr;
+        ObSEArray<std::pair<ObDocIdExt, int>, 4> doc_ids;
+        if (OB_ISNULL(expr) || OB_UNLIKELY(!is_valid_doc_id_meta(expr->datum_meta_))) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_ISNULL(basic_funcs = ObDatumFuncs::get_basic_func(
+                       expr->datum_meta_.type_, expr->datum_meta_.cs_type_))
+                   || OB_ISNULL(basic_funcs->null_first_cmp_)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_FAIL(domain_id_exprs_.push_back(expr))) {
+        } else if (OB_FAIL(cmp_funcs_.push_back(basic_funcs->null_first_cmp_))) {
+        } else if (OB_FAIL(child_doc_ids_.push_back(doc_ids))) {
+        }
+      }
+      if (OB_SUCC(ret) && main_lookup_iter_
+          && OB_FAIL(init_main_lookup_scan_param(main_lookup_param_,
+                                                 main_lookup_ctdef_,
+                                                 main_lookup_rtdef_,
+                                                 merge_param.trans_desc_,
+                                                 merge_param.snapshot_))) {
       }
     }
   }
@@ -178,7 +219,9 @@ int ObDASFuncDataIter::inner_init(ObDASIterParam &param)
 int ObDASFuncDataIter::inner_reuse()
 {
   int ret = OB_SUCCESS;
-  doc_ids_.reuse();
+  for (int64_t i = 0; i < child_doc_ids_.count(); ++i) {
+    child_doc_ids_.at(i).reuse();
+  }
   read_count_ = 0;
   if (!start_table_scan_) {
   } else if (OB_NOT_NULL(main_lookup_iter_)) {
@@ -231,7 +274,12 @@ int ObDASFuncDataIter::inner_release()
       tr_merge_iters_[i] = nullptr;
     }
   }
-  doc_ids_.reset();
+  domain_id_exprs_.reset();
+  cmp_funcs_.reset();
+  for (int64_t i = 0; i < child_doc_ids_.count(); ++i) {
+    child_doc_ids_.at(i).reset();
+  }
+  child_doc_ids_.reset();
   main_lookup_param_.destroy_schema_guard();
   main_lookup_param_.snapshot_.reset();
   main_lookup_param_.destroy();
@@ -243,7 +291,7 @@ int ObDASFuncDataIter::inner_release()
 int ObDASFuncDataIter::inner_get_next_row()
 {
   int ret = OB_SUCCESS;
-  int64_t default_size = doc_ids_.count();
+  int64_t default_size = get_doc_id_count();
   bool iter_end = false;
   if (OB_ISNULL(tr_merge_iters_)) {
     ret = OB_ERR_UNEXPECTED;
@@ -276,7 +324,7 @@ int ObDASFuncDataIter::inner_get_next_rows(int64_t &count, int64_t capacity)
   int ret = OB_SUCCESS;
   int64_t main_lookup_count = 0;
   int64_t tr_merge_count = 0;
-  int64_t default_size = doc_ids_.count();
+  int64_t default_size = get_doc_id_count();
 
   if (OB_ISNULL(tr_merge_iters_)) {
     ret = OB_ERR_UNEXPECTED;
@@ -334,27 +382,54 @@ int ObDASFuncDataIter::build_tr_merge_iters_rangekey()
 {
   int ret = OB_SUCCESS;
   const common::ObDatumAccessContext *datum_access_ctx = nullptr;
-  if (OB_ISNULL(tr_merge_iters_)) {
+  if (OB_ISNULL(tr_merge_iters_)
+      || OB_UNLIKELY(child_doc_ids_.count() != iter_count_)
+      || OB_UNLIKELY(cmp_funcs_.count() != iter_count_)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_ISNULL(eval_ctx_)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (OB_FAIL(eval_ctx_->get_datum_access_ctx(datum_access_ctx))) {
   } else {
-    lib::ob_sort(doc_ids_.begin(), doc_ids_.end(),
-                 FtsDocIdCmp(cmp_func_, datum_access_ctx, &ret));
-    if (OB_FAIL(ret)) {
-    }
+    const int64_t expected_count = get_doc_id_count();
     for (int64_t i = 0; OB_SUCC(ret) && i < iter_count_; i++) {
+      ObSEArray<std::pair<ObDocIdExt, int>, 4> &doc_ids = child_doc_ids_.at(i);
       ObDASTRMergeIter *tr_merge_iter = static_cast<ObDASTRMergeIter *>(tr_merge_iters_[i]);
-      if (OB_FAIL(tr_merge_iter->set_children_iter_rangekey(doc_ids_, doc_ids_.count()))) {
+      if (OB_UNLIKELY(doc_ids.count() != expected_count)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(sort_doc_ids(doc_ids, cmp_funcs_.at(i), datum_access_ctx))) {
+      } else if (OB_ISNULL(tr_merge_iter)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(tr_merge_iter->set_children_iter_rangekey(doc_ids, doc_ids.count()))) {
       }
     }
   }
   return ret;
 }
 
+bool ObDASFuncDataIter::is_valid_doc_id_meta(const ObDatumMeta &meta)
+{
+  return ObIntType == meta.type_
+      || ObUInt64Type == meta.type_
+      || (ObVarcharType == meta.type_ && CS_TYPE_BINARY == meta.cs_type_);
+}
+
+int ObDASFuncDataIter::sort_doc_ids(
+    ObSEArray<std::pair<ObDocIdExt, int>, 4> &doc_ids,
+    common::ObDatumCmpFuncType cmp_func,
+    const common::ObDatumAccessContext *datum_access_ctx)
+{
+  int ret = OB_SUCCESS;
+  if (OB_ISNULL(cmp_func) || OB_ISNULL(datum_access_ctx)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else {
+    lib::ob_sort(doc_ids.begin(), doc_ids.end(),
+                 FtsDocIdCmp(cmp_func, datum_access_ctx, &ret));
+  }
+  return ret;
+}
+
 int ObDASFuncDataIter::init_main_lookup_scan_param(
-    ObTableScanParam &param,
+    storage::ObTableScanParam &param,
     const ObDASScanCtDef *ctdef,
     ObDASScanRtDef *rtdef,
     transaction::ObTxDesc *trans_desc,

@@ -72,6 +72,45 @@ static const char *ExplainColumnName[] =
   "COST"
 };
 
+static int collect_merge_fts_sources(ObIndexMergeNode *node,
+                                     ObIArray<ObRawExpr *> &match_exprs,
+                                     ObIArray<uint64_t> &index_ids)
+{
+  int ret = OB_SUCCESS;
+  if (OB_ISNULL(node)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (node->is_merge_node()) {
+    for (int64_t i = 0; OB_SUCC(ret) && i < node->children_.count(); ++i) {
+      if (OB_FAIL(SMART_CALL(collect_merge_fts_sources(node->children_.at(i), match_exprs, index_ids)))) {
+      }
+    }
+  } else if (INDEX_MERGE_FTS_INDEX == node->node_type_) {
+    ObRawExpr *match_expr = nullptr;
+    if (OB_ISNULL(node->ap_)
+        || OB_UNLIKELY(1 != node->filter_.count())
+        || OB_ISNULL(node->filter_.at(0))
+        || OB_UNLIKELY(0 >= node->filter_.at(0)->get_param_count())
+        || OB_ISNULL(match_expr = node->filter_.at(0)->get_param_expr(0))
+        || OB_UNLIKELY(!match_expr->has_flag(IS_MATCH_EXPR))) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      bool found = false;
+      for (int64_t i = 0; !found && i < match_exprs.count(); ++i) {
+        found = match_expr == match_exprs.at(i) && node->ap_->index_id_ == index_ids.at(i);
+      }
+      if (!found && OB_FAIL(match_exprs.push_back(match_expr))) {
+      } else if (!found && OB_FAIL(index_ids.push_back(node->ap_->index_id_))) {
+      }
+    }
+  }
+  return ret;
+}
+
+static int add_valid_related_id(ObIArray<ObTableID> &related_ids, const ObTableID table_id)
+{
+  return OB_INVALID_ID == table_id ? OB_SUCCESS : add_var_to_array_no_dup(related_ids, table_id);
+}
+
 static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
                                               const ObDMLStmt *root_stmt,
                                               const ObRawExpr *match_pred,
@@ -2513,23 +2552,9 @@ int ObLogPlan::allocate_access_path(AccessPath *ap,
       if (OB_ISNULL(index_merge_root)) {
         ret = OB_ERR_UNEXPECTED;
       }
-      for (int64_t i = 0; OB_SUCC(ret) && i < index_merge_root->children_.count(); ++i) {
-        ObIndexMergeNode *child = index_merge_root->children_.at(i);
-        if (OB_ISNULL(child)) {
-          ret = OB_ERR_UNEXPECTED;
-        } else if (child->node_type_ == INDEX_MERGE_FTS_INDEX) {
-          ObRawExpr *match_expr = nullptr;
-          if (OB_ISNULL(child->ap_)
-              || OB_UNLIKELY(1 != child->filter_.count())
-              || OB_ISNULL(child->filter_.at(0))
-              || OB_UNLIKELY(0 >= child->filter_.at(0)->get_param_count())
-              || OB_ISNULL(match_expr = child->filter_.at(0)->get_param_expr(0))
-              || OB_UNLIKELY(!match_expr->has_flag(IS_MATCH_EXPR))) {
-            ret = OB_ERR_UNEXPECTED;
-          } else if (OB_FAIL(merge_match_exprs.push_back(match_expr))) {
-          } else if (OB_FAIL(merge_index_ids.push_back(child->ap_->index_id_))) {
-          }
-        }
+      if (OB_SUCC(ret) && OB_FAIL(collect_merge_fts_sources(index_merge_root,
+                                                           merge_match_exprs,
+                                                           merge_index_ids))) {
       }
       if (OB_SUCC(ret) && OB_FAIL(prepare_text_retrieval_merge(merge_match_exprs, merge_index_ids, scan))) {
       }
@@ -9924,12 +9949,17 @@ int ObLogPlan::collect_location_related_info(ObLogicalOperator &op)
       }
 
       if (OB_SUCC(ret) && tsc_op.is_text_retrieval_scan()) {
-        if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_text_retrieval_info().fwd_idx_tid_))) {
-        } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_text_retrieval_info().doc_id_idx_tid_))) {
-        } else if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_real_ref_table_id()))) {
+        const ObTextRetrievalInfo &tr_info = tsc_op.get_text_retrieval_info();
+        if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, tr_info.inv_idx_tid_))) {
+        } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, tr_info.fwd_idx_tid_))) {
+        } else if (tr_info.requires_mapping()
+                   && OB_FAIL(add_valid_related_id(rel_info.related_ids_, tr_info.doc_id_idx_tid_))) {
+        } else if (tr_info.uses_native_rowkey()
+                   && OB_FAIL(add_valid_related_id(rel_info.related_ids_, tr_info.data_table_id_))) {
+        } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, tsc_op.get_real_ref_table_id()))) {
         } else if (tsc_op.get_vector_index_info().is_vec_adaptive_scan() || tsc_op.get_vector_index_info().vec_index_post_filter()) {
-          if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_text_retrieval_info().inv_idx_tid_))) {
-          } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_text_retrieval_info().rowkey_idx_tid_))) {
+          if (tr_info.requires_mapping()
+              && OB_FAIL(add_valid_related_id(rel_info.related_ids_, tr_info.rowkey_idx_tid_))) {
           }
         }
       }
@@ -9952,11 +9982,12 @@ int ObLogPlan::collect_location_related_info(ObLogicalOperator &op)
         } else if (tsc_op.has_merge_fts_index()) {
           for (int64_t i = 0; OB_SUCC(ret) && i < tsc_op.get_merge_tr_infos().count(); ++i) {
             const ObTextRetrievalInfo &curr_tr_info = tsc_op.get_merge_tr_infos().at(i);
-            if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.inv_idx_tid_))) {
-            } else if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.fwd_idx_tid_))) {
-            } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.doc_id_idx_tid_))) {
-            } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.rowkey_idx_tid_))) {
-            } else if (tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.data_table_id_))) {
+            if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.inv_idx_tid_))) {
+            } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.fwd_idx_tid_))) {
+            } else if (curr_tr_info.requires_mapping()
+                       && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.doc_id_idx_tid_))) {
+            } else if (curr_tr_info.uses_native_rowkey()
+                       && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.data_table_id_))) {
             }
           }
         }
@@ -9967,11 +9998,14 @@ int ObLogPlan::collect_location_related_info(ObLogicalOperator &op)
           const ObTextRetrievalInfo &curr_tr_info = tsc_op.get_lookup_tr_infos().at(i);
           if (tsc_op.is_index_scan()
             && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_real_ref_table_id()))) {
-          } else if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.inv_idx_tid_))) {
-          } else if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.fwd_idx_tid_))) {
-          } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.doc_id_idx_tid_))) {
-          } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.rowkey_idx_tid_))) {
-          } else if (tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.data_table_id_))) {
+          } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.inv_idx_tid_))) {
+          } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.fwd_idx_tid_))) {
+          } else if (curr_tr_info.requires_mapping()
+                     && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.doc_id_idx_tid_))) {
+          } else if (curr_tr_info.requires_mapping()
+                     && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.rowkey_idx_tid_))) {
+          } else if (curr_tr_info.uses_native_rowkey()
+                     && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.data_table_id_))) {
           }
         }
       }
@@ -9981,11 +10015,12 @@ int ObLogPlan::collect_location_related_info(ObLogicalOperator &op)
           const ObTextRetrievalInfo &curr_tr_info = tsc_op.get_match_tr_infos().at(i);
           if (tsc_op.is_index_scan()
             && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, tsc_op.get_real_ref_table_id()))) {
-          } else if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.inv_idx_tid_))) {
-          } else if (OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.fwd_idx_tid_))) {
-          } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.doc_id_idx_tid_))) {
-          } else if (!tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.rowkey_idx_tid_))) {
-          } else if (tsc_op.need_skip_rowkey_doc() && OB_FAIL(add_var_to_array_no_dup(rel_info.related_ids_, curr_tr_info.data_table_id_))) {
+          } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.inv_idx_tid_))) {
+          } else if (OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.fwd_idx_tid_))) {
+          } else if (curr_tr_info.requires_mapping()
+                     && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.doc_id_idx_tid_))) {
+          } else if (curr_tr_info.uses_native_rowkey()
+                     && OB_FAIL(add_valid_related_id(rel_info.related_ids_, curr_tr_info.data_table_id_))) {
           }
         }
       }

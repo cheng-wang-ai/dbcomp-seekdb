@@ -309,12 +309,25 @@ public:
       main_lookup_cnt_(0),
       doc_id_lookup_cnt_(0),
       func_lookup_cnt_(0),
-      lookup_domain_id_expr_(nullptr) {}
+      lookup_domain_id_expr_(nullptr),
+      func_domain_id_exprs_(alloc) {}
 
   virtual ~ObDASFuncLookupCtDef() {}
 
   bool has_main_table_lookup() const { return main_lookup_cnt_ > 0; }
   bool has_doc_id_lookup() const { return doc_id_lookup_cnt_ > 0; }
+  ObExpr *get_func_domain_id_expr(const int64_t idx) const
+  {
+    ObExpr *expr = nullptr;
+    if (idx >= 0 && idx < func_lookup_cnt_) {
+      if (func_domain_id_exprs_.empty()) {
+        expr = lookup_domain_id_expr_;
+      } else if (func_domain_id_exprs_.count() == func_lookup_cnt_) {
+        expr = func_domain_id_exprs_.at(idx);
+      }
+    }
+    return expr;
+  }
   int64_t get_func_lookup_scan_idx(const int64_t idx) const
   {
     OB_ASSERT(children_cnt_ == (main_lookup_cnt_ + doc_id_lookup_cnt_ + func_lookup_cnt_));
@@ -370,6 +383,7 @@ public:
   int64_t doc_id_lookup_cnt_;
   int64_t func_lookup_cnt_;
   ObExpr *lookup_domain_id_expr_; // when the docid column is not exist, the expr is the rowkey expr
+  ExprFixedArray func_domain_id_exprs_;
 };
 
 struct ObDASFuncLookupRtDef : ObDASAttachRtDef

@@ -24,9 +24,78 @@
 #include "share/ob_lob_access_utils.h"
 #include "share/schema/ob_column_schema.h"
 #include "share/schema/ob_table_schema.h"
+#include "sql/das/ob_das_ir_define.h"
+#include "sql/das/iter/ob_das_func_data_iter.h"
+#include "sql/das/iter/ob_das_iter_utils.h"
 #include "sql/das/iter/ob_das_scan_iter.h"
 #include "sql/das/iter/ob_das_text_retrieval_merge_iter.h"
 #include "storage/fts/ob_fts_doc_word_iterator.h"
+
+namespace oceanbase
+{
+namespace sql
+{
+
+class ObDASFuncDataIterTestPeer
+{
+public:
+  static int prepare_domain_exprs(
+      ObDASFuncDataIter &iter, ObExpr *first_expr, ObExpr *second_expr)
+  {
+    int ret = OB_SUCCESS;
+    ObSEArray<std::pair<ObDocIdExt, int>, 4> first_keys;
+    ObSEArray<std::pair<ObDocIdExt, int>, 4> second_keys;
+    iter.iter_count_ = 2;
+    if (OB_FAIL(iter.domain_id_exprs_.push_back(first_expr))) {
+    } else if (OB_FAIL(iter.domain_id_exprs_.push_back(second_expr))) {
+    } else if (OB_FAIL(iter.child_doc_ids_.push_back(first_keys))) {
+    } else if (OB_FAIL(iter.child_doc_ids_.push_back(second_keys))) {
+    }
+    return ret;
+  }
+
+  static const common::ObIArray<std::pair<ObDocIdExt, int>> &get_child_keys(
+      const ObDASFuncDataIter &iter, const int64_t child_idx)
+  {
+    return iter.child_doc_ids_.at(child_idx);
+  }
+
+  static bool is_valid_doc_id_meta(const ObDatumMeta &meta)
+  {
+    return ObDASFuncDataIter::is_valid_doc_id_meta(meta);
+  }
+
+  static int sort_doc_ids(
+      common::ObSEArray<std::pair<ObDocIdExt, int>, 4> &doc_ids,
+      common::ObDatumCmpFuncType cmp_func,
+      const common::ObDatumAccessContext *datum_access_ctx)
+  {
+    return ObDASFuncDataIter::sort_doc_ids(doc_ids, cmp_func, datum_access_ctx);
+  }
+};
+
+class ObDASIterUtilsTestPeer
+{
+public:
+  static int validate_ir_scan_function_lookup(
+      const ObDASIRScanCtDef &ir_scan_ctdef,
+      const ObDASFuncLookupCtDef &func_lookup_ctdef)
+  {
+    const ObDASScanCtDef *docid_lookup_ctdef = static_cast<const ObDASScanCtDef *>(
+        func_lookup_ctdef.get_doc_id_lookup_scan_ctdef());
+    const ObDASScanCtDef *main_lookup_ctdef = func_lookup_ctdef.has_main_table_lookup()
+        ? static_cast<const ObDASScanCtDef *>(func_lookup_ctdef.get_main_lookup_scan_ctdef())
+        : nullptr;
+    return ObDASIterUtils::validate_function_lookup_rowkey_exprs(
+        nullptr,
+        ir_scan_ctdef.inv_scan_domain_id_col_,
+        docid_lookup_ctdef->rowkey_exprs_,
+        OB_ISNULL(main_lookup_ctdef) ? nullptr : &main_lookup_ctdef->rowkey_exprs_);
+  }
+};
+
+} // namespace sql
+} // namespace oceanbase
 
 namespace oceanbase
 {
@@ -331,6 +400,234 @@ void test_kernel_comparator()
   require(OB_SUCCESS != comparator.init(
               make_meta(ObDoubleType, CS_TYPE_BINARY), &ids, &access_ctx),
           "reject unsupported comparator metadata");
+}
+
+void test_functional_domain_expr_alignment()
+{
+  ObArenaAllocator allocator("FuncDomainExpr");
+  sql::ObDASFuncLookupCtDef ctdef(allocator);
+  sql::ObExpr legacy_expr;
+  sql::ObExpr signed_expr;
+  sql::ObExpr unsigned_expr;
+  ctdef.func_lookup_cnt_ = 2;
+  ctdef.lookup_domain_id_expr_ = &legacy_expr;
+  require(&legacy_expr == ctdef.get_func_domain_id_expr(0)
+              && &legacy_expr == ctdef.get_func_domain_id_expr(1),
+          "empty per-child array falls back to legacy scalar");
+  require(nullptr == ctdef.get_func_domain_id_expr(-1)
+              && nullptr == ctdef.get_func_domain_id_expr(2),
+          "reject functional expression index outside child range");
+
+  require(OB_SUCCESS == ctdef.func_domain_id_exprs_.push_back(&signed_expr),
+          "append first functional domain expression");
+  require(nullptr == ctdef.get_func_domain_id_expr(0)
+              && nullptr == ctdef.get_func_domain_id_expr(1),
+          "reject partially aligned functional expression array");
+  require(OB_SUCCESS == ctdef.func_domain_id_exprs_.push_back(&unsigned_expr),
+          "append second functional domain expression");
+  require(&signed_expr == ctdef.get_func_domain_id_expr(0)
+              && &unsigned_expr == ctdef.get_func_domain_id_expr(1),
+          "select each aligned functional domain expression");
+}
+
+void test_functional_child_key_sorting()
+{
+  AbortLobReadService abort_lob_service;
+  ObLobReadOptions read_options(abort_lob_service);
+  ObDatumAccessContext access_ctx(read_options);
+  const ObDatumMeta signed_meta = make_meta(ObIntType, CS_TYPE_BINARY);
+  const ObDatumMeta unsigned_meta = make_meta(ObUInt64Type, CS_TYPE_BINARY);
+  require(sql::ObDASFuncDataIterTestPeer::is_valid_doc_id_meta(signed_meta)
+              && sql::ObDASFuncDataIterTestPeer::is_valid_doc_id_meta(unsigned_meta)
+              && sql::ObDASFuncDataIterTestPeer::is_valid_doc_id_meta(
+                  make_meta(ObVarcharType, CS_TYPE_BINARY)),
+          "accept all persisted FTS doc ID metadata families");
+  require(!sql::ObDASFuncDataIterTestPeer::is_valid_doc_id_meta(
+              make_meta(ObDoubleType, CS_TYPE_BINARY))
+              && !sql::ObDASFuncDataIterTestPeer::is_valid_doc_id_meta(
+                  make_meta(ObVarcharType, CS_TYPE_UTF8MB4_BIN)),
+          "reject unsupported functional doc ID metadata");
+
+  ObDatumBasicFuncs *signed_funcs = ObDatumFuncs::get_basic_func(
+      signed_meta.type_, signed_meta.cs_type_);
+  ObDatumBasicFuncs *unsigned_funcs = ObDatumFuncs::get_basic_func(
+      unsigned_meta.type_, unsigned_meta.cs_type_);
+  ObDatumBasicFuncs *sequence_funcs = ObDatumFuncs::get_basic_func(
+      ObVarcharType, CS_TYPE_BINARY);
+  require(nullptr != signed_funcs && nullptr != signed_funcs->null_first_cmp_
+              && nullptr != unsigned_funcs && nullptr != unsigned_funcs->null_first_cmp_
+              && nullptr != sequence_funcs && nullptr != sequence_funcs->null_first_cmp_,
+          "resolve per-family functional key comparators");
+
+  int64_t minus_one = -1;
+  int64_t zero_signed = 0;
+  uint64_t max_unsigned = UINT64_MAX;
+  uint64_t zero_unsigned = 0;
+  sql::ObDocIdExt signed_minus_one;
+  sql::ObDocIdExt signed_zero;
+  sql::ObDocIdExt unsigned_max;
+  sql::ObDocIdExt unsigned_zero;
+  require(OB_SUCCESS == set_int_doc_id(signed_minus_one, minus_one)
+              && OB_SUCCESS == set_int_doc_id(signed_zero, zero_signed)
+              && OB_SUCCESS == set_uint_doc_id(unsigned_max, max_unsigned)
+              && OB_SUCCESS == set_uint_doc_id(unsigned_zero, zero_unsigned),
+          "own mixed functional child keys");
+
+  ObSEArray<std::pair<sql::ObDocIdExt, int>, 4> signed_keys;
+  ObSEArray<std::pair<sql::ObDocIdExt, int>, 4> unsigned_keys;
+  ObSEArray<std::pair<sql::ObDocIdExt, int>, 4> sequence_keys;
+  ObDocId sequence_low(1, 9);
+  ObDocId sequence_high(2, 1);
+  sql::ObDocIdExt sequence_low_ext;
+  sql::ObDocIdExt sequence_high_ext;
+  require(OB_SUCCESS == set_string_doc_id(sequence_low_ext, sequence_low.get_string())
+              && OB_SUCCESS == set_string_doc_id(sequence_high_ext, sequence_high.get_string()),
+          "own generated sixteen-byte sequence keys");
+  require(OB_SUCCESS == signed_keys.push_back(std::make_pair(signed_zero, 0))
+              && OB_SUCCESS == signed_keys.push_back(std::make_pair(signed_minus_one, 1))
+              && OB_SUCCESS == signed_keys.push_back(std::make_pair(signed_minus_one, 2))
+              && OB_SUCCESS == unsigned_keys.push_back(std::make_pair(unsigned_max, 0))
+              && OB_SUCCESS == unsigned_keys.push_back(std::make_pair(unsigned_zero, 1))
+              && OB_SUCCESS == sequence_keys.push_back(std::make_pair(sequence_low_ext, 0))
+              && OB_SUCCESS == sequence_keys.push_back(std::make_pair(sequence_high_ext, 1))
+              && OB_SUCCESS == sequence_keys.push_back(std::make_pair(sequence_low_ext, 2)),
+          "build per-child key arrays with original ordinals");
+  require(OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::sort_doc_ids(
+              signed_keys, signed_funcs->null_first_cmp_, &access_ctx)
+              && OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::sort_doc_ids(
+                  unsigned_keys, unsigned_funcs->null_first_cmp_, &access_ctx)
+              && OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::sort_doc_ids(
+                  sequence_keys, sequence_funcs->null_first_cmp_, &access_ctx),
+          "sort each functional child with its own production comparator");
+  require(3 == signed_keys.count()
+              && -1 == signed_keys.at(0).first.get_datum().get_int()
+              && -1 == signed_keys.at(1).first.get_datum().get_int()
+              && 0 == signed_keys.at(2).first.get_datum().get_int(),
+          "signed child retains duplicate keys after sorting");
+  require(((1 == signed_keys.at(0).second && 2 == signed_keys.at(1).second)
+              || (2 == signed_keys.at(0).second && 1 == signed_keys.at(1).second))
+              && 0 == signed_keys.at(2).second,
+          "signed child preserves every input ordinal");
+  require(2 == unsigned_keys.count()
+              && 0 == unsigned_keys.at(0).first.get_datum().get_uint64()
+              && UINT64_MAX == unsigned_keys.at(1).first.get_datum().get_uint64()
+              && 1 == unsigned_keys.at(0).second
+              && 0 == unsigned_keys.at(1).second,
+          "unsigned child sorts independently and preserves reverse-hint ordinals");
+  require(3 == sequence_keys.count()
+              && ObDatum::binary_equal(
+                  sequence_keys.at(0).first.get_datum(), sequence_low_ext.get_datum())
+              && ObDatum::binary_equal(
+                  sequence_keys.at(1).first.get_datum(), sequence_low_ext.get_datum())
+              && ObDatum::binary_equal(
+                  sequence_keys.at(2).first.get_datum(), sequence_high_ext.get_datum())
+              && ((0 == sequence_keys.at(0).second && 2 == sequence_keys.at(1).second)
+                  || (2 == sequence_keys.at(0).second && 0 == sequence_keys.at(1).second))
+              && 1 == sequence_keys.at(2).second,
+          "sequence child retains duplicates and its distinct ordinal permutation");
+}
+
+void test_functional_current_row_frame_capture()
+{
+  ObArenaAllocator allocator("FuncRowFrame");
+  sql::ObExecContext exec_ctx(allocator);
+  alignas(ObDatum) char frame[sizeof(ObDatum) * 2];
+  ObDatum *frame_datums = reinterpret_cast<ObDatum *>(frame);
+  new (&frame_datums[0]) ObDatum();
+  new (&frame_datums[1]) ObDatum();
+  char *frames[] = {frame};
+  exec_ctx.set_frames(frames);
+  exec_ctx.set_frame_cnt(1);
+  sql::ObEvalCtx eval_ctx(exec_ctx);
+
+  sql::ObExpr native_expr;
+  sql::ObExpr sequence_expr;
+  native_expr.frame_idx_ = 0;
+  native_expr.datum_off_ = 0;
+  native_expr.batch_idx_mask_ = 0;
+  sequence_expr.frame_idx_ = 0;
+  sequence_expr.datum_off_ = sizeof(ObDatum);
+  sequence_expr.batch_idx_mask_ = 0;
+
+  sql::ObDASFuncDataIter iter;
+  require(OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::prepare_domain_exprs(
+              iter, &native_expr, &sequence_expr),
+          "prepare production functional iterator child expressions");
+  ObSEArray<sql::ObExpr *, 1> trigger_rowkey_exprs;
+  require(OB_SUCCESS == trigger_rowkey_exprs.push_back(&sequence_expr),
+          "prepare functional lookup trigger expression");
+
+  ObDocId first_sequence(7, 11);
+  ObDocId second_sequence(8, 13);
+  frame_datums[0].set_int(41);
+  frame_datums[1].set_string(first_sequence.get_string());
+  require(OB_SUCCESS == iter.set_scan_rowkey(
+              &eval_ctx, trigger_rowkey_exprs, nullptr, nullptr, 0),
+          "capture first mixed functional row from current eval frame");
+  frame_datums[0].set_int(-9);
+  frame_datums[1].set_string(second_sequence.get_string());
+  require(OB_SUCCESS == iter.set_scan_rowkey(
+              &eval_ctx, trigger_rowkey_exprs, nullptr, nullptr, 0),
+          "capture second mixed functional row from current eval frame");
+
+  const ObIArray<std::pair<sql::ObDocIdExt, int>> &native_keys =
+      sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, 0);
+  const ObIArray<std::pair<sql::ObDocIdExt, int>> &sequence_keys =
+      sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, 1);
+  require(2 == native_keys.count()
+              && 41 == native_keys.at(0).first.get_datum().get_int()
+              && -9 == native_keys.at(1).first.get_datum().get_int()
+              && 0 == native_keys.at(0).second
+              && 1 == native_keys.at(1).second,
+          "native child captures both current-frame rows with aligned ordinals");
+  require(2 == sequence_keys.count()
+              && ObDatum::binary_equal(
+                  sequence_keys.at(0).first.get_datum(),
+                  ObDatum(first_sequence.get_string().ptr(),
+                          first_sequence.get_string().length(), false))
+              && ObDatum::binary_equal(
+                  sequence_keys.at(1).first.get_datum(),
+                  ObDatum(second_sequence.get_string().ptr(),
+                          second_sequence.get_string().length(), false))
+              && 0 == sequence_keys.at(0).second
+              && 1 == sequence_keys.at(1).second,
+          "sequence child captures both current-frame rows with aligned ordinals");
+}
+
+void test_ir_scan_function_lookup_rowkey_validation()
+{
+  ObArenaAllocator allocator("FuncLookupKeys");
+  sql::ObExpr native_pk_expr;
+  sql::ObExpr other_expr;
+  sql::ObDASIRScanCtDef ir_scan_ctdef(allocator);
+  sql::ObDASScanCtDef main_lookup_ctdef(allocator);
+  sql::ObDASScanCtDef docid_lookup_ctdef(allocator);
+  sql::ObDASIRScanCtDef sequence_func_ctdef(allocator);
+  sql::ObDASFuncLookupCtDef func_lookup_ctdef(allocator);
+  sql::ObDASBaseCtDef *children[] = {
+      &main_lookup_ctdef, &docid_lookup_ctdef, &sequence_func_ctdef};
+  ir_scan_ctdef.inv_scan_domain_id_col_ = &native_pk_expr;
+  func_lookup_ctdef.main_lookup_cnt_ = 1;
+  func_lookup_ctdef.doc_id_lookup_cnt_ = 1;
+  func_lookup_ctdef.func_lookup_cnt_ = 1;
+  func_lookup_ctdef.children_ = children;
+  func_lookup_ctdef.children_cnt_ = ARRAYSIZEOF(children);
+  require(OB_SUCCESS == main_lookup_ctdef.rowkey_exprs_.push_back(&native_pk_expr)
+              && OB_SUCCESS == docid_lookup_ctdef.rowkey_exprs_.push_back(&native_pk_expr),
+          "build direct IR plus mapping and main lookup rowkeys");
+  require(OB_SUCCESS == sql::ObDASIterUtilsTestPeer::validate_ir_scan_function_lookup(
+              ir_scan_ctdef, func_lookup_ctdef),
+          "accept singular direct IR output shared by mapping and main lookup");
+
+  docid_lookup_ctdef.rowkey_exprs_.at(0) = &other_expr;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_ir_scan_function_lookup(
+              ir_scan_ctdef, func_lookup_ctdef),
+          "reject singular direct IR output that mismatches mapping lookup rowkey");
+  docid_lookup_ctdef.rowkey_exprs_.at(0) = &native_pk_expr;
+  main_lookup_ctdef.rowkey_exprs_.at(0) = &other_expr;
+  require(OB_SUCCESS != sql::ObDASIterUtilsTestPeer::validate_ir_scan_function_lookup(
+              ir_scan_ctdef, func_lookup_ctdef),
+          "reject singular direct IR output that mismatches main lookup rowkey");
 }
 
 void init_doc_word_schema(ObTableSchema &schema, const ObIndexType index_type)
@@ -660,6 +957,10 @@ int main()
   oceanbase::test_doc_id_ownership();
   oceanbase::test_merge_adapter();
   oceanbase::test_kernel_comparator();
+  oceanbase::test_functional_domain_expr_alignment();
+  oceanbase::test_functional_child_key_sorting();
+  oceanbase::test_functional_current_row_frame_capture();
+  oceanbase::test_ir_scan_function_lookup_rowkey_validation();
   oceanbase::test_doc_word_classifier();
   oceanbase::test_doc_word_ranges();
   std::puts("fts_direct_pk_runtime_test: PASS");

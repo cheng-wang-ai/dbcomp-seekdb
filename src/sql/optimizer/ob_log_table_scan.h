@@ -1010,7 +1010,9 @@ public:
   inline bool need_get_rowkey_exprs() const
   {
     return index_back_ || has_func_lookup() || is_tsc_with_domain_id()
-      || ((is_text_retrieval_scan() || has_merge_fts_index() || has_es_match()) && need_skip_rowkey_doc());
+      || (is_text_retrieval_scan() && get_text_retrieval_info().uses_native_rowkey())
+      || has_merge_fts_index()
+      || (has_es_match() && need_skip_rowkey_doc());
   }
 
   int check_das_need_keep_ordering();

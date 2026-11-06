@@ -43,6 +43,7 @@ namespace sql
 class ObDASIvfBaseScanIter;
 class ObDASHNSWScanIter;
 class ObDASIvfScanIterParam;
+class ObDASIterUtilsTestPeer;
 
 class ObDASIterUtils
 {
@@ -117,6 +118,12 @@ public:
   static bool is_vec_hnsw_scan(const ObDASBaseCtDef *attach_ctdef, ObDASBaseRtDef *attach_rtdef);
 
 private:
+  friend class ObDASIterUtilsTestPeer;
+  static int validate_function_lookup_rowkey_exprs(
+      const ExprFixedArray *rowkey_scan_output_exprs,
+      const ObExpr *rowkey_scan_output_expr,
+      const ExprFixedArray &docid_lookup_rowkey_exprs,
+      const ExprFixedArray *main_lookup_rowkey_exprs);
   static int create_das_scan_iter(common::ObIAllocator &alloc,
                                   const ObDASScanCtDef *scan_ctdef,
                                   ObDASScanRtDef *scan_rtdef,

@@ -30,6 +30,7 @@ namespace sql
 
 class ObDASScanCtDef;
 class ObDASScanRtDef;
+class ObDASFuncDataIterTestPeer;
 class ObDASFuncDataIterParam final : public ObDASIterParam
 {
 public:
@@ -40,7 +41,10 @@ public:
   {
     return ObDASIterParam::is_valid()
         && iter_count_ >= 1
-        && nullptr != tr_merge_iters_;
+        && nullptr != tr_merge_iters_
+        && ((nullptr == func_domain_id_exprs_ || func_domain_id_exprs_->empty())
+            ? nullptr != doc_id_expr_
+            : func_domain_id_exprs_->count() == iter_count_);
   }
 public:
   ObDASIter **tr_merge_iters_;
@@ -49,6 +53,7 @@ public:
   ObDASScanRtDef *main_lookup_rtdef_;
   ObDASIter *main_lookup_iter_;
   ObExpr *doc_id_expr_;
+  const ExprFixedArray *func_domain_id_exprs_;
   transaction::ObTxDesc *trans_desc_;
   transaction::ObTxReadSnapshot *snapshot_;
 };
@@ -80,25 +85,15 @@ public:
                               const ObDASScanCtDef *lookup_ctdef,
                               ObIAllocator *alloc,
                               int64_t group_id) override;
-  inline int add_doc_id(const ObDocIdExt &doc_id)
-  {
-    int ret = OB_SUCCESS;
-    int64_t idx = doc_ids_.count();
-    if (OB_FAIL(doc_ids_.push_back(std::make_pair(doc_id, idx)))) {
-    }
-    return ret;
-  }
-
   int64_t get_doc_id_count() const
   {
-    return doc_ids_.count();
+    return child_doc_ids_.empty() ? 0 : child_doc_ids_.at(0).count();
   }
 
   void set_tablet_id(const ObTabletID &tablet_id) { main_lookup_tablet_id_ = tablet_id; }
   bool has_main_lookup_iter() const { return nullptr != main_lookup_iter_; }
-  ObTableScanParam &get_main_lookup_scan_param() { return main_lookup_param_; }
+  storage::ObTableScanParam &get_main_lookup_scan_param() { return main_lookup_param_; }
   const ObDASScanCtDef *get_main_lookup_ctdef() { return main_lookup_ctdef_; }
-  const ObIArray<std::pair<ObDocIdExt, int>> &get_doc_ids() { return doc_ids_; }
   INHERIT_TO_STRING_KV("ObDASIter", ObDASIter,
                       K(main_lookup_param_),
                       KPC(main_lookup_iter_));
@@ -109,14 +104,20 @@ protected:
   virtual int inner_get_next_row() override;
   virtual int inner_get_next_rows(int64_t &count, int64_t capacity) override;
 private:
+  friend class ObDASFuncDataIterTestPeer;
   common::ObArenaAllocator &get_arena_allocator() { return merge_memctx_->get_arena_allocator(); }
   int init_main_lookup_scan_param(
-        ObTableScanParam &param,
+        storage::ObTableScanParam &param,
         const ObDASScanCtDef *ctdef,
         ObDASScanRtDef *rtdef,
         transaction::ObTxDesc *trans_desc,
         transaction::ObTxReadSnapshot *snapshot);
   int build_tr_merge_iters_rangekey();
+  static bool is_valid_doc_id_meta(const ObDatumMeta &meta);
+  static int sort_doc_ids(
+      ObSEArray<std::pair<ObDocIdExt, int>, 4> &doc_ids,
+      common::ObDatumCmpFuncType cmp_func,
+      const common::ObDatumAccessContext *datum_access_ctx);
   struct FtsDocIdCmp
   {
     FtsDocIdCmp(common::ObDatumCmpFuncType cmp_func,
@@ -145,7 +146,9 @@ private:
     const common::ObDatumAccessContext *datum_access_ctx_;
   };
 private:
-  common::ObDatumCmpFuncType cmp_func_;
+  ObSEArray<ObExpr *, 4> domain_id_exprs_;
+  ObSEArray<common::ObDatumCmpFuncType, 4> cmp_funcs_;
+  ObSEArray<ObSEArray<std::pair<ObDocIdExt, int>, 4>, 4> child_doc_ids_;
   ObDASIter **tr_merge_iters_;
   int64_t iter_count_;
   const ObDASScanCtDef *main_lookup_ctdef_;
@@ -154,7 +157,6 @@ private:
   ObTabletID main_lookup_tablet_id_;
   storage::ObTableScanParam main_lookup_param_;
   lib::MemoryContext merge_memctx_;
-  ObSEArray<std::pair<ObDocIdExt, int>, 4> doc_ids_;
   int64_t read_count_;
   bool start_table_scan_;
 };
