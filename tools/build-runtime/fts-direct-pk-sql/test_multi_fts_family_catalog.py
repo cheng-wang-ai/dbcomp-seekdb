@@ -164,6 +164,18 @@ def hidden_fixture(*, with_sequence=False):
     return values
 
 
+def copy_window_fixture(kind="native_signed"):
+    if kind == "hidden_increment":
+        values = hidden_fixture()
+    else:
+        values = fixture("N", unsigned=kind == "native_unsigned")
+    inverse = next(row for row in values[2] if row["index_type"] == 13)
+    docword = next(row for row in values[2] if row["index_type"] == 14)
+    inverse["status"] = catalog.AVAILABLE_STATUS
+    docword["status"] = catalog.UNAVAILABLE_STATUS
+    return values[0], values[1], values[2], values[4][0], inverse["id"], docword["id"]
+
+
 def resolve_fixture(values, source_identities=None):
     return catalog.resolve_multi_fts_families(*values, source_identities=source_identities)
 
@@ -282,6 +294,110 @@ class PositiveResolutionTests(unittest.TestCase):
             next(col for col in aux_row["columns"] if col["flags"] & base.WORD_FLAG)["id"] = 20
         result = resolve_fixture(values)
         self.assertEqual([family.word_column_id for family in result.families], [20, 20])
+
+
+class NativeCopyWindowTests(unittest.TestCase):
+    def resolve(self, values):
+        return catalog.resolve_native_copy_window(*values)
+
+    def test_three_native_kinds_resolve_only_at_copy_window(self):
+        for kind in ("native_signed", "native_unsigned", "hidden_increment"):
+            values = copy_window_fixture(kind)
+            with self.subTest(kind=kind):
+                result = self.resolve(values)
+                self.assertEqual(result.scope, "native catalog copy window only")
+                self.assertEqual(result.family.kind, kind)
+                self.assertEqual(result.family.inverse_table_id, values[4])
+                self.assertEqual(result.family.docword_table_id, values[5])
+                self.assertEqual(result.family.user_source_columns, ("body_n",))
+
+    def test_wrong_bound_ids_source_flags_mappings_and_duplicates_fail(self):
+        mutations = [
+            lambda v: v.__setitem__(4, v[4] + 50),
+            lambda v: next(col for col in v[1]
+                           if col["flags"] & base.WORD_FLAG).update(
+                               cur_default_value_hex=expression_hex("body_s")),
+            lambda v: next(col for row in v[2] if row["index_type"] == 13
+                           for col in row["columns"]
+                           if col["flags"] & base.DIRECT_FLAG).update(
+                               flags=base.DIRECT_FLAG | base.DOC_ID_FLAG),
+            lambda v: v[2].append(aux(999, v[0]["id"],
+                                      f"__idx_{v[0]['id']}_fts_rowkey_doc", 11,
+                                      (), status=2)),
+            lambda v: v[2].append(deepcopy(v[2][1])),
+        ]
+        for mutate in mutations:
+            values = list(copy_window_fixture())
+            mutate(values)
+            with self.subTest(mutate=mutate), self.assertRaises(base.ProbeFailure):
+                self.resolve(values)
+
+    def test_aux_source_identity_and_hidden_contract_fail(self):
+        for kind, mutate in (
+                ("native_signed", lambda v: next(
+                    col for row in v[2] if row["index_type"] == 14
+                    for col in row["columns"] if col["flags"] & base.DIRECT_FLAG).update(id=99)),
+                ("native_unsigned", lambda v: next(
+                    col for row in v[2] if row["index_type"] == 13
+                    for col in row["columns"] if col["flags"] & base.DIRECT_FLAG).update(
+                        type=base.INT_TYPE)),
+                ("hidden_increment", lambda v: next(
+                    col for row in v[2] if row["index_type"] == 13
+                    for col in row["columns"] if col["id"] == catalog.HIDDEN_PK_COLUMN_ID).update(
+                        flags=base.DIRECT_FLAG))):
+            values = list(copy_window_fixture(kind))
+            mutate(values)
+            with self.subTest(kind=kind), self.assertRaises(base.ProbeFailure):
+                self.resolve(values)
+
+    def test_state_outside_window_or_missing_family_is_boundary(self):
+        for mutate in (
+                lambda v: next(row for row in v[2] if row["index_type"] == 14).update(status=2),
+                lambda v: v[2].remove(next(row for row in v[2] if row["index_type"] == 14)),
+                lambda v: v[2].__setitem__(slice(None), [row for row in v[2]
+                                                         if row["index_type"] not in {13, 14}])):
+            values = list(copy_window_fixture())
+            mutate(values)
+            with self.subTest(mutate=mutate), self.assertRaises(base.CoverageBoundary):
+                self.resolve(values)
+
+    def test_boundary_never_hides_readable_contradictions(self):
+        values = list(copy_window_fixture())
+        docword = next(row for row in values[2] if row["index_type"] == 14)
+        docword["status"] = 2
+        docword["columns"][0]["id"] = 99
+        with self.assertRaises(base.ProbeFailure):
+            self.resolve(values)
+
+        values = list(copy_window_fixture())
+        values[2].remove(next(row for row in values[2] if row["index_type"] == 14))
+        inverse = next(row for row in values[2] if row["index_type"] == 13)
+        inverse["columns"][1]["flags"] = base.DIRECT_FLAG | base.DOC_ID_FLAG
+        with self.assertRaises(base.ProbeFailure):
+            self.resolve(values)
+
+    def test_error_or_unknown_status_is_failure_even_when_other_half_is_missing(self):
+        for status in (5, 6, 7, -1, 8):
+            values = list(copy_window_fixture())
+            inverse = next(row for row in values[2] if row["index_type"] == 13)
+            inverse["status"] = status
+            if status == 5:
+                values[2].remove(next(row for row in values[2]
+                                      if row["index_type"] == 14))
+            with self.subTest(status=status), self.assertRaises(base.ProbeFailure):
+                self.resolve(values)
+
+    def test_unexpected_second_fts_family_and_programmer_contract_fail(self):
+        values = list(copy_window_fixture())
+        extra_inverse, extra_docword = pair(
+            values[0]["id"], "extra", 900, 901, 16, 20, "native_signed")
+        values[2].extend((extra_inverse, extra_docword))
+        with self.assertRaises(base.ProbeFailure):
+            self.resolve(values)
+        values = list(copy_window_fixture())
+        values[3] = catalog.ExpectedFamily("n1", "sequence", ("body_n",))
+        with self.assertRaises(ValueError):
+            self.resolve(values)
 
 
 class FailureMatrixTests(unittest.TestCase):
@@ -576,6 +692,20 @@ class ReaderTests(unittest.TestCase):
         self.assertIn("LEFT JOIN oceanbase.__all_column", client.sql[2])
         self.assertEqual(client.sql[3], "SHOW INDEX FROM `probe_db`.`docs`")
         self.assertNotIn("?", "\n".join(client.sql))
+
+        pending_client = self.FakeClient((
+            [[str(base_row["id"]), str(base_row["database_id"]), base_row["name"], "0", "1"]],
+            [self.column_row(col) + [col.get("cur_default_value_hex", "NULL")]
+             for col in columns], aux_rows))
+        pending = catalog.read_multi_fts_catalog(
+            pending_client, "probe_db", "docs", include_show_index=False)
+        self.assertEqual(pending.show_index_rows, ())
+        self.assertEqual(len(pending_client.sql), 3)
+        self.assertFalse(any(sql.startswith("SHOW INDEX") for sql in pending_client.sql))
+
+        with self.assertRaises(ValueError):
+            catalog.read_multi_fts_catalog(
+                self.FakeClient(), "probe_db", "docs", include_show_index=0)
 
     def test_unreadable_catalog_is_boundary_but_malformed_success_is_failure(self):
         with self.assertRaises(base.CoverageBoundary):

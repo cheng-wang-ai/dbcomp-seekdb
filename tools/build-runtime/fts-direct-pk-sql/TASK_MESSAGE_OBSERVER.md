@@ -29,3 +29,13 @@ ownership. A later recovery adapter must join decoded IDs and ownership flags
 to actual schemas and task rows before asserting cleanup or resume behavior.
 Raw captured rows, the message hash and decoded scalar fields are retained in
 the caller's evidence object, including partial progress on failure.
+
+`bind_native_copy_task` additionally relates a captured native parent in
+WAIT_AUX_TABLE_COMPLEMENT (28) to its exact docword child in REDEFINITION (3).
+It requires invalid mapping table IDs, nonpositive mapping child IDs, false
+mapping ownership and durable mapping no-op flags. It also requires a positive
+copy snapshot, the current index-build task version 1,
+and the child's exact task/parent/base/target identity. A missed state is
+unavailable coverage; a failed task or contradictory identity fails. This is
+still a pure observation helper: live catalog identity, held tablet snapshots
+and owned-process checks must be proved separately before any fault trigger.

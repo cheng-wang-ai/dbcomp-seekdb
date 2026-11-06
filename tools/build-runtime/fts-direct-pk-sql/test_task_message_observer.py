@@ -34,6 +34,22 @@ def decoded():
     return value
 
 
+def copying_parent():
+    raw = row()
+    raw[4] = "28"
+    value = decoded()
+    value.update(rowkey_doc_task_submitted=True, doc_rowkey_task_submitted=True,
+                 domain_index_aux_table_id=102, fts_doc_word_aux_table_id=103,
+                 domain_index_aux_task_submitted=True, fts_doc_word_task_submitted=True,
+                 domain_index_aux_task_id=90, fts_doc_word_task_id=91, dependency_count=2)
+    return {"status": "OBSERVED", "captured": observer.parse_parent([raw], 41, 101, 102),
+            "decoded": value}
+
+
+def copying_child():
+    return ["91", "41", "101", "103", "123456", "3", "1", "1", "Y1-2-3-4", "5"]
+
+
 class ObserverTests(unittest.TestCase):
     def test_captures_existing_hex_without_double_encoding(self):
         sql = observer.parent_sql(41)
@@ -159,6 +175,68 @@ class ObserverTests(unittest.TestCase):
             with patch.object(observer.subprocess, "run", side_effect=observer.subprocess.TimeoutExpired("decoder", 1)):
                 with self.assertRaises(observer.ObservationFailure):
                     observer.decode_message(executable, digest, "AABB", {})
+
+
+class CopyWindowBindingTests(unittest.TestCase):
+    def test_native_kinds_bind_exact_positive_copy_child(self):
+        for kind, type_id, source_id in (("native_signed", 3, 16),
+                                         ("native_unsigned", 4, 16), ("hidden_increment", 2, 1)):
+            parent = copying_parent()
+            parent["decoded"].update(doc_id_type=type_id, doc_id_source_col_id=source_id)
+            binding = observer.bind_native_copy_task(parent, [copying_child()], kind)
+            self.assertEqual(binding["parent_task_id"], 41)
+            self.assertEqual(binding["base_table_id"], 101)
+            self.assertEqual(binding["inverse_table_id"], 102)
+            self.assertEqual(binding["docword_table_id"], 103)
+            self.assertEqual(binding["doc_id_source_col_id"], source_id)
+            self.assertEqual(binding["snapshot_version"], 123456)
+        self.assertIn("WHERE task_id=91 LIMIT 2", observer.native_copy_child_sql(91))
+
+    def test_native_mapping_absence_noops_and_expected_type_are_required(self):
+        changes = ({"use_doc_id": True}, {"doc_id_type": 1},
+                   {"rowkey_doc_aux_table_id": 999}, {"doc_rowkey_aux_table_id": 999},
+                   {"rowkey_doc_schema_owned_by_parent": True},
+                   {"doc_rowkey_schema_owned_by_parent": True},
+                   {"rowkey_doc_task_submitted": False}, {"doc_rowkey_task_submitted": False},
+                   {"domain_index_aux_table_id": 103}, {"fts_doc_word_task_submitted": False})
+        for change in changes:
+            parent = copying_parent()
+            parent["decoded"].update(change)
+            with self.subTest(change=change), self.assertRaises(observer.ObservationFailure):
+                observer.bind_native_copy_task(parent, [copying_child()], "native_signed")
+
+    def test_window_miss_is_distinct_from_actual_failed_tasks(self):
+        for status in (27, 100):
+            parent = copying_parent()
+            parent["captured"]["metadata"]["status"] = status
+            with self.assertRaises(observer.ObservationUnavailable):
+                observer.bind_native_copy_task(parent, [copying_child()], "native_signed")
+        parent = copying_parent()
+        parent["captured"]["metadata"]["status"] = 99
+        with self.assertRaises(observer.ObservationFailure):
+            observer.bind_native_copy_task(parent, [copying_child()], "native_signed")
+        for column, value in ((5, "28"), (4, "0")):
+            child = copying_child()
+            child[column] = value
+            with self.assertRaises(observer.ObservationUnavailable):
+                observer.bind_native_copy_task(copying_parent(), [child], "native_signed")
+        child = copying_child()
+        child[5] = "99"
+        with self.assertRaises(observer.ObservationFailure):
+            observer.bind_native_copy_task(copying_parent(), [child], "native_signed")
+        with self.assertRaises(observer.ObservationUnavailable):
+            observer.bind_native_copy_task(copying_parent(), [], "native_signed")
+
+    def test_wrong_child_parent_source_snapshot_or_metadata_fail(self):
+        for column, value in ((0, "92"), (1, "42"), (2, "104"), (3, "105"),
+                              (4, "-1"), (6, "2"), (7, "0"), (8, "bad"), (9, "7")):
+            child = copying_child()
+            child[column] = value
+            with self.subTest(column=column), self.assertRaises(observer.ObservationFailure):
+                observer.bind_native_copy_task(copying_parent(), [child], "native_signed")
+        for children in ([copying_child()[:-1]], [copying_child(), copying_child()]):
+            with self.assertRaises(observer.ObservationFailure):
+                observer.bind_native_copy_task(copying_parent(), children, "native_signed")
 
 
 if __name__ == "__main__":

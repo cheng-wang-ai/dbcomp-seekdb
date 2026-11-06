@@ -26,6 +26,8 @@ ALL_PAIR_TYPES = {13, 14, 16, 17, 19, 20}
 # ObStringTC plus ObTextTC at the pinned source revision.
 STRING_TYPES = {22, 23, 24, 27, 28, 29, 30}
 AVAILABLE_STATUS = 2
+# Source: src/share/schema/ob_schema_struct.h at the pinned product revision.
+UNAVAILABLE_STATUS = 1
 INDEX_TABLE_TYPE = 5
 USER_ROWKEY_LENGTH = 16 * 1024
 HIDDEN_PK_COLUMN_ID = 1
@@ -79,6 +81,16 @@ class MultiFamilyResolution:
     all_aux: tuple[dict[str, Any], ...]
 
 
+@dataclass(frozen=True)
+class NativeCopyWindowResolution:
+    scope: str
+    base_table_id: int
+    database_id: int
+    family: FamilyResolution
+    base_columns: tuple[dict[str, Any], ...]
+    all_aux: tuple[dict[str, Any], ...]
+
+
 def _catalog_query(client: base.Client, sql: str) -> list[list[str]]:
     try:
         return client.run(sql)
@@ -117,8 +129,11 @@ def _parse_column(values: Sequence[str], *, with_expression: bool = False) -> di
     return column
 
 
-def read_multi_fts_catalog(client: base.Client, db: str, table: str) -> CatalogSnapshot:
+def read_multi_fts_catalog(client: base.Client, db: str, table: str, *,
+                           include_show_index: bool = True) -> CatalogSnapshot:
     """Read a complete owned-table catalog snapshot through the existing client."""
+    if not isinstance(include_show_index, bool):
+        raise ValueError("include_show_index must be a bool")
     # Validate identifiers before any SQL. Text predicates still use hex literals.
     base.ident(db)
     base.ident(table)
@@ -203,10 +218,12 @@ def read_multi_fts_catalog(client: base.Client, db: str, table: str) -> CatalogS
         aux["columns"] = tuple(aux["columns"])
         all_aux.append(aux)
 
-    show_sql = f"SHOW INDEX FROM {base.ident(db)}.{base.ident(table)}"
-    show_rows = _catalog_query(client, show_sql)
-    if not show_rows:
-        raise base.ProbeFailure("SHOW INDEX returned no rows")
+    show_rows: Sequence[Sequence[str]] = ()
+    if include_show_index:
+        show_sql = f"SHOW INDEX FROM {base.ident(db)}.{base.ident(table)}"
+        show_rows = _catalog_query(client, show_sql)
+        if not show_rows:
+            raise base.ProbeFailure("SHOW INDEX returned no rows")
     return CatalogSnapshot(deepcopy(base_row), deepcopy(base_columns),
                            deepcopy(tuple(all_aux)),
                            tuple(tuple(value for value in row) for row in show_rows))
@@ -591,5 +608,125 @@ def resolve_multi_fts_families(
     return MultiFamilyResolution(
         True, "local_13_14_multi_family_catalog", base_id, database_id,
         tuple(family_results), tuple(sorted(aux["id"] for aux in mappings)),
+        deepcopy(tuple(dict(column) for column in normalized_base)),
+        deepcopy(tuple(dict(aux) for aux in normalized_aux)))
+
+
+def resolve_native_copy_window(
+    base_row: Mapping[str, object],
+    base_columns: Sequence[Mapping[str, object]],
+    all_aux: Sequence[Mapping[str, object]],
+    expected_family: ExpectedFamily,
+    expected_inverse_table_id: int,
+    expected_docword_table_id: int,
+) -> NativeCopyWindowResolution:
+    """Observe one native FTS family only at the catalog copy window.
+
+    This is deliberately separate from the complete-family resolver: pending
+    docword metadata is not visible through SHOW INDEX and must never be made to
+    look AVAILABLE merely to reuse the normal resolution path.
+    """
+    expected = _validate_expected((expected_family,))
+    family = expected[0]
+    if family.kind not in {"native_signed", "native_unsigned", "hidden_increment"}:
+        raise ValueError("copy-window observation supports exactly one native family")
+    expected_ids = (expected_inverse_table_id, expected_docword_table_id)
+    if (any(not isinstance(table_id, int) or isinstance(table_id, bool) or table_id <= 0
+            for table_id in expected_ids) or len(set(expected_ids)) != 2):
+        raise ValueError("expected copy-window auxiliary IDs must be distinct positive integers")
+    if not isinstance(base_row, Mapping):
+        raise base.ProbeFailure("base catalog row is malformed")
+    base_id = base_row.get("id")
+    database_id = base_row.get("database_id")
+    base_name = base_row.get("name")
+    if (not isinstance(base_id, int) or isinstance(base_id, bool) or base_id <= 0
+            or not isinstance(database_id, int) or isinstance(database_id, bool)
+            or database_id <= 0 or not isinstance(base_name, str) or not base_name):
+        raise base.ProbeFailure("base catalog identity is invalid")
+    if base_row.get("table_type") not in {0, 3}:
+        raise base.ProbeFailure("base catalog row is not a supported user table")
+    normalized_base = _validate_columns(base_columns, "base table")
+    try:
+        normalized_aux = tuple(all_aux)
+    except TypeError as exc:
+        raise base.ProbeFailure("auxiliary catalog is malformed") from exc
+    if any(not isinstance(aux, Mapping) for aux in normalized_aux):
+        raise base.ProbeFailure("auxiliary metadata is malformed")
+    aux_ids = [aux.get("id") for aux in normalized_aux]
+    if (any(not isinstance(aux_id, int) or isinstance(aux_id, bool) or aux_id <= 0
+            for aux_id in aux_ids) or len(set(aux_ids)) != len(aux_ids)):
+        raise base.ProbeFailure("auxiliary table IDs are invalid or duplicate")
+    by_id: dict[int, Mapping[str, Any]] = {}
+    for aux in normalized_aux:
+        required_ints = ("id", "database_id", "data_table_id", "table_type", "status",
+                         "index_type", "rowkey_column_num", "schema_version")
+        if (not isinstance(aux.get("name"), str)
+                or any(not isinstance(aux.get(field), int)
+                       or isinstance(aux.get(field), bool) for field in required_ints)
+                or aux.get("rowkey_column_num", -1) < 0):
+            raise base.ProbeFailure("auxiliary metadata is malformed")
+        if aux.get("database_id") != database_id or aux.get("data_table_id") != base_id:
+            raise base.ProbeFailure("auxiliary belongs to a different base or database")
+        if aux.get("index_type") in ALL_PAIR_TYPES | LOCAL_MAPPING_TYPES | GLOBAL_MAPPING_TYPES:
+            if aux.get("table_type") != INDEX_TABLE_TYPE:
+                raise base.ProbeFailure("FTS auxiliary does not have index table type")
+        _validate_columns(aux.get("columns", ()), f"auxiliary {aux.get('id')}")
+        by_id[aux["id"]] = aux
+
+    if any(aux.get("index_type") in LOCAL_MAPPING_TYPES | GLOBAL_MAPPING_TYPES
+           for aux in normalized_aux):
+        raise base.ProbeFailure("native copy-window catalog unexpectedly has FTS mappings")
+    observed_pairs = tuple(aux for aux in normalized_aux
+                           if aux.get("index_type") in ALL_PAIR_TYPES)
+    unexpected_pair_ids = {aux["id"] for aux in observed_pairs} - set(expected_ids)
+    if unexpected_pair_ids:
+        raise base.ProbeFailure("copy-window catalog contains an unexpected FTS family")
+
+    inverse_name, docword_name = _source_names(base_id, family.logical_name)
+    expected_rows = (
+        (expected_inverse_table_id, inverse_name, LOCAL_INVERSE_TYPE, True),
+        (expected_docword_table_id, docword_name, LOCAL_DOCWORD_TYPE, False),
+    )
+    classified: list[tuple[str, int, int, Mapping[str, Any]]] = []
+    present_rows: list[Mapping[str, Any]] = []
+    for table_id, name, index_type, inverse in expected_rows:
+        aux = by_id.get(table_id)
+        if aux is None:
+            continue
+        if aux.get("name") != name or aux.get("index_type") != index_type:
+            raise base.ProbeFailure("bound copy-window auxiliary identity is inconsistent")
+        if aux.get("rowkey_column_num") != 2:
+            raise base.ProbeFailure("bound copy-window auxiliary rowkey count is wrong")
+        classification = _classify_pair_table(aux, inverse)
+        if classification[0] != family.kind:
+            raise base.ProbeFailure("copy-window persisted FTS kind differs from expectation")
+        classified.append(classification)
+        present_rows.append(aux)
+
+    if classified:
+        reference = classified[0]
+        if any(item[:3] != reference[:3] for item in classified[1:]):
+            raise base.ProbeFailure("copy-window inverse and docword identities differ")
+        # A single readable half can still contradict the base/source identity.
+        words = tuple(item[3] for item in classified)
+        aux_words = (words[0], words[-1])
+        _base_linkage(family, reference[:3], aux_words, normalized_base)
+    if any(aux.get("status") not in {UNAVAILABLE_STATUS, AVAILABLE_STATUS}
+           for aux in present_rows):
+        raise base.ProbeFailure("bound native FTS auxiliary has an error or unknown status")
+    if len(present_rows) != 2:
+        raise base.CoverageBoundary("expected pending native FTS family is not fully readable")
+    inverse, docword = present_rows
+    if (inverse.get("status"), docword.get("status")) != (
+            AVAILABLE_STATUS, UNAVAILABLE_STATUS):
+        raise base.CoverageBoundary("native FTS family is outside the required catalog copy window")
+
+    kind, doc_id, word_id = classified[0][:3]
+    result = FamilyResolution(
+        family.logical_name, kind, family.user_source_columns,
+        inverse["id"], inverse["name"], docword["id"], docword["name"],
+        doc_id, word_id)
+    return NativeCopyWindowResolution(
+        "native catalog copy window only", base_id, database_id, result,
         deepcopy(tuple(dict(column) for column in normalized_base)),
         deepcopy(tuple(dict(aux) for aux in normalized_aux)))

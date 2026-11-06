@@ -21,6 +21,7 @@ MAX_DECODER_OUTPUT = 16384
 UINT64_MAX = 2**64 - 1
 INT64_MAX = 2**63 - 1
 FTS_DDL_TYPE = 7  # src/share/ob_ddl_common.h at product 603d57549.
+INDEX_BUILD_TASK_VERSION = 1  # ObIndexBuildTask::OB_INDEX_BUILD_TASK_VERSION.
 PREFIXES = ("rowkey_doc", "doc_rowkey", "domain_index_aux", "fts_doc_word")
 TABLE_FIELDS = ("rowkey_doc_aux_table_id", "doc_rowkey_aux_table_id",
                 "domain_index_aux_table_id", "fts_doc_word_aux_table_id")
@@ -188,3 +189,72 @@ def capture_parent(runner: Any, decoder: Path, decoder_sha256: str, task_id: int
         evidence.update(status="UNAVAILABLE" if isinstance(exc, ObservationUnavailable) else "FAIL",
                         error_type=type(exc).__name__, error=str(exc)[:1000])
         raise
+
+
+def native_copy_child_sql(child_task_id: int) -> str:
+    positive_id(child_task_id)
+    return ("SELECT task_id,parent_task_id,object_id,target_object_id,snapshot_version,status,"
+            "task_version,execution_id,trace_id,ddl_type FROM oceanbase.__all_ddl_task_status "
+            f"WHERE task_id={child_task_id} LIMIT 2")
+
+
+def bind_native_copy_task(parent: dict[str, Any], child_rows: list[list[str]],
+                          expected_kind: str) -> dict[str, Any]:
+    """Bind an already captured parent to its active docword copy child.
+
+    This does not prove the catalog, held snapshots, or a safe signal target.
+    Callers must reobserve the window immediately before any later fault.
+    """
+    expected_types = {"native_signed": 3, "native_unsigned": 4, "hidden_increment": 2}
+    if expected_kind not in expected_types:
+        raise ValueError("copy-window binding requires an explicit native family kind")
+    if parent.get("status") != "OBSERVED":
+        raise ObservationFailure("parent message was not successfully observed")
+    captured = parent["captured"]
+    metadata = captured["metadata"]
+    decoded = validate_decoded(parent["decoded"], captured["message_bytes"])
+    if metadata["status"] == 99:  # ObDDLTaskStatus::FAIL
+        raise ObservationFailure("FTS parent has entered FAIL")
+    if metadata["status"] != 28:  # WAIT_AUX_TABLE_COMPLEMENT
+        raise ObservationUnavailable("parent is not in WAIT_AUX_TABLE_COMPLEMENT")
+    if decoded["doc_id_type"] != expected_types[expected_kind] or decoded["use_doc_id"]:
+        raise ObservationFailure("captured parent does not have the expected native identity")
+    for prefix, table_field in zip(PREFIXES[:2], TABLE_FIELDS[:2]):
+        if (decoded[table_field] != UINT64_MAX or decoded[prefix + "_task_id"] > 0
+                or decoded[prefix + "_schema_owned_by_parent"]
+                or not decoded[prefix + "_task_submitted"]):
+            raise ObservationFailure("native parent contains mappings or lacks a durable no-op")
+    inverse_id = positive_id(decoded["domain_index_aux_table_id"])
+    docword_id = positive_id(decoded["fts_doc_word_aux_table_id"])
+    if inverse_id == docword_id or inverse_id != metadata["target_object_id"]:
+        raise ObservationFailure("native parent inverse/docword identities are inconsistent")
+    child_id = positive_id(decoded["fts_doc_word_task_id"])
+    if not decoded["fts_doc_word_task_submitted"]:
+        raise ObservationFailure("native parent has not durably submitted its docword child")
+    if not child_rows:
+        raise ObservationUnavailable("docword child is no longer observable")
+    if len(child_rows) != 1 or len(child_rows[0]) != 10:
+        raise ObservationFailure("docword child metadata is ambiguous")
+    values = child_rows[0]
+    numbers: list[int] = []
+    for column in (*range(8), 9):
+        value = values[column]
+        if (not isinstance(value, str) or re.fullmatch(r"0|[1-9][0-9]*", value) is None
+                or int(value) > INT64_MAX):
+            raise ObservationFailure("docword child metadata is not bounded canonical decimal")
+        numbers.append(int(value))
+    task, parent_id, base_id, target_id, snapshot, status, version, execution, ddl_type = numbers
+    if ((task, parent_id, base_id, target_id, ddl_type)
+            != (child_id, metadata["task_id"], metadata["object_id"], docword_id, 5)):
+        raise ObservationFailure("docword child does not match its exact parent/base/target")
+    if status == 99:
+        raise ObservationFailure("docword child has entered FAIL")
+    if status != 3 or snapshot <= 0:
+        raise ObservationUnavailable("docword child is not copying under a positive snapshot")
+    if version != INDEX_BUILD_TASK_VERSION or execution <= 0 or re.fullmatch(r"Y[0-9A-Fa-f]+(?:-[0-9A-Fa-f]+)+", values[8]) is None:
+        raise ObservationFailure("copying child version/execution/trace identity is unreadable")
+    return {"scope": "native parent and active copy-child identity only", "kind": expected_kind,
+            "base_table_id": base_id, "parent_task_id": parent_id, "inverse_table_id": inverse_id,
+            "docword_table_id": docword_id, "docword_task_id": child_id,
+            "doc_id_source_col_id": decoded["doc_id_source_col_id"],
+            "snapshot_version": snapshot, "execution_id": execution, "trace_id": values[8]}
