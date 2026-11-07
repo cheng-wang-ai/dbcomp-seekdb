@@ -150,6 +150,17 @@ public:
         static_cast<share::ObDDLTaskStatus>(task.task_status_));
   }
 
+  static void set_status(ObFtsIndexBuildTask &task,
+                         const share::ObDDLTaskStatus status)
+  {
+    task.task_status_ = status;
+  }
+
+  static bool rowkey_doc_task_submitted(const ObFtsIndexBuildTask &task)
+  {
+    return task.rowkey_doc_task_submitted_;
+  }
+
   static int validate_mapping_schema(
       const uint64_t data_table_id,
       const uint64_t expected_table_id,
@@ -1606,6 +1617,49 @@ void test_durable_task_validation_and_provenance()
         task, share::ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA, true, false);
     require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),
             "native GENERATE_DOC accepts independently persisted no-ops");
+    const int64_t durable_size = task.get_serialize_param_size();
+    char *durable_buffer = static_cast<char *>(allocator.alloc(durable_size));
+    require(nullptr != durable_buffer, "allocate native rowkey no-op task message");
+    int64_t durable_pos = 0;
+    require(OB_SUCCESS == task.serialize_params_to_message(
+                durable_buffer, durable_size, durable_pos)
+            && durable_size == durable_pos,
+            "serialize native rowkey no-op before status advance");
+    rootserver::ObFtsIndexBuildTask reloaded;
+    durable_pos = 0;
+    require(OB_SUCCESS == reloaded.deserialize_params_from_message(
+                durable_buffer, durable_size, durable_pos)
+            && durable_size == durable_pos,
+            "reload native rowkey no-op task message");
+    rootserver::ObFtsDirectPkStage2ATest::set_status(
+        reloaded, share::ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA);
+    require(rootserver::ObFtsDirectPkStage2ATest::rowkey_doc_task_submitted(reloaded)
+            && OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(reloaded),
+            "reloaded GENERATE_DOC retains the durable rowkey no-op");
+    rootserver::ObFtsIndexBuildTask stale_message;
+    rootserver::ObFtsDirectPkStage2ATest::set_decision(
+        stale_message, ObDocIDType::DIRECT_SIGNED_BIGINT_PK, OB_APP_MIN_COLUMN_ID);
+    const int64_t stale_size = stale_message.get_serialize_param_size();
+    char *stale_buffer = static_cast<char *>(allocator.alloc(stale_size));
+    require(nullptr != stale_buffer, "allocate stale native task message");
+    int64_t stale_pos = 0;
+    require(OB_SUCCESS == stale_message.serialize_params_to_message(
+                stale_buffer, stale_size, stale_pos)
+            && stale_size == stale_pos,
+            "serialize stale native task message");
+    rootserver::ObFtsIndexBuildTask stale_reloaded;
+    stale_pos = 0;
+    require(OB_SUCCESS == stale_reloaded.deserialize_params_from_message(
+                stale_buffer, stale_size, stale_pos)
+            && stale_size == stale_pos,
+            "reload stale native task message");
+    rootserver::ObFtsDirectPkStage2ATest::set_status(
+        stale_reloaded, share::ObDDLTaskStatus::GENERATE_DOC_AUX_SCHEMA);
+    require(!rootserver::ObFtsDirectPkStage2ATest::rowkey_doc_task_submitted(
+                stale_reloaded)
+            && OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_state(
+                stale_reloaded),
+            "status advance with an unpersisted rowkey no-op is rejected");
     rootserver::ObFtsDirectPkStage2ATest::set_status_and_mapping_state(
         task, share::ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT, true, true);
     require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_state(task),

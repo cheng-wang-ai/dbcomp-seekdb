@@ -1000,6 +1000,14 @@ int ObFtsIndexBuildTask::prepare_rowkey_doc_table()
                                        &rowkey_doc_schema_owned_by_parent_))) {
   } else if (!use_doc_id_) {
     rowkey_doc_task_submitted_ = true;
+    // switch_status() persists only the status field. Persist this intentional
+    // native no-op first so a reload at the next status cannot observe an
+    // invalid status/message pair. Do this on every retry: an earlier message
+    // write may have failed after the in-memory flag was set.
+    if (OB_ISNULL(GCTX.sql_proxy_)) {
+      ret = OB_INVALID_ARGUMENT;
+    } else if (OB_FAIL(update_task_message(*GCTX.sql_proxy_))) {
+    }
   }
   if (OB_SUCC(ret) && rowkey_doc_task_submitted_) {
     state_finished = true;
