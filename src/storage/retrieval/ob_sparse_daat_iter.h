@@ -93,12 +93,43 @@ protected:
   virtual int cache_result(int64_t &count, const ObDatum &id_datum, const double relevance);
   virtual int project_results(const int64_t count);
   int init_merge_heap(const int64_t count);
+  inline int merge_heap_push(const ObSRMergeItem &item)
+  {
+    return nullptr == simple_merge_heap_ ? merge_heap_->push(item)
+        : simple_merge_heap_->ObSRSimpleMerger::push(item);
+  }
+  inline int merge_heap_top(const ObSRMergeItem *&item)
+  {
+    return nullptr == simple_merge_heap_ ? merge_heap_->top(item)
+        : simple_merge_heap_->ObSRSimpleMerger::top(item);
+  }
+  inline int merge_heap_pop()
+  {
+    return nullptr == simple_merge_heap_ ? merge_heap_->pop()
+        : simple_merge_heap_->ObSRSimpleMerger::pop();
+  }
+  inline bool merge_heap_empty() const
+  {
+    return nullptr == simple_merge_heap_ ? merge_heap_->empty()
+        : simple_merge_heap_->ObSRSimpleMerger::empty();
+  }
+  inline bool merge_heap_is_unique_champion() const
+  {
+    return nullptr == simple_merge_heap_ ? merge_heap_->is_unique_champion()
+        : simple_merge_heap_->ObSRSimpleMerger::is_unique_champion();
+  }
+  inline int merge_heap_rebuild()
+  {
+    // The simple merger maintains order on push; its rebuild is a no-op.
+    return nullptr == simple_merge_heap_ ? merge_heap_->rebuild() : OB_SUCCESS;
+  }
 protected:
   ObIAllocator *iter_allocator_;
   ObSparseRetrievalMergeParam *iter_param_;
   ObIArray<ObISRDaaTDimIter *> *dim_iters_;
   ObSRMergeCmp merge_cmp_;
   ObSRMergeHeap *merge_heap_;
+  ObSRSimpleMerger *simple_merge_heap_; // Actual allocated type, preserved across reuse.
   ObSRDaaTRelevanceCollector *relevance_collector_;
   ObFixedArray<const ObDatum *, ObIAllocator> iter_domain_ids_; // record every dim iter's output domain id, one (ObDatum *) for one dim iter
   ObFixedArray<ObDocIdExt, ObIAllocator> buffered_domain_ids_; // cache for output
