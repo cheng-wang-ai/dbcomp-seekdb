@@ -31,6 +31,7 @@
 #include "sql/das/iter/sparse_retrieval/ob_das_match_iter.h"
 #include "sql/das/iter/ob_das_text_retrieval_merge_iter.h"
 #include "storage/fts/ob_fts_doc_word_iterator.h"
+#include "storage/retrieval/ob_sparse_daat_iter.h"
 
 namespace oceanbase
 {
@@ -168,6 +169,35 @@ public:
 
 namespace oceanbase
 {
+namespace storage
+{
+
+class ObSRDaaTIterTestPeer : public ObSRDaaTIterImpl
+{
+public:
+  ~ObSRDaaTIterTestPeer() { reset(); }
+
+  int cache_one(int64_t &count, const ObDatum &datum)
+  {
+    return cache_result(count, datum, 1.0);
+  }
+
+  int project(const int64_t count)
+  {
+    return project_results(count);
+  }
+
+  const ObDatum &buffered_id(const int64_t idx) const
+  {
+    return buffered_domain_ids_[idx].get_datum();
+  }
+};
+
+} // namespace storage
+} // namespace oceanbase
+
+namespace oceanbase
+{
 namespace
 {
 
@@ -246,6 +276,22 @@ public:
   void free_lob_query_iter(ObLobTextIterCtx &) override
   {
     std::abort();
+  }
+};
+
+class DummySparseDaaTDimIter final : public storage::ObISRDaaTDimIter
+{
+public:
+  int get_next_row() override { return OB_ITER_END; }
+  int get_curr_score(double &score) const override
+  {
+    score = 0;
+    return OB_SUCCESS;
+  }
+  int get_curr_id(const ObDatum *&datum) const override
+  {
+    datum = nullptr;
+    return OB_SUCCESS;
   }
 };
 
@@ -421,6 +467,218 @@ void test_merge_adapter()
   require(OB_SUCCESS != MergeIterTestPeer::init_adapter(
               make_meta(ObVarcharType, CS_TYPE_UTF8MB4_BIN), default_id, setter),
           "reject nonbinary sequence metadata");
+}
+
+void configure_sparse_projection_expr(
+    sql::ObExpr &expr,
+    const ObDatumMeta &meta,
+    const int64_t datum_bytes,
+    const int64_t slot_size,
+    const int64_t eval_info_offset,
+    const int64_t flags_offset)
+{
+  expr.datum_meta_ = meta;
+  expr.frame_idx_ = 0;
+  expr.datum_off_ = 0;
+  expr.res_buf_off_ = datum_bytes;
+  expr.res_buf_len_ = slot_size;
+  expr.eval_info_off_ = eval_info_offset;
+  expr.eval_flags_off_ = flags_offset;
+  expr.batch_idx_mask_ = UINT64_MAX;
+  expr.batch_result_ = true;
+}
+
+void test_sparse_daat_native_projection(const bool is_unsigned, const int64_t count)
+{
+  static const int64_t MAX_BATCH_SIZE = 16;
+  static const int64_t SLOT_SIZE = OB_DOC_ID_COLUMN_BYTE_LENGTH;
+  require(count == 2 || count == MAX_BATCH_SIZE, "supported sparse DAAT fixture size");
+  const int64_t datum_bytes = sizeof(ObDatum) * MAX_BATCH_SIZE;
+  const int64_t result_bytes = SLOT_SIZE * MAX_BATCH_SIZE;
+  const int64_t eval_info_offset = datum_bytes + result_bytes;
+  const int64_t flags_offset = (eval_info_offset + sizeof(sql::ObEvalInfo)
+                                + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
+  const int64_t frame_bytes = flags_offset
+                              + sql::ObBitVector::memory_size(MAX_BATCH_SIZE);
+  ObArenaAllocator allocator("SparseDaaT");
+  char *frame = static_cast<char *>(allocator.alloc(frame_bytes));
+  require(nullptr != frame, "allocate sparse DAAT projection frame");
+  std::memset(frame, 0, frame_bytes);
+  int64_t aliased_output = -1;
+  ObDatum *outputs = reinterpret_cast<ObDatum *>(frame);
+  for (int64_t i = 0; i < MAX_BATCH_SIZE; ++i) {
+    new (&outputs[i]) ObDatum(
+        reinterpret_cast<const char *>(&aliased_output), 0, false);
+  }
+  new (frame + eval_info_offset) sql::ObEvalInfo();
+  sql::ObBitVector &flags = *sql::to_bit_vector(frame + flags_offset);
+  flags.init(MAX_BATCH_SIZE);
+  char *frames[] = {frame};
+  sql::ObExecContext exec_ctx(allocator);
+  exec_ctx.set_frames(frames);
+  exec_ctx.set_frame_cnt(1);
+  sql::ObEvalCtx eval_ctx(exec_ctx);
+  eval_ctx.set_max_batch_size(MAX_BATCH_SIZE);
+  sql::ObExpr id_expr;
+  configure_sparse_projection_expr(
+      id_expr,
+      make_meta(is_unsigned ? ObUInt64Type : ObIntType, CS_TYPE_BINARY),
+      datum_bytes, SLOT_SIZE, eval_info_offset, flags_offset);
+  ObLimitParam limit_param;
+  storage::ObSparseRetrievalMergeParam param;
+  param.limit_param_ = &limit_param;
+  param.eval_ctx_ = &eval_ctx;
+  param.id_proj_expr_ = &id_expr;
+  param.max_batch_size_ = MAX_BATCH_SIZE;
+  DummySparseDaaTDimIter dummy_dim;
+  ObSEArray<storage::ObISRDaaTDimIter *, 1> dim_iters;
+  require(OB_SUCCESS == dim_iters.push_back(&dummy_dim),
+          "prepare sparse DAAT dimension fixture");
+  storage::ObSRDaaTInnerProductRelevanceCollector collector;
+  require(OB_SUCCESS == collector.init(), "initialize sparse DAAT relevance collector");
+  storage::ObSRDaaTIterTestPeer iter;
+  require(OB_SUCCESS == iter.init(param, dim_iters, allocator, collector),
+          "initialize production sparse DAAT iterator");
+  require(OB_SUCCESS == iter.project(0)
+              && !id_expr.get_eval_info(eval_ctx).projected_
+              && flags.is_all_false(MAX_BATCH_SIZE),
+          "zero-count sparse DAAT projection is a no-op");
+
+  int64_t signed_values[MAX_BATCH_SIZE];
+  int64_t signed_expected[MAX_BATCH_SIZE];
+  uint64_t unsigned_values[MAX_BATCH_SIZE];
+  uint64_t unsigned_expected[MAX_BATCH_SIZE];
+  ObDatum inputs[MAX_BATCH_SIZE];
+  int64_t cached = 0;
+  for (int64_t i = 0; i < count; ++i) {
+    if (is_unsigned) {
+      unsigned_values[i] = (i + 1 == count) ? UINT64_MAX : static_cast<uint64_t>(i);
+      unsigned_expected[i] = unsigned_values[i];
+      inputs[i] = ObDatum(
+          reinterpret_cast<const char *>(&unsigned_values[i]), 0, false);
+      inputs[i].set_uint(unsigned_values[i]);
+    } else {
+      signed_values[i] = (i + 1 == count) ? INT64_MAX : INT64_MIN + i;
+      signed_expected[i] = signed_values[i];
+      inputs[i] = ObDatum(
+          reinterpret_cast<const char *>(&signed_values[i]), 0, false);
+      inputs[i].set_int(signed_values[i]);
+    }
+    require(OB_SUCCESS == iter.cache_one(cached, inputs[i]),
+            "cache native sparse DAAT result through production path");
+  }
+  require(cached == count, "cache every native sparse DAAT result");
+  for (int64_t i = 0; i < count; ++i) {
+    if (is_unsigned) {
+      unsigned_values[i] = 7;
+    } else {
+      signed_values[i] = 7;
+    }
+  }
+  require(OB_SUCCESS == iter.project(count),
+          "project native sparse DAAT batch through production path");
+  for (int64_t i = 0; i < count; ++i) {
+    require(outputs[i].ptr_ == frame + datum_bytes + SLOT_SIZE * i,
+            "native sparse DAAT output stays in its reserved slot");
+    require((is_unsigned && outputs[i].get_uint64() == unsigned_expected[i])
+                || (!is_unsigned && outputs[i].get_int() == signed_expected[i]),
+            "native sparse DAAT projection preserves exact ID bits");
+    require(flags.at(i), "native sparse DAAT projection marks each slot evaluated");
+  }
+  require(id_expr.get_eval_info(eval_ctx).projected_,
+          "native sparse DAAT projection marks the expression projected");
+  require(-1 == aliased_output,
+          "native sparse DAAT projection does not write through stale aliases");
+
+  int64_t reused = 0;
+  int64_t signed_replacement = 11;
+  uint64_t unsigned_replacement = 11;
+  ObDatum replacement;
+  if (is_unsigned) {
+    replacement = ObDatum(
+        reinterpret_cast<const char *>(&unsigned_replacement), 0, false);
+    replacement.set_uint(unsigned_replacement);
+  } else {
+    replacement = ObDatum(
+        reinterpret_cast<const char *>(&signed_replacement), 0, false);
+    replacement.set_int(signed_replacement);
+  }
+  require(OB_SUCCESS == iter.cache_one(reused, replacement) && reused == 1,
+          "reuse native sparse DAAT cache slot through production path");
+  require((is_unsigned && outputs[0].get_uint64() == unsigned_expected[0])
+              || (!is_unsigned && outputs[0].get_int() == signed_expected[0]),
+          "native sparse DAAT output survives cache-slot reuse");
+}
+
+void test_sparse_daat_legacy_projection()
+{
+  static const int64_t BATCH_SIZE = 2;
+  static const int64_t SLOT_SIZE = OB_DOC_ID_COLUMN_BYTE_LENGTH;
+  const int64_t datum_bytes = sizeof(ObDatum) * BATCH_SIZE;
+  const int64_t result_bytes = SLOT_SIZE * BATCH_SIZE;
+  const int64_t eval_info_offset = datum_bytes + result_bytes;
+  const int64_t flags_offset = (eval_info_offset + sizeof(sql::ObEvalInfo)
+                                + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
+  const int64_t frame_bytes = flags_offset + sql::ObBitVector::memory_size(BATCH_SIZE);
+  ObArenaAllocator allocator("SparseLegacy");
+  char *frame = static_cast<char *>(allocator.alloc(frame_bytes));
+  require(nullptr != frame, "allocate legacy sparse DAAT projection frame");
+  std::memset(frame, 0, frame_bytes);
+  int64_t aliased_output = -1;
+  ObDatum *outputs = reinterpret_cast<ObDatum *>(frame);
+  for (int64_t i = 0; i < BATCH_SIZE; ++i) {
+    new (&outputs[i]) ObDatum(
+        reinterpret_cast<const char *>(&aliased_output), 0, false);
+  }
+  new (frame + eval_info_offset) sql::ObEvalInfo();
+  sql::ObBitVector &flags = *sql::to_bit_vector(frame + flags_offset);
+  flags.init(BATCH_SIZE);
+  char *frames[] = {frame};
+  sql::ObExecContext exec_ctx(allocator);
+  exec_ctx.set_frames(frames);
+  exec_ctx.set_frame_cnt(1);
+  sql::ObEvalCtx eval_ctx(exec_ctx);
+  eval_ctx.set_max_batch_size(BATCH_SIZE);
+  sql::ObExpr id_expr;
+  configure_sparse_projection_expr(
+      id_expr, make_meta(ObVarcharType, CS_TYPE_BINARY),
+      datum_bytes, SLOT_SIZE, eval_info_offset, flags_offset);
+  ObLimitParam limit_param;
+  storage::ObSparseRetrievalMergeParam param;
+  param.limit_param_ = &limit_param;
+  param.eval_ctx_ = &eval_ctx;
+  param.id_proj_expr_ = &id_expr;
+  param.max_batch_size_ = BATCH_SIZE;
+  DummySparseDaaTDimIter dummy_dim;
+  ObSEArray<storage::ObISRDaaTDimIter *, 1> dim_iters;
+  require(OB_SUCCESS == dim_iters.push_back(&dummy_dim),
+          "prepare legacy sparse DAAT dimension fixture");
+  storage::ObSRDaaTInnerProductRelevanceCollector collector;
+  require(OB_SUCCESS == collector.init(), "initialize legacy sparse DAAT collector");
+  storage::ObSRDaaTIterTestPeer iter;
+  require(OB_SUCCESS == iter.init(param, dim_iters, allocator, collector),
+          "initialize production legacy sparse DAAT iterator");
+  ObDocId sequences[] = {ObDocId(1, 9), ObDocId(2, 1)};
+  ObDatum inputs[BATCH_SIZE];
+  int64_t cached = 0;
+  for (int64_t i = 0; i < BATCH_SIZE; ++i) {
+    inputs[i].set_string(sequences[i].get_string());
+    require(OB_SUCCESS == iter.cache_one(cached, inputs[i]),
+            "cache legacy sparse DAAT result through production path");
+  }
+  inputs[0].set_null();
+  inputs[1].set_null();
+  require(cached == BATCH_SIZE && OB_SUCCESS == iter.project(BATCH_SIZE),
+          "project legacy sparse DAAT batch through production path");
+  for (int64_t i = 0; i < BATCH_SIZE; ++i) {
+    ObDatum expected;
+    expected.set_string(sequences[i].get_string());
+    require(ObDatum::binary_equal(outputs[i], expected),
+            "legacy sparse DAAT projection preserves sequence ID");
+    require(outputs[i].ptr_ == iter.buffered_id(i).ptr_,
+            "legacy sparse DAAT projection retains shallow ownership semantics");
+    require(flags.at(i), "legacy sparse DAAT projection marks each slot evaluated");
+  }
 }
 
 void compare_with_kernel(
@@ -1338,6 +1596,11 @@ int main()
 {
   oceanbase::test_doc_id_ownership();
   oceanbase::test_merge_adapter();
+  oceanbase::test_sparse_daat_native_projection(false, 2);
+  oceanbase::test_sparse_daat_native_projection(false, 16);
+  oceanbase::test_sparse_daat_native_projection(true, 2);
+  oceanbase::test_sparse_daat_native_projection(true, 16);
+  oceanbase::test_sparse_daat_legacy_projection();
   oceanbase::test_kernel_comparator();
   oceanbase::test_functional_domain_expr_alignment();
   oceanbase::test_functional_child_key_sorting();

@@ -103,7 +103,8 @@ int ObSRDaaTIterImpl::init(
     dim_iters_ = &dim_iters;
     relevance_collector_ = &relevance_collector;
     const int64_t max_batch_size = OB_MAX(iter_param_->eval_ctx_->max_batch_size_, iter_param_->max_batch_size_);
-    if (iter_param_->id_proj_expr_->datum_meta_.type_ == common::ObUInt64Type) {
+    if (iter_param_->id_proj_expr_->datum_meta_.type_ == common::ObIntType
+        || iter_param_->id_proj_expr_->datum_meta_.type_ == common::ObUInt64Type) {
       set_datum_func_ = ObISparseRetrievalMergeIter::set_datum_int;
     } else {
       set_datum_func_ = ObISparseRetrievalMergeIter::set_datum_shallow;
