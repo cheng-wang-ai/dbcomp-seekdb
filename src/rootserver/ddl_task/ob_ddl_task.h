@@ -413,6 +413,11 @@ public:
       int64_t &ret_code,
       int64_t &snapshot_version);
 
+  static int get_task_status(
+      common::ObMySQLProxy &proxy,
+      const int64_t task_id,
+      int64_t &task_status);
+
   static int get_ddl_task_record(const int64_t task_id,
       common::ObMySQLProxy &proxy,
       common::ObIAllocator &allocator,

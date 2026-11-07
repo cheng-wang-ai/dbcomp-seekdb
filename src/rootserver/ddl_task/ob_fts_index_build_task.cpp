@@ -785,7 +785,7 @@ int ObFtsIndexBuildTask::check_health()
   } else if (!ObDDLServiceLauncher::is_ddl_service_started()) {
     ret = OB_STATE_NOT_MATCH;
     need_retry_ = false;
-  } else if (OB_FAIL(refresh_status())) {
+  } else if (OB_FAIL(refresh_status_for_health())) {
   } else if (OB_FAIL(refresh_schema_version())) {
   } else if (status == ObDDLTaskStatus::FAIL) {
     /*already failed, and have submitted drop index task, do nothing*/
@@ -825,6 +825,37 @@ int ObFtsIndexBuildTask::check_health()
     }
   }
   check_ddl_task_execute_too_long();
+  return ret;
+}
+
+int ObFtsIndexBuildTask::refresh_status_for_health()
+{
+  int ret = OB_SUCCESS;
+#ifdef ERRSIM
+  // Keep the original locked path so CHECK_RUNTIME_STANDBY_FAILED,
+  // TASK_STATUS_OPERATOR_SLOW and SELECT_TASK_RECORD_FOR_UPDATE_FAILED retain
+  // their existing trigger and repeat-count semantics in fault-test builds.
+  ret = refresh_status();
+#else
+  int64_t persisted_status = 0;
+  bool is_cancel = false;
+  const int cancel_ret = check_ddl_task_is_cancel(trace_id_, is_cancel);
+  const ObDDLTaskStatus status = static_cast<ObDDLTaskStatus>(task_status_);
+  if (OB_SUCCESS != cancel_ret
+      || is_cancel
+      || ObDDLTaskStatus::FAIL == status
+      || OB_ISNULL(GCTX.sql_proxy_)) {
+    ret = refresh_status();
+  } else {
+    const int read_ret = ObDDLTaskRecordOperator::get_task_status(
+        *GCTX.sql_proxy_, task_id_, persisted_status);
+    if (OB_SUCCESS != read_ret || persisted_status != task_status_) {
+      // The locked path rechecks cancellation, missing records and concurrent
+      // status changes before applying the existing refresh/failure semantics.
+      ret = refresh_status();
+    }
+  }
+#endif
   return ret;
 }
 

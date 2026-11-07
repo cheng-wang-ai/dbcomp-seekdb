@@ -3277,6 +3277,47 @@ int ObDDLTaskRecordOperator::select_for_update(
   return ret;
 }
 
+int ObDDLTaskRecordOperator::get_task_status(
+    common::ObMySQLProxy &proxy,
+    const int64_t task_id,
+    int64_t &task_status)
+{
+  int ret = OB_SUCCESS;
+  ObSqlString sql_string;
+  task_status = 0;
+  if (OB_UNLIKELY(!proxy.is_inited() || task_id <= 0)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else {
+    SMART_VAR(ObMySQLProxy::MySQLResult, res) {
+      sqlclient::ObMySQLResult *result = nullptr;
+      if (OB_FAIL(sql_string.assign_fmt(
+              "SELECT status FROM %s WHERE task_id = %lu",
+              OB_ALL_DDL_TASK_STATUS_TNAME,
+              task_id))) {
+      } else if (OB_FAIL(proxy.read(res, sql_string.ptr()))) {
+      } else if (OB_ISNULL(result = res.get_result())) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(result->next())) {
+        if (OB_ITER_END == ret) {
+          ret = OB_ENTRY_NOT_EXIST;
+        }
+      } else {
+        EXTRACT_INT_FIELD_MYSQL(*result, "status", task_status, int64_t);
+        if (OB_SUCC(ret)) {
+          int tmp_ret = result->next();
+          if (OB_ITER_END == tmp_ret) {
+          } else if (OB_SUCCESS == tmp_ret) {
+            ret = OB_ERR_UNEXPECTED;
+          } else {
+            ret = tmp_ret;
+          }
+        }
+      }
+    }
+  }
+  return ret;
+}
+
 
 int ObDDLTaskRecordOperator::kill_inner_sql(
     common::ObMySQLProxy &proxy, 

@@ -169,6 +169,7 @@ private:
   int wait_drop_index_finish(bool &is_finish);
   int succ();
   int check_health();
+  int refresh_status_for_health();
   int check_aux_table_schemas_exist(bool &is_all_exist);
   int deep_copy_index_arg(
       common::ObIAllocator &allocator,
