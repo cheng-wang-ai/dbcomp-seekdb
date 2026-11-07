@@ -12187,8 +12187,10 @@ int ObLogPlan::prepare_text_retrieval_lookup(const ObIArray<ObRawExpr *> &lookup
     }
   }
 
-  if (OB_SUCC(ret) && table_scan->get_lookup_tr_infos().count() > 0) {
-    // has text retrieval lookup, need do rowkey->doc_id lookup
+  if (OB_SUCC(ret) && table_scan->get_lookup_tr_infos().count() > 0
+      && table_scan->is_vec_idx_scan()) {
+    // Plain functional lookups carry mapping state in each lookup tr_info. Only vector scans
+    // use the shared rowkey->doc_id state here; otherwise it belongs to the driving scan.
     const uint64_t rowkey_doc_tid = table_scan->get_lookup_tr_infos().at(0).rowkey_idx_tid_;
     // The mapping table is absent when the data-table rowkey is used as the document ID.
     table_scan->set_rowkey_doc_table_id(rowkey_doc_tid);
