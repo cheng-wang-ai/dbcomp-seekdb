@@ -187,9 +187,11 @@ int ObDASMatchIter::inner_init(ObDASIterParam &param)
     domain_id_expr_ = match_param.domain_id_expr_;
     if (OB_ISNULL(domain_id_expr_)) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (domain_id_expr_->datum_meta_.type_ == common::ObUInt64Type
+    } else if ((domain_id_expr_->datum_meta_.type_ == common::ObUInt64Type
+                || domain_id_expr_->datum_meta_.type_ == common::ObIntType)
                && FALSE_IT(set_datum_func_ = set_doc_id_int)) {
     } else if (domain_id_expr_->datum_meta_.type_ != common::ObUInt64Type
+               && domain_id_expr_->datum_meta_.type_ != common::ObIntType
                && FALSE_IT(set_datum_func_ = set_doc_id_shallow)) {
     } else if (OB_NOT_NULL(ir_match_part_score_rtdef_)) {
       const double query_boost = ir_match_part_score_rtdef_->match_boost_;

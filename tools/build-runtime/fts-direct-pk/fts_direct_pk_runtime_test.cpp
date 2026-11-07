@@ -143,6 +143,30 @@ public:
 class ObDASMatchIterTestPeer
 {
 public:
+  static int init(ObDASMatchIter &iter, ObDASMatchIterParam &param)
+  {
+    return iter.init(param);
+  }
+
+  static int cache_one(
+      ObDASMatchIter &iter,
+      int64_t &count,
+      const ObDatum &datum,
+      const double relevance)
+  {
+    return iter.cache_result(count, datum, relevance);
+  }
+
+  static int project(ObDASMatchIter &iter, const int64_t count)
+  {
+    return iter.project_results(count);
+  }
+
+  static const ObDatum &buffered_id(const ObDASMatchIter &iter, const int64_t idx)
+  {
+    return iter.buffered_domain_ids_.at(idx).get_datum();
+  }
+
   static int set_sources(ObDASMatchIter &iter,
                          ObDASTRMergeIter *first,
                          ObDASTRMergeIter *second)
@@ -488,6 +512,31 @@ void configure_sparse_projection_expr(
   expr.batch_result_ = true;
 }
 
+void configure_batch_projection_expr(
+    sql::ObExpr &expr,
+    const ObDatumMeta &meta,
+    const int64_t datum_offset,
+    const int64_t result_offset,
+    const int64_t slot_size,
+    const int64_t eval_info_offset,
+    const int64_t flags_offset)
+{
+  expr.datum_meta_ = meta;
+  expr.frame_idx_ = 0;
+  expr.datum_off_ = datum_offset;
+  expr.res_buf_off_ = result_offset;
+  expr.res_buf_len_ = slot_size;
+  expr.eval_info_off_ = eval_info_offset;
+  expr.eval_flags_off_ = flags_offset;
+  expr.batch_idx_mask_ = UINT64_MAX;
+  expr.batch_result_ = true;
+}
+
+int64_t align_to_uint64(const int64_t offset)
+{
+  return (offset + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
+}
+
 void test_sparse_daat_native_projection(const bool is_unsigned, const int64_t count)
 {
   static const int64_t MAX_BATCH_SIZE = 16;
@@ -678,6 +727,329 @@ void test_sparse_daat_legacy_projection()
     require(outputs[i].ptr_ == iter.buffered_id(i).ptr_,
             "legacy sparse DAAT projection retains shallow ownership semantics");
     require(flags.at(i), "legacy sparse DAAT projection marks each slot evaluated");
+  }
+}
+
+void test_match_native_projection(const bool is_unsigned, const int64_t count)
+{
+  static const int64_t MAX_BATCH_SIZE = 16;
+  static const int64_t ID_SLOT_SIZE = OB_DOC_ID_COLUMN_BYTE_LENGTH;
+  static const int64_t RELEVANCE_SLOT_SIZE = sizeof(double);
+  require(count == 2 || count == MAX_BATCH_SIZE, "supported match projection fixture size");
+
+  const int64_t datum_bytes = sizeof(ObDatum) * MAX_BATCH_SIZE;
+  const int64_t id_datum_offset = 0;
+  const int64_t relevance_datum_offset = id_datum_offset + datum_bytes;
+  const int64_t id_result_offset = relevance_datum_offset + datum_bytes;
+  const int64_t relevance_result_offset = id_result_offset + ID_SLOT_SIZE * MAX_BATCH_SIZE;
+  const int64_t id_eval_info_offset = relevance_result_offset
+                                      + RELEVANCE_SLOT_SIZE * MAX_BATCH_SIZE;
+  const int64_t relevance_eval_info_offset = id_eval_info_offset + sizeof(sql::ObEvalInfo);
+  const int64_t id_flags_offset = align_to_uint64(
+      relevance_eval_info_offset + sizeof(sql::ObEvalInfo));
+  const int64_t relevance_flags_offset = id_flags_offset
+      + sql::ObBitVector::memory_size(MAX_BATCH_SIZE);
+  const int64_t frame_bytes = relevance_flags_offset
+      + sql::ObBitVector::memory_size(MAX_BATCH_SIZE);
+
+  ObArenaAllocator allocator("MatchNative");
+  char *frame = static_cast<char *>(allocator.alloc(frame_bytes));
+  require(nullptr != frame, "allocate native match projection frame");
+  std::memset(frame, 0, frame_bytes);
+  int64_t aliased_id_output = -1;
+  double aliased_relevance_output = -1.0;
+  ObDatum *id_outputs = reinterpret_cast<ObDatum *>(frame + id_datum_offset);
+  ObDatum *relevance_outputs = reinterpret_cast<ObDatum *>(frame + relevance_datum_offset);
+  for (int64_t i = 0; i < MAX_BATCH_SIZE; ++i) {
+    new (&id_outputs[i]) ObDatum(
+        reinterpret_cast<const char *>(&aliased_id_output), 0, false);
+    new (&relevance_outputs[i]) ObDatum(
+        reinterpret_cast<const char *>(&aliased_relevance_output), 0, false);
+  }
+  new (frame + id_eval_info_offset) sql::ObEvalInfo();
+  new (frame + relevance_eval_info_offset) sql::ObEvalInfo();
+  sql::ObBitVector &id_flags = *sql::to_bit_vector(frame + id_flags_offset);
+  sql::ObBitVector &relevance_flags = *sql::to_bit_vector(frame + relevance_flags_offset);
+  id_flags.init(MAX_BATCH_SIZE);
+  relevance_flags.init(MAX_BATCH_SIZE);
+
+  char *frames[] = {frame};
+  AbortLobReadService abort_lob_service;
+  sql::ObExecContext exec_ctx(allocator);
+  exec_ctx.set_lob_read_service(&abort_lob_service);
+  exec_ctx.set_frames(frames);
+  exec_ctx.set_frame_cnt(1);
+  sql::ObEvalCtx eval_ctx(exec_ctx);
+  eval_ctx.set_max_batch_size(MAX_BATCH_SIZE);
+
+  const ObDatumMeta id_meta = make_meta(
+      is_unsigned ? ObUInt64Type : ObIntType, CS_TYPE_BINARY);
+  sql::ObExpr id_expr;
+  sql::ObExpr relevance_expr;
+  sql::ObExpr child_id_expr;
+  configure_batch_projection_expr(
+      id_expr, id_meta, id_datum_offset, id_result_offset, ID_SLOT_SIZE,
+      id_eval_info_offset, id_flags_offset);
+  configure_batch_projection_expr(
+      relevance_expr, make_meta(ObDoubleType, CS_TYPE_BINARY),
+      relevance_datum_offset, relevance_result_offset, RELEVANCE_SLOT_SIZE,
+      relevance_eval_info_offset, relevance_flags_offset);
+  child_id_expr.datum_meta_ = id_meta;
+
+  sql::ObDASMatchIterParam param;
+  param.eval_ctx_ = &eval_ctx;
+  param.exec_ctx_ = &exec_ctx;
+  param.domain_id_expr_ = &id_expr;
+  require(OB_SUCCESS == param.children_domain_id_exprs_.push_back(&child_id_expr)
+              && OB_SUCCESS == param.children_relevance_exprs_.push_back(&relevance_expr),
+          "build native match projection expressions");
+
+  ScopedDASIter<sql::ObDASMatchIter> match_iter_owner;
+  sql::ObDASMatchIter &match_iter = match_iter_owner.get();
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::init(match_iter, param),
+          "initialize production match iterator");
+
+  int64_t signed_values[MAX_BATCH_SIZE];
+  int64_t signed_expected[MAX_BATCH_SIZE];
+  uint64_t unsigned_values[MAX_BATCH_SIZE];
+  uint64_t unsigned_expected[MAX_BATCH_SIZE];
+  double expected_relevances[MAX_BATCH_SIZE];
+  ObDatum inputs[MAX_BATCH_SIZE];
+  int64_t cached = 0;
+  for (int64_t i = 0; i < count; ++i) {
+    if (is_unsigned) {
+      unsigned_values[i] = (i + 1 == count) ? UINT64_MAX : static_cast<uint64_t>(i);
+      unsigned_expected[i] = unsigned_values[i];
+      inputs[i] = ObDatum(
+          reinterpret_cast<const char *>(&unsigned_values[i]), 0, false);
+      inputs[i].set_uint(unsigned_values[i]);
+    } else {
+      signed_values[i] = (i + 1 == count) ? INT64_MAX : INT64_MIN + i;
+      signed_expected[i] = signed_values[i];
+      inputs[i] = ObDatum(
+          reinterpret_cast<const char *>(&signed_values[i]), 0, false);
+      inputs[i].set_int(signed_values[i]);
+    }
+    expected_relevances[i] = 10.0 + static_cast<double>(i);
+    require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::cache_one(
+                match_iter, cached, inputs[i], expected_relevances[i]),
+            "cache native match result through production path");
+  }
+  require(cached == count, "cache every native match result");
+  for (int64_t i = 0; i < count; ++i) {
+    if (is_unsigned) {
+      unsigned_values[i] = 7;
+    } else {
+      signed_values[i] = 7;
+    }
+  }
+
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::project(match_iter, count),
+          "project native match batch through production path");
+  for (int64_t i = 0; i < count; ++i) {
+    require(id_outputs[i].ptr_ == frame + id_result_offset + ID_SLOT_SIZE * i,
+            "native match output stays in its reserved slot");
+    require((is_unsigned && id_outputs[i].get_uint64() == unsigned_expected[i])
+                || (!is_unsigned && id_outputs[i].get_int() == signed_expected[i]),
+            "native match projection preserves exact ID bits");
+    require(relevance_outputs[i].ptr_
+                == frame + relevance_result_offset + RELEVANCE_SLOT_SIZE * i
+                && relevance_outputs[i].get_double() == expected_relevances[i],
+            "native match projection preserves relevance in its reserved slot");
+    require(id_flags.at(i) && relevance_flags.at(i),
+            "native match projection marks both output slots evaluated");
+  }
+  require(id_expr.get_eval_info(eval_ctx).projected_
+              && relevance_expr.get_eval_info(eval_ctx).projected_,
+          "native match projection marks expressions projected");
+  require(-1 == aliased_id_output && -1.0 == aliased_relevance_output,
+          "native match projection does not write through stale aliases");
+
+  int64_t replacement_count = 0;
+  int64_t signed_replacement = 11;
+  uint64_t unsigned_replacement = 11;
+  ObDatum replacement(
+      reinterpret_cast<const char *>(is_unsigned
+          ? static_cast<const void *>(&unsigned_replacement)
+          : static_cast<const void *>(&signed_replacement)),
+      0, false);
+  if (is_unsigned) {
+    replacement.set_uint(unsigned_replacement);
+  } else {
+    replacement.set_int(signed_replacement);
+  }
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::cache_one(
+              match_iter, replacement_count, replacement, 99.0)
+              && replacement_count == 1,
+          "reuse native match cache slot zero");
+  for (int64_t i = 0; i < count; ++i) {
+    require((is_unsigned && id_outputs[i].get_uint64() == unsigned_expected[i])
+                || (!is_unsigned && id_outputs[i].get_int() == signed_expected[i]),
+            "projected native match IDs survive cache-slot reuse");
+  }
+  if (is_unsigned) {
+    unsigned_replacement = 13;
+  } else {
+    signed_replacement = 13;
+  }
+  require((is_unsigned
+               && sql::ObDASMatchIterTestPeer::buffered_id(match_iter, 0).get_uint64() == 11)
+              || (!is_unsigned
+                  && sql::ObDASMatchIterTestPeer::buffered_id(match_iter, 0).get_int() == 11),
+          "native match cache owns next-round source data");
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::project(match_iter, replacement_count),
+          "project next native match round");
+  require(id_outputs[0].ptr_ == frame + id_result_offset
+              && ((is_unsigned && id_outputs[0].get_uint64() == 11)
+                  || (!is_unsigned && id_outputs[0].get_int() == 11))
+              && relevance_outputs[0].get_double() == 99.0,
+          "next native match round preserves cached ID and relevance");
+
+  eval_ctx.set_max_batch_size(0);
+  id_expr.batch_idx_mask_ = 0;
+  id_expr.batch_result_ = false;
+  relevance_expr.batch_idx_mask_ = 0;
+  relevance_expr.batch_result_ = false;
+  if (is_unsigned) {
+    replacement.set_uint(UINT64_MAX);
+  } else {
+    replacement.set_int(INT64_MIN);
+  }
+  replacement_count = 0;
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::cache_one(
+              match_iter, replacement_count, replacement, 123.5)
+              && replacement_count == 1,
+          "cache scalar native match boundary ID and relevance");
+  id_outputs[0].ptr_ = reinterpret_cast<const char *>(&aliased_id_output);
+  relevance_outputs[0].ptr_ = reinterpret_cast<const char *>(&aliased_relevance_output);
+  require(!eval_ctx.is_vectorized()
+              && OB_SUCCESS == sql::ObDASMatchIterTestPeer::project(match_iter, 1),
+          "project native match through the scalar branch");
+  require(id_outputs[0].ptr_ == frame + id_result_offset
+              && relevance_outputs[0].ptr_ == frame + relevance_result_offset
+              && ((is_unsigned && id_outputs[0].get_uint64() == UINT64_MAX)
+                  || (!is_unsigned && id_outputs[0].get_int() == INT64_MIN))
+              && relevance_outputs[0].get_double() == 123.5
+              && -1 == aliased_id_output && -1.0 == aliased_relevance_output,
+          "scalar native match owns reserved output slots and exact boundary values");
+  if (is_unsigned) {
+    replacement.set_uint(17);
+  } else {
+    replacement.set_int(17);
+  }
+  replacement_count = 0;
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::cache_one(
+              match_iter, replacement_count, replacement, 456.5)
+              && replacement_count == 1,
+          "overwrite scalar native match source cache");
+  require(((is_unsigned && id_outputs[0].get_uint64() == UINT64_MAX)
+               || (!is_unsigned && id_outputs[0].get_int() == INT64_MIN))
+              && relevance_outputs[0].get_double() == 123.5,
+          "scalar native match output survives source and cache rewrites");
+}
+
+void test_match_legacy_projection()
+{
+  static const int64_t BATCH_SIZE = 2;
+  static const int64_t ID_SLOT_SIZE = OB_DOC_ID_COLUMN_BYTE_LENGTH;
+  static const int64_t RELEVANCE_SLOT_SIZE = sizeof(double);
+  const int64_t datum_bytes = sizeof(ObDatum) * BATCH_SIZE;
+  const int64_t id_datum_offset = 0;
+  const int64_t relevance_datum_offset = id_datum_offset + datum_bytes;
+  const int64_t id_result_offset = relevance_datum_offset + datum_bytes;
+  const int64_t relevance_result_offset = id_result_offset + ID_SLOT_SIZE * BATCH_SIZE;
+  const int64_t id_eval_info_offset = relevance_result_offset
+                                      + RELEVANCE_SLOT_SIZE * BATCH_SIZE;
+  const int64_t relevance_eval_info_offset = id_eval_info_offset + sizeof(sql::ObEvalInfo);
+  const int64_t id_flags_offset = align_to_uint64(
+      relevance_eval_info_offset + sizeof(sql::ObEvalInfo));
+  const int64_t relevance_flags_offset = id_flags_offset
+      + sql::ObBitVector::memory_size(BATCH_SIZE);
+  const int64_t frame_bytes = relevance_flags_offset
+      + sql::ObBitVector::memory_size(BATCH_SIZE);
+
+  ObArenaAllocator allocator("MatchLegacy");
+  char *frame = static_cast<char *>(allocator.alloc(frame_bytes));
+  require(nullptr != frame, "allocate legacy match projection frame");
+  std::memset(frame, 0, frame_bytes);
+  int64_t aliased_id_output = -1;
+  double aliased_relevance_output = -1.0;
+  ObDatum *id_outputs = reinterpret_cast<ObDatum *>(frame + id_datum_offset);
+  ObDatum *relevance_outputs = reinterpret_cast<ObDatum *>(frame + relevance_datum_offset);
+  for (int64_t i = 0; i < BATCH_SIZE; ++i) {
+    new (&id_outputs[i]) ObDatum(
+        reinterpret_cast<const char *>(&aliased_id_output), 0, false);
+    new (&relevance_outputs[i]) ObDatum(
+        reinterpret_cast<const char *>(&aliased_relevance_output), 0, false);
+  }
+  new (frame + id_eval_info_offset) sql::ObEvalInfo();
+  new (frame + relevance_eval_info_offset) sql::ObEvalInfo();
+  sql::ObBitVector &id_flags = *sql::to_bit_vector(frame + id_flags_offset);
+  sql::ObBitVector &relevance_flags = *sql::to_bit_vector(frame + relevance_flags_offset);
+  id_flags.init(BATCH_SIZE);
+  relevance_flags.init(BATCH_SIZE);
+
+  char *frames[] = {frame};
+  AbortLobReadService abort_lob_service;
+  sql::ObExecContext exec_ctx(allocator);
+  exec_ctx.set_lob_read_service(&abort_lob_service);
+  exec_ctx.set_frames(frames);
+  exec_ctx.set_frame_cnt(1);
+  sql::ObEvalCtx eval_ctx(exec_ctx);
+  eval_ctx.set_max_batch_size(BATCH_SIZE);
+
+  sql::ObExpr id_expr;
+  sql::ObExpr relevance_expr;
+  sql::ObExpr child_id_expr;
+  const ObDatumMeta id_meta = make_meta(ObVarcharType, CS_TYPE_BINARY);
+  configure_batch_projection_expr(
+      id_expr, id_meta, id_datum_offset, id_result_offset, ID_SLOT_SIZE,
+      id_eval_info_offset, id_flags_offset);
+  configure_batch_projection_expr(
+      relevance_expr, make_meta(ObDoubleType, CS_TYPE_BINARY),
+      relevance_datum_offset, relevance_result_offset, RELEVANCE_SLOT_SIZE,
+      relevance_eval_info_offset, relevance_flags_offset);
+  child_id_expr.datum_meta_ = id_meta;
+
+  sql::ObDASMatchIterParam param;
+  param.eval_ctx_ = &eval_ctx;
+  param.exec_ctx_ = &exec_ctx;
+  param.domain_id_expr_ = &id_expr;
+  require(OB_SUCCESS == param.children_domain_id_exprs_.push_back(&child_id_expr)
+              && OB_SUCCESS == param.children_relevance_exprs_.push_back(&relevance_expr),
+          "build legacy match projection expressions");
+
+  ScopedDASIter<sql::ObDASMatchIter> match_iter_owner;
+  sql::ObDASMatchIter &match_iter = match_iter_owner.get();
+  require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::init(match_iter, param),
+          "initialize production legacy match iterator");
+
+  ObDocId sequences[] = {ObDocId(1, 9), ObDocId(2, 1)};
+  ObDatum inputs[BATCH_SIZE];
+  int64_t cached = 0;
+  for (int64_t i = 0; i < BATCH_SIZE; ++i) {
+    inputs[i].set_string(sequences[i].get_string());
+    require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::cache_one(
+                match_iter, cached, inputs[i], 20.0 + static_cast<double>(i)),
+            "cache legacy match result through production path");
+  }
+  inputs[0].set_null();
+  inputs[1].set_null();
+  require(cached == BATCH_SIZE
+              && OB_SUCCESS == sql::ObDASMatchIterTestPeer::project(match_iter, cached),
+          "project legacy match batch through production path");
+  for (int64_t i = 0; i < BATCH_SIZE; ++i) {
+    ObDatum expected;
+    expected.set_string(sequences[i].get_string());
+    require(ObDatum::binary_equal(id_outputs[i], expected),
+            "legacy match projection preserves sixteen-byte sequence ID");
+    require(id_outputs[i].ptr_
+                == sql::ObDASMatchIterTestPeer::buffered_id(match_iter, i).ptr_,
+            "legacy match projection retains shallow ownership semantics");
+    require(relevance_outputs[i].get_double() == 20.0 + static_cast<double>(i),
+            "legacy match projection preserves relevance");
+    require(id_flags.at(i) && relevance_flags.at(i),
+            "legacy match projection marks both output slots evaluated");
   }
 }
 
@@ -1601,6 +1973,11 @@ int main()
   oceanbase::test_sparse_daat_native_projection(true, 2);
   oceanbase::test_sparse_daat_native_projection(true, 16);
   oceanbase::test_sparse_daat_legacy_projection();
+  oceanbase::test_match_native_projection(false, 2);
+  oceanbase::test_match_native_projection(false, 16);
+  oceanbase::test_match_native_projection(true, 2);
+  oceanbase::test_match_native_projection(true, 16);
+  oceanbase::test_match_legacy_projection();
   oceanbase::test_kernel_comparator();
   oceanbase::test_functional_domain_expr_alignment();
   oceanbase::test_functional_child_key_sorting();
