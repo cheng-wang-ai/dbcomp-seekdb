@@ -478,7 +478,7 @@ void test_merge_batch_projection_aliases()
                                 + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
   const int64_t frame_bytes = flags_offset
                               + sql::ObBitVector::memory_size(MAX_BATCH_SIZE);
-  ObArenaAllocator allocator("MergeBatchProjection");
+  ObArenaAllocator allocator("MergeBatchProj");
   char *frame = static_cast<char *>(allocator.alloc(frame_bytes));
   require(nullptr != frame, "allocate merge projection frame");
   char *frames[] = {frame};
