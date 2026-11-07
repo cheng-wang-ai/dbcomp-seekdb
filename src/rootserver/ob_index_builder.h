@@ -65,7 +65,8 @@ public:
   // if not all index table updated return OB_EAGAIN.
   int do_create_index(
       const obcall::ObCreateIndexArg &arg,
-      obcall::ObAlterTableRes &res);
+      obcall::ObAlterTableRes &res,
+      const bool standalone_create_index_provenance);
   int do_create_global_index(
       share::schema::ObSchemaGetterGuard &schema_guard,
       const obcall::ObCreateIndexArg &arg,
@@ -75,7 +76,8 @@ public:
       share::schema::ObSchemaGetterGuard &schema_guard,
       const obcall::ObCreateIndexArg &arg,
       const share::schema::ObTableSchema &table_schema,
-      obcall::ObAlterTableRes &res);
+      obcall::ObAlterTableRes &res,
+      const bool standalone_fts_provenance);
   int generate_schema(const obcall::ObCreateIndexArg &arg,
                       share::schema::ObTableSchema &data_schema,
                       const bool global_index_without_column_info,
@@ -201,6 +203,12 @@ private:
                                     obcall::ObAlterTableRes &res);
 
 private:
+  static bool is_standalone_fts_create_arg_(const obcall::ObCreateIndexArg &arg);
+  static int validate_standalone_fts_generated_schema_(
+      const share::schema::ObTableSchema &data_schema,
+      const share::schema::ObTableSchema &index_schema,
+      const common::ObDocIDType selected_doc_id_type,
+      const uint64_t selected_source_col_id);
   ObDDLService &ddl_service_;
 private:
   DISALLOW_COPY_AND_ASSIGN(ObIndexBuilder);
