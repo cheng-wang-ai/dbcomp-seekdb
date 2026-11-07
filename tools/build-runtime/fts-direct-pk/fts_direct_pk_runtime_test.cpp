@@ -15,6 +15,7 @@
  */
 
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,7 @@
 #include "sql/das/iter/ob_das_iter_utils.h"
 #include "sql/das/iter/ob_das_scan_iter.h"
 #include "sql/das/iter/sparse_retrieval/ob_das_match_iter.h"
+#include "sql/das/iter/sparse_retrieval/ob_das_text_retrieval_engine.h"
 #include "sql/das/iter/ob_das_text_retrieval_merge_iter.h"
 #include "storage/fts/ob_fts_doc_word_iterator.h"
 #include "storage/retrieval/ob_sparse_daat_iter.h"
@@ -535,6 +537,314 @@ void configure_batch_projection_expr(
 int64_t align_to_uint64(const int64_t offset)
 {
   return (offset + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
+}
+
+// Posting rows/statistics are fixture inputs. Merge, weighted upper-bound
+// computation, the typed DAS getter and Match MINMAX normalization are production
+// code. This does not exercise SQL factory binding through SORT/AUX wrappers.
+class MinMaxPostingDim final : public storage::ObISRDaaTDimIter
+{
+public:
+  MinMaxPostingDim() : max_score_calls_(0), row_(-1), upper_bound_(0) {}
+  void init(const bool is_unsigned, const double first_score,
+            const double second_score, const double upper_bound)
+  {
+    values_[0] = is_unsigned ? 0 : static_cast<uint64_t>(INT64_MIN);
+    values_[1] = is_unsigned ? UINT64_MAX : static_cast<uint64_t>(INT64_MAX);
+    for (int64_t i = 0; i < 2; ++i) {
+      ids_[i] = ObDatum(reinterpret_cast<const char *>(&values_[i]), sizeof(uint64_t), false);
+    }
+    scores_[0] = first_score;
+    scores_[1] = second_score;
+    upper_bound_ = upper_bound;
+  }
+  int get_next_row() override { return ++row_ < 2 ? OB_SUCCESS : OB_ITER_END; }
+  int get_curr_score(double &score) const override
+  {
+    if (row_ < 0 || row_ >= 2) { return OB_ERR_UNEXPECTED; }
+    score = scores_[row_];
+    return OB_SUCCESS;
+  }
+  int get_curr_id(const ObDatum *&datum) const override
+  {
+    if (row_ < 0 || row_ >= 2) { return OB_ERR_UNEXPECTED; }
+    datum = &ids_[row_];
+    return OB_SUCCESS;
+  }
+  int get_dim_max_score(double &score) override
+  {
+    ++max_score_calls_;
+    score = upper_bound_;
+    return OB_SUCCESS;
+  }
+  int64_t max_score_calls_;
+private:
+  int64_t row_;
+  uint64_t values_[2];
+  ObDatum ids_[2];
+  double scores_[2];
+  double upper_bound_;
+};
+
+class MinMaxDaaTIter final : public storage::ObSRDaaTIterImpl
+{
+public:
+  ~MinMaxDaaTIter() override { reset(); }
+protected:
+  // The fixture already supplies posting scores and their upper bounds, so no
+  // storage BM25-statistics scan is needed before the production merge loop.
+  int pre_process() override { return OB_SUCCESS; }
+};
+
+struct MinMaxSource
+{
+  explicit MinMaxSource(ObIAllocator &allocator) : ctdef_(allocator), getter_calls_(0) {}
+  sql::ObDASIRScanCtDef ctdef_;
+  sql::ObDASIRScanRtDef rtdef_;
+  ObLimitParam limit_;
+  ObSEArray<double, 2> weights_;
+  MinMaxPostingDim dimensions_[2];
+  ObSEArray<storage::ObISRDaaTDimIter *, 2> dimension_ptrs_;
+  storage::ObSparseRetrievalMergeParam param_;
+  storage::ObSRDaaTInnerProductRelevanceCollector collector_;
+  MinMaxDaaTIter iter_;
+  int64_t getter_calls_;
+};
+
+MinMaxSource *minmax_sources[2] = {nullptr, nullptr};
+
+class MinMaxEngine final : public sql::ObIDASTextRetrievalEngine
+{
+public:
+  MinMaxEngine() : source_(nullptr) {}
+  int init(sql::ObDASTRMergeIterParam &param) override
+  {
+    for (int64_t i = 0; i < 2; ++i) {
+      if (nullptr != minmax_sources[i] && &minmax_sources[i]->ctdef_ == param.ir_ctdef_) {
+        source_ = minmax_sources[i];
+      }
+    }
+    return nullptr != source_ ? OB_SUCCESS : OB_ERR_UNEXPECTED;
+  }
+  int bind_source_tree(sql::ObDASIter **, const uint32_t count) override
+  { return count == 0 ? OB_SUCCESS : OB_ERR_UNEXPECTED; }
+  int set_related_tablet_ids(const sql::ObDASFTSTabletID &) override { return OB_NOT_SUPPORTED; }
+  int do_table_scan() override { return nullptr != source_ ? OB_SUCCESS : OB_NOT_INIT; }
+  int reuse() override { return OB_NOT_SUPPORTED; }
+  int rescan() override { return OB_NOT_SUPPORTED; }
+  int get_next_row() override { return source_->iter_.get_next_row(); }
+  int get_next_rows(int64_t &count, const int64_t capacity) override
+  { return source_->iter_.get_next_rows(capacity, count); }
+  int set_lookup_keys(const ObIArray<std::pair<sql::ObDocIdExt, int>> &, const int64_t) override
+  { return OB_NOT_SUPPORTED; }
+  bool is_taat_mode() const override { return false; }
+  int get_query_max_score(double &score) override
+  {
+    ++source_->getter_calls_;
+    return source_->iter_.get_query_max_score(score);
+  }
+  void destroy() override { this->~MinMaxEngine(); }
+private:
+  MinMaxSource *source_;
+};
+
+int create_minmax_engine(ObIAllocator &allocator, sql::ObIDASTextRetrievalEngine *&engine)
+{
+  engine = OB_NEWx(MinMaxEngine, &allocator);
+  return nullptr != engine ? OB_SUCCESS : OB_ALLOCATE_MEMORY_FAILED;
+}
+
+int reject_minmax_query_builder(const sql::ObDASIRScanCtDef *, sql::ObDASIRScanRtDef *,
+    ObIAllocator &, ObArray<ObString> &, ObArray<double> &, sql::ObFtsEvalNode *&, bool &)
+{
+  // Factory/query construction is intentionally outside this kernel fixture.
+  return OB_NOT_SUPPORTED;
+}
+
+struct MinMaxProviderRegistration
+{
+  MinMaxProviderRegistration()
+    : ret_(sql::install_das_text_retrieval_engine_factory(
+          create_minmax_engine, reject_minmax_query_builder))
+  {}
+  int ret_;
+};
+
+// The executable owns its test composition. Install it before the linked
+// observer's default registration; the provider intentionally cannot be replaced.
+MinMaxProviderRegistration minmax_registration __attribute__((init_priority(101)));
+
+void test_match_minmax_getter(const bool is_unsigned, const bool batch, const int64_t child_count)
+{
+  const int64_t slots = 2;
+  const int64_t datum_bytes = sizeof(ObDatum) * slots;
+  const int64_t eval_offset = datum_bytes + sizeof(uint64_t) * slots;
+  const int64_t flags_offset = align_to_uint64(eval_offset + sizeof(sql::ObEvalInfo));
+  const int64_t expr_bytes = align_to_uint64(flags_offset + sql::ObBitVector::memory_size(slots));
+  ObArenaAllocator allocator("MatchMinMax");
+  char *frame = static_cast<char *>(allocator.alloc(expr_bytes * 6));
+  require(nullptr != frame, "allocate MINMAX expression frames");
+  std::memset(frame, 0, expr_bytes * 6);
+  sql::ObExpr exprs[6];
+  for (int64_t i = 0; i < 6; ++i) {
+    const int64_t offset = i * expr_bytes;
+    configure_batch_projection_expr(exprs[i],
+        make_meta(i % 2 == 0 ? (is_unsigned ? ObUInt64Type : ObIntType) : ObDoubleType,
+                  CS_TYPE_BINARY),
+        offset, offset + datum_bytes, sizeof(uint64_t),
+        offset + eval_offset, offset + flags_offset);
+    exprs[i].batch_result_ = batch;
+    exprs[i].batch_idx_mask_ = batch ? UINT64_MAX : 0;
+    for (int64_t j = 0; j < slots; ++j) {
+      new (frame + offset + j * sizeof(ObDatum)) ObDatum(
+          frame + offset + datum_bytes + j * sizeof(uint64_t), 0, false);
+    }
+    new (frame + offset + eval_offset) sql::ObEvalInfo();
+    sql::to_bit_vector(frame + offset + flags_offset)->init(slots);
+  }
+  char *frames[] = {frame};
+  AbortLobReadService lob_service;
+  sql::ObExecContext exec_ctx(allocator);
+  exec_ctx.set_lob_read_service(&lob_service);
+  exec_ctx.set_frames(frames);
+  exec_ctx.set_frame_cnt(1);
+  sql::ObEvalCtx eval_ctx(exec_ctx);
+  eval_ctx.set_max_batch_size(batch ? slots : 0);
+  sql::ObEvalCtx::BatchInfoScopeGuard batch_info(eval_ctx);
+  batch_info.set_batch_size(batch ? slots : 1);
+
+  MinMaxSource first(allocator);
+  MinMaxSource second(allocator);
+  MinMaxSource *sources[] = {&first, &second};
+  ScopedDASIter<sql::ObDASTRMergeIter> first_owner;
+  ScopedDASIter<sql::ObDASTRMergeIter> second_owner;
+  sql::ObDASTRMergeIter *typed_sources[] = {&first_owner.get(), &second_owner.get()};
+  for (int64_t i = 0; i < child_count; ++i) {
+    MinMaxSource &source = *sources[i];
+    source.dimensions_[0].init(is_unsigned, 1.0, i == 0 ? 2.0 : 0.5, i == 0 ? 4.0 : 5.0);
+    source.dimensions_[1].init(is_unsigned, i == 0 ? 2.0 : 1.0, i == 0 ? 1.0 : 2.0,
+                               i == 0 ? 8.0 : 7.0);
+    require(OB_SUCCESS == source.weights_.push_back(i == 0 ? 2.0 : 1.0)
+                && OB_SUCCESS == source.weights_.push_back(i == 0 ? 3.0 : 2.0)
+                && OB_SUCCESS == source.dimension_ptrs_.push_back(&source.dimensions_[0])
+                && OB_SUCCESS == source.dimension_ptrs_.push_back(&source.dimensions_[1])
+                && OB_SUCCESS == source.collector_.init(),
+            "initialize MINMAX posting dimensions and weights");
+    source.param_.dim_weights_ = &source.weights_;
+    source.param_.limit_param_ = &source.limit_;
+    source.param_.eval_ctx_ = &eval_ctx;
+    source.param_.id_proj_expr_ = &exprs[2 * i];
+    source.param_.relevance_proj_expr_ = &exprs[2 * i + 1];
+    source.param_.field_boost_ = i == 0 ? 2.0 : 3.0;
+    source.param_.max_batch_size_ = batch ? slots : 1;
+    require(OB_SUCCESS == source.iter_.init(source.param_, source.dimension_ptrs_,
+                                           allocator, source.collector_),
+            "initialize production MINMAX DAAT merge");
+    minmax_sources[i] = &source;
+    sql::ObDASTRMergeIterParam source_param;
+    source_param.eval_ctx_ = &eval_ctx;
+    source_param.exec_ctx_ = &exec_ctx;
+    source_param.max_size_ = batch ? slots : 1;
+    source_param.max_batch_size_ = batch ? slots : 1;
+    source_param.ir_ctdef_ = &source.ctdef_;
+    source_param.ir_rtdef_ = &source.rtdef_;
+    require(OB_SUCCESS == typed_sources[i]->init(source_param), "initialize typed MINMAX source");
+    double upper_bound = 0;
+    require(OB_SUCCESS == typed_sources[i]->get_query_max_score(upper_bound)
+                && upper_bound == (i == 0 ? 64.0 : 57.0)
+                && source.getter_calls_ == 1
+                && source.dimensions_[0].max_score_calls_ == 1
+                && source.dimensions_[1].max_score_calls_ == 1,
+            "typed getter uses weighted posting upper bounds, not observed maximum score");
+  }
+
+  sql::ObExpr &output_id = exprs[child_count == 1 ? 0 : 4];
+  sql::ObExpr &output_score = exprs[child_count == 1 ? 1 : 5];
+  sql::ObDASIREsMatchCtDef match_ctdef(allocator);
+  sql::ObDASIREsMatchRtDef match_rtdef;
+  match_ctdef.inv_scan_domain_id_col_ = &output_id;
+  match_ctdef.relevance_proj_col_ = &output_score;
+  match_rtdef.match_boost_ = 1.0;
+  match_rtdef.match_fields_type_ = sql::ObMatchFiledsType::MATCH_BEST_FIELDS;
+  match_rtdef.score_norm_function_ = sql::ObMatchScoreNorm::SCORE_NORM_MIN_MAX;
+  sql::ObDASMatchIterParam match_param;
+  match_param.eval_ctx_ = &eval_ctx;
+  match_param.exec_ctx_ = &exec_ctx;
+  match_param.max_size_ = batch ? slots : 1;
+  match_param.domain_id_expr_ = &output_id;
+  match_param.ir_match_part_score_ctdef_ = &match_ctdef;
+  match_param.ir_match_part_score_rtdef_ = &match_rtdef;
+  sql::ObDASIter *children[] = {typed_sources[0], typed_sources[1]};
+  for (int64_t i = 0; i < child_count; ++i) {
+    require(OB_SUCCESS == match_param.children_domain_id_exprs_.push_back(&exprs[2 * i])
+                && OB_SUCCESS == match_param.children_relevance_exprs_.push_back(&exprs[2 * i + 1])
+                && OB_SUCCESS == match_param.max_score_sources_.push_back(typed_sources[i]),
+            "bind real typed MINMAX getters to Match children");
+  }
+  ScopedDASIter<sql::ObDASMatchIter> match_owner;
+  sql::ObDASMatchIter &match = match_owner.get();
+  require(OB_SUCCESS == match.init(match_param), "initialize production MINMAX Match");
+  match.get_children() = children;
+  match.set_children_cnt(child_count);
+  require(OB_SUCCESS == match.do_table_scan(), "open typed MINMAX sources");
+
+  // A scores are 16,14; B scores are 9,13.5. BEST_FIELDS selects A on both
+  // rows, but the multi-field denominator must still include B's bound: 121.
+  const double denominator = child_count == 1 ? 64.0 : 121.0;
+  int64_t seen = 0;
+  while (seen < slots) {
+    int64_t count = 1;
+    const int ret = batch ? match.get_next_rows(count, slots) : match.get_next_row();
+    require((OB_SUCCESS == ret || (batch && OB_ITER_END == ret))
+                && count > 0 && seen + count <= slots && (!batch || count == slots),
+            "execute production MINMAX scalar or batch merge");
+    for (int64_t j = 0; j < count; ++j) {
+      const ObDatum &id = output_id.locate_batch_datums(eval_ctx)[j];
+      const ObDatum &score = output_score.locate_batch_datums(eval_ctx)[j];
+      const int64_t row = seen + j;
+      require(!id.is_null() && id.len_ == sizeof(uint64_t)
+                  && (is_unsigned ? id.get_uint() == (row == 0 ? 0 : UINT64_MAX)
+                                  : id.get_int() == (row == 0 ? INT64_MIN : INT64_MAX)),
+              "MINMAX preserves signed or unsigned boundary ID order");
+      require(!score.is_null() && score.len_ == sizeof(double)
+                  && std::isfinite(score.get_double())
+                  && std::abs(score.get_double() - (row == 0 ? 16.0 : 14.0) / denominator) < 1e-12,
+              "MINMAX score uses the known weighted getter denominator for each PK");
+    }
+    seen += count;
+  }
+  const int64_t expected_getter_calls = 1 + (child_count == 1 && !batch ? slots : 1);
+  for (int64_t i = 0; i < child_count; ++i) {
+    require(sources[i]->getter_calls_ == expected_getter_calls
+                && sources[i]->dimensions_[0].max_score_calls_ == expected_getter_calls
+                && sources[i]->dimensions_[1].max_score_calls_ == expected_getter_calls,
+            "Match actually invokes each production upper-bound getter");
+  }
+  int64_t count = 0;
+  require(OB_ITER_END == (batch ? match.get_next_rows(count, slots) : match.get_next_row())
+              && count == 0,
+          "MINMAX source exhausts without extra IDs");
+  // Each typed source has its own owner; Match only borrows the children array.
+  match.set_children_cnt(0);
+  match.get_children() = nullptr;
+  minmax_sources[0] = nullptr;
+  minmax_sources[1] = nullptr;
+}
+
+void test_match_minmax_getter_matrix()
+{
+  // This fixture cannot stand in for production query building or AUX lookup.
+  require(OB_SUCCESS == minmax_registration.ret_
+              && OB_SUCCESS == sql::install_das_text_retrieval_engine_factory(
+              create_minmax_engine, reject_minmax_query_builder),
+          "install explicit MINMAX kernel provider");
+  for (int64_t type = 0; type < 2; ++type) {
+    for (int64_t batch = 0; batch < 2; ++batch) {
+      for (int64_t children = 1; children <= 2; ++children) {
+        test_match_minmax_getter(type != 0, batch != 0, children);
+      }
+    }
+  }
 }
 
 void test_sparse_daat_native_projection(const bool is_unsigned, const int64_t count)
@@ -1988,6 +2298,7 @@ int main()
   oceanbase::test_match_score_canonical_domain_projection();
   oceanbase::test_doc_word_classifier();
   oceanbase::test_doc_word_ranges();
+  oceanbase::test_match_minmax_getter_matrix();
   std::puts("fts_direct_pk_runtime_test: PASS");
   return 0;
 }
