@@ -1276,11 +1276,8 @@ int ObDASIterUtils::create_match_iter_tree(ObTableScanParam &scan_param,
     }
     case ObDASOpType::DAS_OP_IR_AUX_LOOKUP: {
       aux_lookup_ctdef = static_cast<const ObDASIRAuxLookupCtDef *>(table_lookup_ctdef->get_rowkey_scan_ctdef());
-      // below cases need keep order when look up the table
-      // case: Taat or need sort by relevance
-      if (DAS_OP_SORT == aux_lookup_ctdef->get_doc_id_scan_ctdef()->op_type_) {
-        doc_id_lookup_keep_order = true;
-      }
+      // Cached scores are restored by ordinal, so DOC_ID lookup must preserve input order.
+      doc_id_lookup_keep_order = true;
       main_lookup_keep_order = true;
       if (OB_FAIL(create_domain_lookup_sub_tree(
           scan_param,
