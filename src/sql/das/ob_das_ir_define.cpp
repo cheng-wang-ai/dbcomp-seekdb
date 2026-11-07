@@ -287,14 +287,24 @@ int ObDocIdExt::from_obj(const ObObj &obj)
 int ObDocIdExt::from_datum(const ObDatum &datum)
 {
   int ret = common::OB_SUCCESS;
-  ObDocIdExt candidate;
-  int64_t dummy_pos = 0;
   if (OB_UNLIKELY(!datum.is_null() && datum.len_ > 0 && OB_ISNULL(datum.ptr_))) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(candidate.datum_.deep_copy(
-                 datum, candidate.buf_, OB_DOC_ID_EXT_SIZE, dummy_pos))) {
+  } else if (!datum.is_null() && sizeof(uint64_t) == datum.len_) {
+    // Capture before writing so self-references and overlapping payloads work.
+    uint64_t payload = 0;
+    MEMCPY(&payload, datum.ptr_, sizeof(payload));
+    datum_ = datum;
+    datum_.ptr_ = buf_;
+    MEMSET(buf_, 0, OB_DOC_ID_EXT_SIZE);
+    MEMCPY(buf_, &payload, sizeof(payload));
   } else {
-    *this = candidate;
+    ObDocIdExt candidate;
+    int64_t dummy_pos = 0;
+    if (OB_FAIL(candidate.datum_.deep_copy(
+                   datum, candidate.buf_, OB_DOC_ID_EXT_SIZE, dummy_pos))) {
+    } else {
+      *this = candidate;
+    }
   }
   return ret;
 }
