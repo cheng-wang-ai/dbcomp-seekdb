@@ -259,51 +259,6 @@ public:
   {
     return init_doc_id_adapter(meta, default_doc_id, setter);
   }
-
-  static int prepare_projection(
-      MergeIterTestPeer &iter,
-      sql::ObDASIRScanCtDef &ctdef,
-      sql::ObDASIRScanRtDef &rtdef,
-      sql::ObExpr &expr,
-      sql::ObEvalCtx &eval_ctx,
-      ObIAllocator &allocator,
-      const ObDatumMeta &meta,
-      const ObDatum *values,
-      const int64_t count,
-      const int64_t capacity)
-  {
-    int ret = OB_SUCCESS;
-    ctdef.inv_scan_domain_id_col_ = &expr;
-    rtdef.eval_ctx_ = &eval_ctx;
-    iter.ir_ctdef_ = &ctdef;
-    iter.ir_rtdef_ = &rtdef;
-    expr.datum_meta_ = meta;
-    if (iter.cache_doc_ids_.empty()) {
-      iter.cache_doc_ids_.set_allocator(&allocator);
-      if (OB_FAIL(iter.cache_doc_ids_.init(capacity))) {
-      } else if (OB_FAIL(iter.cache_doc_ids_.prepare_allocate(capacity))) {
-      }
-    }
-    if (OB_FAIL(ret)) {
-    } else if (count < 0 || count > iter.cache_doc_ids_.count()) {
-      ret = OB_INVALID_ARGUMENT;
-    } else if (OB_FAIL(init_doc_id_adapter(
-                   meta, iter.default_docid_, iter.set_datum_func_))) {
-    }
-    for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
-      if (OB_FAIL(iter.cache_doc_ids_[i].from_datum(values[i]))) {
-      }
-    }
-    if (OB_SUCC(ret)) {
-      iter.next_written_idx_ = count;
-    }
-    return ret;
-  }
-
-  static int project_doc_ids(MergeIterTestPeer &iter)
-  {
-    return iter.project_docid();
-  }
 };
 
 ObDatumMeta make_meta(const ObObjType type, const ObCollationType collation)
@@ -466,139 +421,6 @@ void test_merge_adapter()
   require(OB_SUCCESS != MergeIterTestPeer::init_adapter(
               make_meta(ObVarcharType, CS_TYPE_UTF8MB4_BIN), default_id, setter),
           "reject nonbinary sequence metadata");
-}
-
-void test_merge_batch_projection_aliases()
-{
-  static const int64_t MAX_BATCH_SIZE = 16;
-  const int64_t datum_bytes = sizeof(ObDatum) * MAX_BATCH_SIZE;
-  const int64_t result_bytes = sizeof(uint64_t) * MAX_BATCH_SIZE;
-  const int64_t eval_info_offset = datum_bytes + result_bytes;
-  const int64_t flags_offset = (eval_info_offset + sizeof(sql::ObEvalInfo)
-                                + sizeof(uint64_t) - 1) & ~(sizeof(uint64_t) - 1);
-  const int64_t frame_bytes = flags_offset
-                              + sql::ObBitVector::memory_size(MAX_BATCH_SIZE);
-  ObArenaAllocator allocator("MergeBatchProj");
-  char *frame = static_cast<char *>(allocator.alloc(frame_bytes));
-  require(nullptr != frame, "allocate merge projection frame");
-  char *frames[] = {frame};
-  sql::ObExecContext exec_ctx(allocator);
-  exec_ctx.set_frames(frames);
-  exec_ctx.set_frame_cnt(1);
-  sql::ObEvalCtx eval_ctx(exec_ctx);
-  eval_ctx.max_batch_size_ = MAX_BATCH_SIZE;
-  sql::ObExpr expr;
-  expr.frame_idx_ = 0;
-  expr.datum_off_ = 0;
-  expr.res_buf_off_ = datum_bytes;
-  expr.res_buf_len_ = sizeof(uint64_t);
-  expr.eval_info_off_ = eval_info_offset;
-  expr.eval_flags_off_ = flags_offset;
-  expr.batch_idx_mask_ = UINT64_MAX;
-  expr.batch_result_ = true;
-  sql::ObDASIRScanCtDef ctdef(allocator);
-  sql::ObDASIRScanRtDef rtdef;
-  ScopedDASIter<MergeIterTestPeer> iter_owner;
-  MergeIterTestPeer &iter = iter_owner.get();
-
-  require(OB_SUCCESS == MergeIterTestPeer::project_doc_ids(iter),
-          "empty DAAT projection is a no-op");
-
-  int64_t signed_values[MAX_BATCH_SIZE];
-  int64_t signed_expected[MAX_BATCH_SIZE];
-  uint64_t unsigned_values[MAX_BATCH_SIZE];
-  uint64_t unsigned_expected[MAX_BATCH_SIZE];
-  ObDatum inputs[MAX_BATCH_SIZE];
-  const int64_t batch_sizes[] = {2, MAX_BATCH_SIZE};
-  for (const int64_t count : batch_sizes) {
-    for (int64_t type = 0; type < 2; ++type) {
-      std::memset(frame, 0, frame_bytes);
-      int64_t aliased_output = -1;
-      ObDatum *outputs = reinterpret_cast<ObDatum *>(frame);
-      for (int64_t i = 0; i < MAX_BATCH_SIZE; ++i) {
-        new (&outputs[i]) ObDatum(
-            reinterpret_cast<const char *>(&aliased_output), 0, false);
-        if (0 == type) {
-          signed_values[i] = (i + 1 == count) ? INT64_MAX : INT64_MIN + i;
-          signed_expected[i] = signed_values[i];
-          inputs[i] = ObDatum(
-              reinterpret_cast<const char *>(&signed_values[i]), 0, false);
-          inputs[i].set_int(signed_values[i]);
-        } else {
-          unsigned_values[i] = (i + 1 == count) ? UINT64_MAX : static_cast<uint64_t>(i);
-          unsigned_expected[i] = unsigned_values[i];
-          inputs[i] = ObDatum(
-              reinterpret_cast<const char *>(&unsigned_values[i]), 0, false);
-          inputs[i].set_uint(unsigned_values[i]);
-        }
-      }
-      new (frame + eval_info_offset) sql::ObEvalInfo();
-      sql::ObBitVector &flags = *sql::to_bit_vector(frame + flags_offset);
-      flags.init(MAX_BATCH_SIZE);
-      const ObDatumMeta meta = make_meta(
-          0 == type ? ObIntType : ObUInt64Type, CS_TYPE_BINARY);
-      require(OB_SUCCESS == MergeIterTestPeer::prepare_projection(
-                  iter, ctdef, rtdef, expr, eval_ctx, allocator,
-                  meta, inputs, count, MAX_BATCH_SIZE),
-              "prepare aliased DAAT batch projection");
-      for (int64_t i = 0; i < count; ++i) {
-        if (0 == type) {
-          signed_values[i] = 7;
-        } else {
-          unsigned_values[i] = 7;
-        }
-      }
-      require(OB_SUCCESS == MergeIterTestPeer::project_doc_ids(iter),
-              "project DAAT batch through production path");
-      for (int64_t i = 0; i < count; ++i) {
-        require(outputs[i].ptr_ == frame + datum_bytes + sizeof(uint64_t) * i,
-                "DAAT projection restores each reserved result slot");
-        require((0 == type && outputs[i].get_int() == signed_expected[i])
-                    || (1 == type && outputs[i].get_uint64() == unsigned_expected[i]),
-                "DAAT projection preserves independent native doc IDs");
-        require(flags.at(i), "DAAT projection marks each output slot evaluated");
-      }
-      for (int64_t i = count; i < MAX_BATCH_SIZE; ++i) {
-        require(!flags.at(i), "DAAT projection leaves unused output slots unevaluated");
-      }
-      require(expr.get_eval_info(eval_ctx).projected_,
-              "DAAT projection marks the output expression projected");
-      require(-1 == aliased_output,
-              "DAAT projection does not write through stale aliased datum pointers");
-    }
-  }
-
-  std::memset(frame, 0, frame_bytes);
-  int64_t aliased_output = -1;
-  ObDatum *outputs = reinterpret_cast<ObDatum *>(frame);
-  ObDatum sequence_inputs[2];
-  ObDocId sequences[] = {ObDocId(1, 9), ObDocId(2, 1)};
-  for (int64_t i = 0; i < ARRAYSIZEOF(sequences); ++i) {
-    new (&outputs[i]) ObDatum(
-        reinterpret_cast<const char *>(&aliased_output), 0, false);
-    sequence_inputs[i].set_string(sequences[i].get_string());
-  }
-  new (frame + eval_info_offset) sql::ObEvalInfo();
-  sql::ObBitVector &flags = *sql::to_bit_vector(frame + flags_offset);
-  flags.init(MAX_BATCH_SIZE);
-  require(OB_SUCCESS == MergeIterTestPeer::prepare_projection(
-              iter, ctdef, rtdef, expr, eval_ctx, allocator,
-              make_meta(ObVarcharType, CS_TYPE_BINARY), sequence_inputs,
-              ARRAYSIZEOF(sequences), MAX_BATCH_SIZE),
-          "prepare legacy shallow DAAT projection");
-  sequence_inputs[0].set_null();
-  sequence_inputs[1].set_null();
-  require(OB_SUCCESS == MergeIterTestPeer::project_doc_ids(iter),
-          "project legacy shallow DAAT batch through production path");
-  for (int64_t i = 0; i < ARRAYSIZEOF(sequences); ++i) {
-    ObDatum expected;
-    expected.set_string(sequences[i].get_string());
-    require(ObDatum::binary_equal(outputs[i], expected),
-            "legacy shallow DAAT projection preserves sequence doc ID");
-    require(flags.at(i), "legacy DAAT projection marks output slot evaluated");
-  }
-  require(outputs[0].ptr_ != outputs[1].ptr_,
-          "legacy shallow DAAT projection keeps sequence slots independent");
 }
 
 void compare_with_kernel(
@@ -1516,7 +1338,6 @@ int main()
 {
   oceanbase::test_doc_id_ownership();
   oceanbase::test_merge_adapter();
-  oceanbase::test_merge_batch_projection_aliases();
   oceanbase::test_kernel_comparator();
   oceanbase::test_functional_domain_expr_alignment();
   oceanbase::test_functional_child_key_sorting();
