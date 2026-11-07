@@ -530,8 +530,11 @@ int ObTableIndex::add_normal_indexes(const ObTableSchema &table_schema,
             if (OB_INVALID_ID == static_cast<uint64_t>(ft_dep_col_idx_)) {
               ft_dep_col_idx_ = 0;
             }
-            if (OB_UNLIKELY(!ObDocIDUtils::is_docid_col_id_valid(doc_id_col_id) || ft_col_id <= OB_APP_MIN_COLUMN_ID
-                            || OB_INVALID_ID == ft_col_id)) {
+            if (OB_UNLIKELY(((type == ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+                               || type == ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK)
+                                  ? (doc_id_col_id < OB_APP_MIN_COLUMN_ID || OB_INVALID_ID == doc_id_col_id)
+                                  : !ObDocIDUtils::is_docid_col_id_valid(doc_id_col_id))
+                             || ft_col_id <= OB_APP_MIN_COLUMN_ID || OB_INVALID_ID == ft_col_id)) {
               ret = OB_INVALID_ARGUMENT;
             } else if (OB_ISNULL(gen_column_schema = table_schema.get_column_schema(ft_col_id))) {
               ret = OB_SCHEMA_ERROR;

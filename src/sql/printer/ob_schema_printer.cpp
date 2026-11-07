@@ -443,7 +443,8 @@ int ObSchemaPrinter::print_single_index_definition(const ObTableSchema *index_sc
             ret = OB_SCHEMA_ERROR;
             SHARE_SCHEMA_LOG(WARN, "fail to get column schema", K(ret), KPC(index_schema));
           } else if (index_schema->is_fts_index() &&
-                     (col->is_doc_id_column() || col->is_hidden_pk_column_id(col->get_column_id()))) {
+                     (col->is_doc_id_column() || col->is_fts_direct_doc_id_column()
+                      || col->is_hidden_pk_column_id(col->get_column_id()))) {
             // skip doc id / hidden pk column(for doc id optimization) for fts index.
           } else if (index_schema->is_multivalue_index_aux() && 
                      (col->is_doc_id_column() || col->is_hidden_pk_column_id(col->get_column_id()))) {
