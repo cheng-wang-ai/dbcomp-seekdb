@@ -5115,6 +5115,79 @@ int ObDDLService::check_index_on_foreign_key(const ObTableSchema *index_table_sc
   return ret;
 }
 
+int ObDDLService::select_direct_fts_alter_(
+    const ObAlterTableArg &alter_table_arg,
+    const ObTableSchema &origin_table_schema,
+    bool &direct_fts_alter_active,
+    ObDocIDType &direct_fts_doc_id_type,
+    uint64_t &direct_fts_source_col_id)
+{
+  int ret = OB_SUCCESS;
+  direct_fts_alter_active = false;
+  direct_fts_doc_id_type = ObDocIDType::INVALID;
+  direct_fts_source_col_id = OB_INVALID_ID;
+  const ObSArray<ObIndexArg *> &index_arg_list = alter_table_arg.index_arg_list_;
+  const bool statement_shape_matches = alter_table_arg.is_only_alter_index()
+      && ObAlterTableArg::NO_OPERATION == alter_table_arg.alter_part_type_
+      && 1 == index_arg_list.count()
+      && alter_table_arg.foreign_key_arg_list_.empty()
+      && alter_table_arg.ai_column_args_.empty()
+      && alter_table_arg.rebuild_index_arg_list_.empty()
+      && share::INVALID_TASK == alter_table_arg.ddl_task_type_
+      && !alter_table_arg.is_inner_
+      && !alter_table_arg.is_update_global_indexes_
+      && !alter_table_arg.skip_sys_table_check_
+      && !alter_table_arg.need_rebuild_trigger_
+      && !alter_table_arg.is_add_to_scheduler_;
+  const ObIndexArg *index_arg = statement_shape_matches ? index_arg_list.at(0) : nullptr;
+  if (statement_shape_matches
+      && OB_NOT_NULL(index_arg)
+      && ObIndexArg::ADD_INDEX == index_arg->index_action_type_) {
+    const ObCreateIndexArg &create_index_arg = *static_cast<const ObCreateIndexArg *>(index_arg);
+    if (share::schema::is_fts_index_aux(create_index_arg.index_type_)
+        && !create_index_arg.is_rebuild_index_) {
+      if (OB_FAIL(ObFtsIndexBuilderUtil::determine_fts_docid_type(
+              origin_table_schema, direct_fts_doc_id_type, direct_fts_source_col_id))) {
+      } else if (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == direct_fts_doc_id_type
+                 || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == direct_fts_doc_id_type) {
+        direct_fts_alter_active = true;
+      } else {
+        direct_fts_doc_id_type = ObDocIDType::INVALID;
+        direct_fts_source_col_id = OB_INVALID_ID;
+      }
+    }
+  }
+  return ret;
+}
+
+int ObDDLService::validate_direct_fts_alter_schema_(
+    const ObTableSchema &origin_table_schema,
+    const ObTableSchema &index_schema,
+    const ObDocIDType direct_fts_doc_id_type,
+    const uint64_t direct_fts_source_col_id)
+{
+  int ret = OB_SUCCESS;
+  ObDocIDType persisted_doc_id_type = ObDocIDType::INVALID;
+  uint64_t persisted_doc_id_col_id = OB_INVALID_ID;
+  uint64_t persisted_word_col_id = OB_INVALID_ID;
+  ObDocIDType current_doc_id_type = ObDocIDType::INVALID;
+  uint64_t current_source_col_id = OB_INVALID_ID;
+  if (OB_UNLIKELY(!index_schema.is_fts_index_aux()
+                  || index_schema.get_data_table_id() != origin_table_schema.get_table_id())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+          index_schema, persisted_doc_id_type, persisted_doc_id_col_id, persisted_word_col_id))) {
+  } else if (OB_FAIL(ObFtsIndexBuilderUtil::determine_fts_docid_type(
+          origin_table_schema, current_doc_id_type, current_source_col_id))) {
+  } else if (persisted_doc_id_type != direct_fts_doc_id_type
+             || persisted_doc_id_col_id != direct_fts_source_col_id
+             || current_doc_id_type != direct_fts_doc_id_type
+             || current_source_col_id != direct_fts_source_col_id) {
+    ret = OB_SCHEMA_ERROR;
+  }
+  return ret;
+}
+
 int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
                                     const ObTableSchema &origin_table_schema,
                                     ObTableSchema &new_table_schema,
@@ -5124,6 +5197,9 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
                                     ObArenaAllocator &allocator,
                                     const uint64_t data_format_version,
                                     const bool is_only_add_index_on_empty_table,
+                                    const bool direct_fts_alter_active,
+                                    const ObDocIDType direct_fts_doc_id_type,
+                                    const uint64_t direct_fts_source_col_id,
                                     obcall::ObAlterTableRes &res,
                                     ObIArray<ObDDLTaskRecord> &ddl_tasks,
                                     int64_t &new_fetched_snapshot)
@@ -5133,9 +5209,28 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
   ObSArray<ObIndexArg *> &index_arg_list = alter_table_arg.index_arg_list_;
   common::ObArray<const ObForeignKeyInfo *> drop_parent_table_mock_foreign_key_infos_array;
   ObIArray<obcall::ObDDLRes> &ddl_res_array = res.ddl_res_array_;
+  const bool use_empty_table_index_optimization = use_empty_table_index_optimization_(
+      is_only_add_index_on_empty_table, direct_fts_alter_active);
   new_fetched_snapshot = 0;
   int64_t max_schema_version = 0;
   // To many hashset will fill up the stack, construct them on heap instead
+  HEAP_VAR(ObCreateIndexArg, direct_fts_original_arg) {
+  if (direct_fts_alter_active) {
+    const ObIndexArg *original_index_arg = 1 == index_arg_list.count()
+        ? index_arg_list.at(0) : nullptr;
+    if (OB_ISNULL(original_index_arg)
+        || ObIndexArg::ADD_INDEX != original_index_arg->index_action_type_) {
+      ret = OB_INVALID_ARGUMENT;
+    } else {
+      const ObCreateIndexArg *original_create_index_arg =
+          static_cast<const ObCreateIndexArg *>(original_index_arg);
+      if (OB_UNLIKELY(!share::schema::is_fts_index_aux(original_create_index_arg->index_type_)
+                      || original_create_index_arg->is_rebuild_index_)) {
+        ret = OB_INVALID_ARGUMENT;
+      } else if (OB_FAIL(direct_fts_original_arg.assign(*original_create_index_arg))) {
+      }
+    }
+  }
   HEAP_VAR(AddIndexNameHashSet, add_index_name_set) {
   HEAP_VAR(DropIndexNameHashSet, drop_index_name_set) {
   HEAP_VAR(RenameIndexNameHashSet, rename_ori_index_name_set) {
@@ -5240,16 +5335,21 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
               }
               bool global_index_without_column_info = !create_index_arg->index_schema_.is_partitioned_table();
 
-              common::ObDocIDType doc_id_type = ObDocIDType::INVALID;
+              common::ObDocIDType legacy_doc_id_type = ObDocIDType::INVALID;
               if (OB_FAIL(ret)) {
-              } else if (OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(origin_table_schema, doc_id_type))) {
+              } else if (OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(
+                      origin_table_schema, legacy_doc_id_type))) {
               }
 
-              const bool need_rowkey_doc = (doc_id_type == ObDocIDType::TABLET_SEQUENCE);
+              const bool need_rowkey_doc = !direct_fts_alter_active
+                  && (legacy_doc_id_type == ObDocIDType::TABLET_SEQUENCE);
               bool rowkey_doc_exist = false;
               bool is_generate_rowkey_doc = false;
               if (OB_FAIL(ret)) {
-              } else if (OB_FAIL(my_arg.assign(*create_index_arg))) {
+              } else if (OB_FAIL(my_arg.assign(direct_fts_alter_active
+                      ? direct_fts_original_arg : *create_index_arg))) {
+              } else if (direct_fts_alter_active
+                         && FALSE_IT(my_arg.index_name_ = create_index_arg->index_name_)) {
               } else if (need_rowkey_doc && share::schema::is_fts_or_multivalue_index(my_arg.index_type_)) {
                 if (OB_FAIL(ObFtsIndexBuilderUtil::check_fts_aux_index_schema_exist(new_table_schema,
                                                                                     my_arg,
@@ -5269,8 +5369,18 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
               if (OB_FAIL(ret)) {
               } else if (share::schema::is_fts_index(my_arg.index_type_) &&
                   OB_FAIL(ObFtsIndexBuilderUtil::generate_fts_aux_index_name(my_arg, &allocator))) {
-              } else if (is_only_add_index_on_empty_table && FALSE_IT(my_arg.index_option_.index_status_ = INDEX_STATUS_AVAILABLE)) {
-              } else if (OB_FAIL(ObIndexBuilderUtil::adjust_expr_index_args(
+              } else if (use_empty_table_index_optimization
+                         && FALSE_IT(my_arg.index_option_.index_status_ = INDEX_STATUS_AVAILABLE)) {
+              } else if (direct_fts_alter_active
+                         && OB_FAIL(ObFtsIndexBuilderUtil::adjust_fts_args(
+                             my_arg,
+                             new_table_schema,
+                             allocator,
+                             gen_columns,
+                             direct_fts_doc_id_type,
+                             direct_fts_source_col_id))) {
+              } else if (!direct_fts_alter_active
+                         && OB_FAIL(ObIndexBuilderUtil::adjust_expr_index_args(
                       my_arg, new_table_schema, allocator, gen_columns))) {
               } else if (is_generate_rowkey_doc &&
                          OB_FAIL(ObDDLLock::lock_table_in_trans(new_table_schema, transaction::tablelock::EXCLUSIVE, trans))) {
@@ -5279,17 +5389,31 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
                                                                global_index_without_column_info,
                                                                true, /*generate_id*/
                                                                index_schema))) {
+              } else if (direct_fts_alter_active
+                         && OB_UNLIKELY(!index_schema.is_fts_index_aux()
+                                        || index_schema.get_data_table_id()
+                                           != origin_table_schema.get_table_id())) {
+                ret = OB_SCHEMA_ERROR;
+              } else if (direct_fts_alter_active
+                         && OB_FAIL(ObFtsIndexBuilderUtil::mark_fts_direct_doc_id_column(
+                             index_schema, direct_fts_doc_id_type, direct_fts_source_col_id))) {
+              } else if (direct_fts_alter_active
+                         && OB_FAIL(validate_direct_fts_alter_schema_(
+                             origin_table_schema,
+                             index_schema,
+                             direct_fts_doc_id_type,
+                             direct_fts_source_col_id))) {
               } else if (OB_FAIL(ddl_operator.alter_table_create_index(new_table_schema,
                                                                       gen_columns,
                                                                       index_schema,
                                                                       trans))) {
-              } else if (is_only_add_index_on_empty_table 
+              } else if (use_empty_table_index_optimization
                          && FALSE_IT(max_schema_version = std::max(max_schema_version, index_schema.get_schema_version()))) {
               } else {
                 // The index data is stored separately from the main table,
                 // the partition needs to be built, and insert ori_schema_version in the outer insert
                 if (index_schema.has_tablet()
-                    && OB_FAIL(create_index_tablet(index_schema, trans, schema_guard, true/*need_check_tablet_cnt*/, data_format_version, is_only_add_index_on_empty_table))) {
+                    && OB_FAIL(create_index_tablet(index_schema, trans, schema_guard, true/*need_check_tablet_cnt*/, data_format_version, use_empty_table_index_optimization))) {
                 }
 
                 if (OB_SUCC(ret) && is_generate_rowkey_doc) {
@@ -5538,7 +5662,7 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
         }
       }
     }
-    if (OB_SUCC(ret) && is_only_add_index_on_empty_table 
+    if (OB_SUCC(ret) && use_empty_table_index_optimization
                      && OB_FAIL(ObTabletBindingHelper::build_single_table_write_defensive(new_table_schema,
                                                                                           max_schema_version,
                                                                                           trans))) {
@@ -5564,6 +5688,7 @@ int ObDDLService::alter_table_index(obcall::ObAlterTableArg &alter_table_arg,
   } // end of rename_ori_index_name_set
   } // end of drop_index_name_set
   } // end of add_index_name_set
+  } // end of direct_fts_original_arg
   return ret;
 }
 
@@ -10345,6 +10470,9 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
     ObArray<ObMockFKParentTableSchema> mock_fk_parent_table_schema_array;
     bool need_modify_notnull_validate = false;
     bool is_add_not_null_col = false;
+    bool direct_fts_alter_active = false;
+    ObDocIDType direct_fts_doc_id_type = ObDocIDType::INVALID;
+    uint64_t direct_fts_source_col_id = OB_INVALID_ID;
     ObString empty_stmt;
     const bool need_deep_copy_arg = alter_table_arg.alter_constraint_type_ == ObAlterTableArg::ADD_CONSTRAINT
                                     || alter_table_arg.alter_constraint_type_ == ObAlterTableArg::ALTER_CONSTRAINT_STATE
@@ -10402,6 +10530,12 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
     } else if (OB_FAIL(schema_guard.get_server_runtime_info(runtime_schema))) {
     } else if (OB_UNLIKELY(NULL == runtime_schema)) {
       ret =  OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(select_direct_fts_alter_(
+            alter_table_arg,
+            *orig_table_schema,
+            direct_fts_alter_active,
+            direct_fts_doc_id_type,
+            direct_fts_source_col_id))) {
     }
 
     if (OB_FAIL(ret)) {
@@ -10580,7 +10714,10 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
                                                trans,
                                                alter_table_arg.allocator_,
                                                data_format_version,
-                                               is_only_add_index_on_empty_table, 
+                                               is_only_add_index_on_empty_table,
+                                               direct_fts_alter_active,
+                                               direct_fts_doc_id_type,
+                                               direct_fts_source_col_id,
                                                res,
                                                ddl_tasks,
                                                new_fetched_snapshot))) {
@@ -10824,7 +10961,8 @@ int ObDDLService::alter_table_in_trans(obcall::ObAlterTableArg &alter_table_arg,
         }
 
         if (OB_FAIL(ret)) {
-        } else if (is_only_add_index_on_empty_table) {
+        } else if (use_empty_table_index_optimization_(
+                       is_only_add_index_on_empty_table, direct_fts_alter_active)) {
         } else if (DDL_CREATE_INDEX == ddl_type || DDL_CREATE_PARTITIONED_LOCAL_INDEX == ddl_type || DDL_NORMAL_TYPE == ddl_type) {
           ObIndexBuilder index_builder(*this);
           const ObSArray<ObIndexArg *> &index_arg_list = alter_table_arg.index_arg_list_;

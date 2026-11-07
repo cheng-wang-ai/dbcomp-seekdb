@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include "share/schema/ob_table_schema.h"
 #include "share/ob_rpc_struct.h"
 #include "sql/resolver/ddl/ob_fts_index_builder_util.h"
+#include "rootserver/ob_ddl_service.h"
 #include "rootserver/ob_domain_index_builder_util.h"
 #include "rootserver/ob_index_builder.h"
 #include "rootserver/ddl_task/ob_fts_index_build_task.h"
@@ -56,6 +58,29 @@ struct DurableTaskIdentity
 class ObFtsDirectPkStage2ATest
 {
 public:
+  static int select_direct_fts_alter(
+      const obcall::ObAlterTableArg &alter_table_arg,
+      const share::schema::ObTableSchema &origin_table_schema,
+      bool &direct_fts_alter_active,
+      common::ObDocIDType &direct_fts_doc_id_type,
+      uint64_t &direct_fts_source_col_id)
+  {
+    return ObDDLService::select_direct_fts_alter_(
+        alter_table_arg,
+        origin_table_schema,
+        direct_fts_alter_active,
+        direct_fts_doc_id_type,
+        direct_fts_source_col_id);
+  }
+
+  static bool use_empty_table_index_optimization(
+      const bool is_only_add_index_on_empty_table,
+      const bool direct_fts_alter_active)
+  {
+    return ObDDLService::use_empty_table_index_optimization_(
+        is_only_add_index_on_empty_table, direct_fts_alter_active);
+  }
+
   static bool is_standalone_fts_create_arg(const obcall::ObCreateIndexArg &arg)
   {
     return ObIndexBuilder::is_standalone_fts_create_arg_(arg);
@@ -562,6 +587,257 @@ void add_column(ObTableSchema &schema,
 void require_valid_schema(const ObTableSchema &schema, const char *message)
 {
   require(schema.is_valid(), message);
+}
+
+class AlterFtsArgFixture
+{
+public:
+  AlterFtsArgFixture() : arg_(), allocated_args_()
+  {
+    arg_.is_alter_indexs_ = true;
+    add_index(INDEX_TYPE_FTS_INDEX_LOCAL);
+  }
+
+  ~AlterFtsArgFixture()
+  {
+    arg_.index_arg_list_.reset();
+    for (size_t i = 0; i < allocated_args_.size(); ++i) {
+      allocated_args_[i]->~ObCreateIndexArg();
+      arg_.allocator_.free(allocated_args_[i]);
+    }
+  }
+
+  obcall::ObCreateIndexArg *add_index(const ObIndexType index_type)
+  {
+    void *buf = arg_.allocator_.alloc(sizeof(obcall::ObCreateIndexArg));
+    require(nullptr != buf, "allocate ALTER index argument");
+    obcall::ObCreateIndexArg *index_arg = new (buf) obcall::ObCreateIndexArg();
+    index_arg->index_type_ = index_type;
+    require(OB_SUCCESS == arg_.index_arg_list_.push_back(index_arg),
+            "append ALTER index argument");
+    allocated_args_.push_back(index_arg);
+    return index_arg;
+  }
+
+  obcall::ObCreateIndexArg &first_index() { return *allocated_args_[0]; }
+
+  obcall::ObAlterTableArg arg_;
+
+private:
+  std::vector<obcall::ObCreateIndexArg *> allocated_args_;
+};
+
+void expect_direct_fts_alter_selection(
+    const ObTableSchema &origin_table_schema,
+    const obcall::ObAlterTableArg &alter_table_arg,
+    const bool expected_active,
+    const ObDocIDType expected_type,
+    const uint64_t expected_source_col_id,
+    const char *message)
+{
+  bool active = false;
+  ObDocIDType type = ObDocIDType::INVALID;
+  uint64_t source_col_id = OB_INVALID_ID;
+  require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::select_direct_fts_alter(
+              alter_table_arg, origin_table_schema, active, type, source_col_id),
+          message);
+  require(expected_active == active, message);
+  require(expected_type == type, message);
+  require(expected_source_col_id == source_col_id, message);
+}
+
+template <typename Mutator>
+void expect_direct_fts_alter_rejected(
+    const ObTableSchema &origin_table_schema,
+    const char *message,
+    Mutator mutator)
+{
+  AlterFtsArgFixture fixture;
+  mutator(fixture);
+  expect_direct_fts_alter_selection(
+      origin_table_schema,
+      fixture.arg_,
+      false,
+      ObDocIDType::INVALID,
+      OB_INVALID_ID,
+      message);
+}
+
+void test_direct_fts_alter_activation_boundary()
+{
+  ObArenaAllocator allocator;
+  ObTableSchema signed_schema(&allocator);
+  init_base_schema(signed_schema);
+  add_column(signed_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "signed_pk", 1);
+  add_column(signed_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType, 0, "body");
+  require_valid_schema(signed_schema, "signed ALTER base schema is valid");
+
+  ObTableSchema unsigned_schema(&allocator);
+  init_base_schema(unsigned_schema);
+  add_column(unsigned_schema, allocator, OB_APP_MIN_COLUMN_ID, ObUInt64Type, 0, "unsigned_pk", 1);
+  add_column(unsigned_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType, 0, "body");
+  require_valid_schema(unsigned_schema, "unsigned ALTER base schema is valid");
+
+  for (int signed_case = 0; signed_case < 2; ++signed_case) {
+    const ObTableSchema &schema = 0 == signed_case ? signed_schema : unsigned_schema;
+    const ObDocIDType expected_type = 0 == signed_case
+        ? ObDocIDType::DIRECT_SIGNED_BIGINT_PK
+        : ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK;
+    for (int empty_case = 0; empty_case < 2; ++empty_case) {
+      AlterFtsArgFixture fixture;
+      fixture.arg_.foreign_key_checks_ = false;
+      expect_direct_fts_alter_selection(
+          schema,
+          fixture.arg_,
+          true,
+          expected_type,
+          OB_APP_MIN_COLUMN_ID,
+          "signed/unsigned empty/nonempty ALTER selects direct FTS with FK checks disabled");
+      const bool reported_empty = 0 == empty_case;
+      require(!rootserver::ObFtsDirectPkStage2ATest::use_empty_table_index_optimization(
+                  reported_empty, true),
+              "direct FTS ALTER disables empty-table optimization for empty and nonempty tables");
+    }
+  }
+
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER requires is_alter_indexs", [](AlterFtsArgFixture &f) {
+    f.arg_.is_alter_indexs_ = false;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER column action excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_alter_columns_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER option action excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_alter_options_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER partition action excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_alter_partitions_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER character conversion excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_convert_to_character_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER constraint action excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.alter_constraint_type_ = obcall::ObAlterTableArg::ADD_CONSTRAINT;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER partition type must be no-op", [](AlterFtsArgFixture &f) {
+    f.arg_.alter_part_type_ = obcall::ObAlterTableArg::ADD_PARTITION;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER requires one index argument", [](AlterFtsArgFixture &f) {
+    f.arg_.index_arg_list_.reset();
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER rejects multiple index arguments", [](AlterFtsArgFixture &f) {
+    f.add_index(INDEX_TYPE_NORMAL_LOCAL);
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER rejects null index argument", [](AlterFtsArgFixture &f) {
+    f.arg_.index_arg_list_.reset();
+    require(OB_SUCCESS == f.arg_.index_arg_list_.push_back(nullptr), "append null ALTER index argument");
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER requires ADD INDEX", [](AlterFtsArgFixture &f) {
+    f.first_index().index_action_type_ = obcall::ObIndexArg::DROP_INDEX;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER rebuild action excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().index_action_type_ = obcall::ObIndexArg::REBUILD_INDEX;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ALTER rebuild excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().is_rebuild_index_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "ordinary index excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().index_type_ = INDEX_TYPE_NORMAL_LOCAL;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "multivalue index excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().index_type_ = INDEX_TYPE_NORMAL_MULTIVALUE_LOCAL;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "built-in FTS auxiliary excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().index_type_ = INDEX_TYPE_FTS_DOC_WORD_LOCAL;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "vector index excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().index_type_ = INDEX_TYPE_VEC_DELTA_BUFFER_LOCAL;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "SPIV index excluded", [](AlterFtsArgFixture &f) {
+    f.first_index().index_type_ = INDEX_TYPE_VEC_SPIV_DIM_DOCID_VALUE_LOCAL;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "foreign key list excluded", [](AlterFtsArgFixture &f) {
+    obcall::ObCreateForeignKeyArg foreign_key_arg;
+    require(OB_SUCCESS == f.arg_.foreign_key_arg_list_.push_back(foreign_key_arg),
+            "append foreign key ALTER argument");
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "AI column list excluded", [](AlterFtsArgFixture &f) {
+    share::ObAiColumnDDLArg ai_column_arg;
+    require(OB_SUCCESS == f.arg_.ai_column_args_.push_back(ai_column_arg),
+            "append AI column ALTER argument");
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "rebuild index list excluded", [](AlterFtsArgFixture &f) {
+    ObTableSchema rebuild_schema(&f.arg_.allocator_);
+    require(OB_SUCCESS == f.arg_.rebuild_index_arg_list_.push_back(rebuild_schema),
+            "append rebuild ALTER argument");
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "DDL task type excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.ddl_task_type_ = share::REBUILD_INDEX_TASK;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "inner ALTER excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_inner_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "global-index update ALTER excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_update_global_indexes_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "skip-system-check ALTER excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.skip_sys_table_check_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "trigger-rebuild ALTER excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.need_rebuild_trigger_ = true;
+  });
+  expect_direct_fts_alter_rejected(signed_schema, "scheduler ALTER excluded", [](AlterFtsArgFixture &f) {
+    f.arg_.is_add_to_scheduler_ = true;
+  });
+
+  {
+    ObTableSchema generated_doc_schema(&allocator);
+    init_base_schema(generated_doc_schema);
+    add_column(generated_doc_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk", 1);
+    add_column(generated_doc_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObVarcharType,
+               GENERATED_DOC_ID_COLUMN_FLAG, "doc_id");
+    AlterFtsArgFixture fixture;
+    expect_direct_fts_alter_selection(generated_doc_schema, fixture.arg_, false,
+        ObDocIDType::INVALID, OB_INVALID_ID, "existing generated DOC_ID remains legacy");
+  }
+  {
+    ObTableSchema hidden_schema(&allocator);
+    init_base_schema(hidden_schema);
+    hidden_schema.set_table_organization_mode(TOM_HEAP_ORGANIZED);
+    add_column(hidden_schema, allocator, OB_HIDDEN_PK_INCREMENT_COLUMN_ID,
+               ObUInt64Type, 0, "hidden_pk", 1);
+    AlterFtsArgFixture fixture;
+    expect_direct_fts_alter_selection(hidden_schema, fixture.arg_, false,
+        ObDocIDType::INVALID, OB_INVALID_ID, "hidden PK remains legacy");
+  }
+  {
+    ObTableSchema partitioned_schema(&allocator);
+    init_base_schema(partitioned_schema);
+    partitioned_schema.set_part_level(PARTITION_LEVEL_ONE);
+    add_column(partitioned_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk", 1);
+    require(OB_SUCCESS == partitioned_schema.get_part_option().set_part_expr(
+                ObString::make_string("pk")),
+            "set ALTER partition expression");
+    AlterFtsArgFixture fixture;
+    expect_direct_fts_alter_selection(partitioned_schema, fixture.arg_, false,
+        ObDocIDType::INVALID, OB_INVALID_ID, "partitioned PK remains legacy");
+  }
+  {
+    ObTableSchema composite_schema(&allocator);
+    init_base_schema(composite_schema);
+    add_column(composite_schema, allocator, OB_APP_MIN_COLUMN_ID, ObIntType, 0, "pk1", 1);
+    add_column(composite_schema, allocator, OB_APP_MIN_COLUMN_ID + 1, ObIntType, 0, "pk2", 2);
+    AlterFtsArgFixture fixture;
+    expect_direct_fts_alter_selection(composite_schema, fixture.arg_, false,
+        ObDocIDType::INVALID, OB_INVALID_ID, "composite PK remains legacy");
+  }
+  {
+    ObTableSchema non_bigint_schema(&allocator);
+    init_base_schema(non_bigint_schema);
+    add_column(non_bigint_schema, allocator, OB_APP_MIN_COLUMN_ID, ObVarcharType, 0, "pk", 1);
+    AlterFtsArgFixture fixture;
+    expect_direct_fts_alter_selection(non_bigint_schema, fixture.arg_, false,
+        ObDocIDType::INVALID, OB_INVALID_ID, "non-BIGINT PK remains legacy");
+  }
 }
 
 void add_word_column(ObTableSchema &schema, ObIAllocator &allocator)
@@ -2103,6 +2379,7 @@ int main(int argc, char **argv)
   oceanbase::share::schema::test_stage2a_selector();
   oceanbase::share::schema::test_stage2a_aux_marker_transport();
   oceanbase::share::schema::test_standalone_fts_activation_boundary();
+  oceanbase::share::schema::test_direct_fts_alter_activation_boundary();
   oceanbase::share::schema::test_stage2a_explicit_adjust();
   std::puts("fts_direct_pk_stage1_test: PASS");
   return 0;

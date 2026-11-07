@@ -88,6 +88,7 @@ class ObDDLService : public query::ObIAuxIndexSchemaChecker
 {
 public:
   friend class ObPLDDLService;
+  friend class ObFtsDirectPkStage2ATest;
   ObDDLService();
   virtual ~ObDDLService() {}
 
@@ -199,6 +200,9 @@ public:
                                 common::ObArenaAllocator &allocator,
                                 const uint64_t data_format_version,
                                 const bool is_only_add_index_on_empty_table,
+                                const bool direct_fts_alter_active,
+                                const common::ObDocIDType direct_fts_doc_id_type,
+                                const uint64_t direct_fts_source_col_id,
                                 obcall::ObAlterTableRes &res,
                                 ObIArray<ObDDLTaskRecord> &ddl_tasks,
                                 int64_t &new_fetched_snapshot);
@@ -831,6 +835,23 @@ static int get_runtime_schema_guard_with_version_in_inner_table(share::schema::O
     const bool need_redistribute_column_id,
     share::schema::ObTableSchema &new_table_schema);
 private:
+  static int select_direct_fts_alter_(
+      const obcall::ObAlterTableArg &alter_table_arg,
+      const share::schema::ObTableSchema &origin_table_schema,
+      bool &direct_fts_alter_active,
+      common::ObDocIDType &direct_fts_doc_id_type,
+      uint64_t &direct_fts_source_col_id);
+  static int validate_direct_fts_alter_schema_(
+      const share::schema::ObTableSchema &origin_table_schema,
+      const share::schema::ObTableSchema &index_schema,
+      const common::ObDocIDType direct_fts_doc_id_type,
+      const uint64_t direct_fts_source_col_id);
+  static bool use_empty_table_index_optimization_(
+      const bool is_only_add_index_on_empty_table,
+      const bool direct_fts_alter_active)
+  {
+    return is_only_add_index_on_empty_table && !direct_fts_alter_active;
+  }
   static const int64_t WAIT_ELECT_LEADER_TIMEOUT_US = 120 * 1000 * 1000;  // 120s
   static const int64_t REFRESH_SCHEMA_INTERVAL_US = 500 * 1000;              //500ms
 
