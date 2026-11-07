@@ -90,7 +90,12 @@ int ObExprTokenize::tokenize_fulltext(const TokenizeParam &param,
 
   if (TokenizeParam::OUTPUT_MODE::DEFAULT != mode && TokenizeParam::OUTPUT_MODE::ALL != mode) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(tokenize_helper.init(&allocator, param.parser_name_, param.normalized_properties_))) {
+  } else if (param.use_default_properties_
+             && OB_FAIL(tokenize_helper.init(
+                 &allocator, param.parser_name_, ObString::make_empty_string()))) {
+  } else if (!param.use_default_properties_
+             && OB_FAIL(tokenize_helper.init(
+                 &allocator, param.parser_name_, param.normalized_properties_))) {
   } else if (OB_FAIL(token_map.create(ft_word_bkt_cnt, common::ObMemAttr("FTWordMap")))) {
   } else if (
       (0 != param.fulltext_.length())
@@ -128,6 +133,7 @@ ObExprTokenize::TokenizeParam ::TokenizeParam()
     parser_name_(ObString(OB_DEFAULT_FULLTEXT_PARSER_NAME)),
     properties_(),
     normalized_properties_(),
+    use_default_properties_(false),
     meta_(),
     fulltext_(),
     output_mode_(OUTPUT_MODE::DEFAULT)
@@ -377,9 +383,17 @@ int ObExprTokenize::parse_parser_properties(const ObExpr &expr,
 int ObExprTokenize::TokenizeParam::reform_parser_properties(const ObString &properties)
 {
   int ret = OB_SUCCESS;
+  storage::ObFTParser parser;
   storage::ObFTParserJsonProps &parser_properties = normalized_properties_;
 
-  if (OB_FAIL(parser_properties.init())) {
+  if (OB_FAIL(parser.parse_from_str(parser_name_.ptr(), parser_name_.length()))) {
+  } else if (properties.empty()
+             && (parser.is_space()
+                 || parser.is_beng()
+                 || parser.is_ngram()
+                 || parser.is_ngram2())) {
+    use_default_properties_ = true;
+  } else if (OB_FAIL(parser_properties.init())) {
   } else if (OB_FAIL(parser_properties.parse_from_valid_str(properties))) {
     LOG_USER_ERROR(OB_INVALID_ARGUMENT, "parser properties invalid.");
   } else if (OB_FAIL(parser_properties.rebuild_props_for_ddl(parser_name_,

@@ -72,6 +72,7 @@ private:
     ObString parser_name_;
     ObString properties_;
     storage::ObFTParserJsonProps normalized_properties_;
+    bool use_default_properties_;
     ObObjMeta meta_;
     ObString fulltext_;
     enum OUTPUT_MODE
