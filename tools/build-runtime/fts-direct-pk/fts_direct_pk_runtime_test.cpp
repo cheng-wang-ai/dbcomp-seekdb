@@ -667,7 +667,8 @@ void test_functional_current_row_frame_capture()
   sql::ObExecContext exec_ctx(allocator);
   alignas(ObDatum) char frame[sizeof(ObDatum) * 2];
   ObDatum *frame_datums = reinterpret_cast<ObDatum *>(frame);
-  new (&frame_datums[0]) ObDatum();
+  int64_t native_value = 0;
+  new (&frame_datums[0]) ObDatum(reinterpret_cast<const char *>(&native_value), 0, false);
   new (&frame_datums[1]) ObDatum();
   char *frames[] = {frame};
   exec_ctx.set_frames(frames);
