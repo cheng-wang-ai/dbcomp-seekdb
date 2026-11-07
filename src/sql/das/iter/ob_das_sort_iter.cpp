@@ -188,7 +188,7 @@ int ObDASSortIter::inner_get_next_row()
   int ret = OB_SUCCESS;
   if (limit_param_.limit_ >= 0 && output_row_cnt_ >= limit_param_.limit_) {
     ret = OB_ITER_END;
-  } else if (!sort_finished_ && OB_FAIL(do_sort(false))) {
+  } else if (!sort_finished_ && OB_FAIL(do_sort(eval_ctx_->is_vectorized()))) {
   } else {
     bool got_row = false;
     while (OB_SUCC(ret) && !got_row) {
