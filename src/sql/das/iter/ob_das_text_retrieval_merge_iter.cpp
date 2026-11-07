@@ -615,11 +615,17 @@ int ObDASTextRetrievalMergeIter::project_relevance(const ObDocIdExt &docid, cons
 int ObDASTextRetrievalMergeIter::project_docid()
 {
   int ret = OB_SUCCESS;
-  ObExpr *doc_id_col = ir_ctdef_->inv_scan_domain_id_col_;
-  ObEvalCtx *eval_ctx = ir_rtdef_->eval_ctx_;
-  ObDatum *doc_id_proj_datum = doc_id_col->locate_batch_datums(*eval_ctx);
-  for (int64_t i = 0; OB_SUCC(ret) && i < next_written_idx_; ++i) {
-    set_datum_func_(doc_id_proj_datum[i], cache_doc_ids_[i]);
+  if (next_written_idx_ > 0) {
+    ObExpr *doc_id_col = ir_ctdef_->inv_scan_domain_id_col_;
+    ObEvalCtx *eval_ctx = ir_rtdef_->eval_ctx_;
+    ObDatum *doc_id_proj_datum = doc_id_col->locate_datums_for_update(
+        *eval_ctx, next_written_idx_);
+    ObBitVector &evaluated_flags = doc_id_col->get_evaluated_flags(*eval_ctx);
+    for (int64_t i = 0; i < next_written_idx_; ++i) {
+      set_datum_func_(doc_id_proj_datum[i], cache_doc_ids_[i]);
+      evaluated_flags.set(i);
+    }
+    doc_id_col->set_evaluated_projected(*eval_ctx);
   }
   return ret;
 }
