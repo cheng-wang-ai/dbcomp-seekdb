@@ -50,6 +50,76 @@ ObIndexBuilder::~ObIndexBuilder()
 {
 }
 
+bool ObIndexBuilder::is_standalone_fts_create_arg_(const ObCreateIndexArg &arg)
+{
+  return !arg.is_inner_
+      && !arg.is_rebuild_index_
+      && !arg.is_offline_rebuild_
+      && share::schema::is_fts_index_aux(arg.index_type_)
+      && !share::schema::is_fts_doc_word_aux(arg.index_type_)
+      && !share::schema::is_rowkey_doc_aux(arg.index_type_)
+      && !share::schema::is_doc_rowkey_aux(arg.index_type_)
+      && !share::schema::is_vec_index(arg.index_type_);
+}
+
+int ObIndexBuilder::validate_standalone_fts_generated_schema_(
+    const ObTableSchema &data_schema,
+    const ObTableSchema &index_schema,
+    const ObDocIDType selected_doc_id_type,
+    const uint64_t selected_source_col_id)
+{
+  int ret = OB_SUCCESS;
+  ObDocIDType persisted_doc_id_type = ObDocIDType::INVALID;
+  uint64_t persisted_doc_id_col_id = OB_INVALID_ID;
+  uint64_t persisted_word_col_id = OB_INVALID_ID;
+  ObDocIDType current_doc_id_type = ObDocIDType::INVALID;
+  uint64_t current_source_col_id = OB_INVALID_ID;
+  const ObColumnSchemaV2 *source_col = nullptr;
+  const bool is_direct = ObDocIDType::DIRECT_SIGNED_BIGINT_PK == selected_doc_id_type
+      || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == selected_doc_id_type;
+  const bool is_hidden = ObDocIDType::HIDDEN_INC_PK == selected_doc_id_type;
+  if (OB_UNLIKELY(!index_schema.is_fts_index_aux()
+                  || index_schema.get_data_table_id() != data_schema.get_table_id())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (OB_FAIL(ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
+          index_schema, persisted_doc_id_type, persisted_doc_id_col_id, persisted_word_col_id))) {
+  } else if (persisted_doc_id_type != selected_doc_id_type
+             || (OB_INVALID_ID != selected_source_col_id
+                 && persisted_doc_id_col_id != selected_source_col_id)) {
+    ret = OB_SCHEMA_ERROR;
+  } else if ((is_direct || is_hidden)
+             && OB_FAIL(ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                 data_schema, current_doc_id_type, current_source_col_id))) {
+  } else if ((is_direct || is_hidden)
+             && (current_doc_id_type != selected_doc_id_type
+                 || current_source_col_id != selected_source_col_id
+                 || OB_ISNULL(source_col = data_schema.get_column_schema(selected_source_col_id)))) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (is_hidden
+             && (OB_HIDDEN_PK_INCREMENT_COLUMN_ID != selected_source_col_id
+                 || ObUInt64Type != source_col->get_data_type()
+                 || source_col->is_nullable()
+                 || !source_col->is_hidden()
+                 || 1 != source_col->get_rowkey_position()
+                 || CS_TYPE_BINARY != source_col->get_collation_type())) {
+    ret = OB_SCHEMA_ERROR;
+  } else if (is_direct
+             && (data_schema.is_partitioned_table()
+                 || 1 != data_schema.get_rowkey_column_num()
+                 || selected_source_col_id < OB_APP_MIN_COLUMN_ID
+                 || OB_HIDDEN_PK_INCREMENT_COLUMN_ID == selected_source_col_id
+                 || source_col->is_nullable()
+                 || 1 != source_col->get_rowkey_position()
+                 || source_col->is_fts_direct_doc_id_column()
+                 || (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == selected_doc_id_type
+                     && ObIntType != source_col->get_data_type())
+                 || (ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == selected_doc_id_type
+                     && ObUInt64Type != source_col->get_data_type()))) {
+    ret = OB_SCHEMA_ERROR;
+  }
+  return ret;
+}
+
 int ObIndexBuilder::create_index(
     const ObCreateIndexArg &arg,
     obcall::ObAlterTableRes &res)
@@ -60,7 +130,7 @@ int ObIndexBuilder::create_index(
     ret = OB_INNER_STAT_ERROR;
   } else if (!arg.is_valid()) {
     ret = OB_INVALID_ARGUMENT;
-  } else if (OB_FAIL(do_create_index(arg, res))) {
+  } else if (OB_FAIL(do_create_index(arg, res, true/*standalone create-index entry*/))) {
   }
   if (OB_ERR_TABLE_EXIST == ret) {
     if (true == arg.if_not_exist_) {
@@ -1182,7 +1252,8 @@ int ObIndexBuilder::do_create_local_index(
     share::schema::ObSchemaGetterGuard &schema_guard,
     const obcall::ObCreateIndexArg &create_index_arg,
     const share::schema::ObTableSchema &table_schema,
-    obcall::ObAlterTableRes &res)
+    obcall::ObAlterTableRes &res,
+    const bool standalone_fts_provenance)
 {
   int ret = OB_SUCCESS;
   ObSEArray<ObColumnSchemaV2 *, 1> gen_columns;
@@ -1198,17 +1269,29 @@ int ObIndexBuilder::do_create_local_index(
     const uint64_t data_format_version = DATA_CURRENT_VERSION;
     bool need_rowkey_doc = false;
     bool need_rowkey_vid = false;
-    ObDocIDType type = ObDocIDType::INVALID;
+    ObDocIDType legacy_doc_id_type = ObDocIDType::INVALID;
+    ObDocIDType fts_doc_id_type = ObDocIDType::INVALID;
+    uint64_t fts_doc_id_source_col_id = OB_INVALID_ID;
+    ObDocIDType vector_vid_type = ObDocIDType::INVALID;
     bool create_index_on_empty_table_opt = false;
     const ObString &database_name = create_index_arg.database_name_;
     const ObSysVariableSchema *sys_var_schema = nullptr;
     if (database_name.empty()) {
       ret = OB_INVALID_ARGUMENT;
+    } else if (standalone_fts_provenance != is_standalone_fts_create_arg_(create_index_arg)) {
+      ret = OB_INVALID_ARGUMENT;
     } else if (OB_FAIL(schema_guard.get_schema_version(refreshed_schema_version))) {
-    } else if (OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(table_schema, type))) {
-    } else if (FALSE_IT(need_rowkey_doc = (type == ObDocIDType::TABLET_SEQUENCE))) {
-    } else if (OB_FAIL(ObVectorIndexUtil::determine_vid_type(table_schema, type))) {
-    } else if (FALSE_IT(need_rowkey_vid = (type == ObDocIDType::TABLET_SEQUENCE))) {
+    } else if (standalone_fts_provenance
+               && OB_FAIL(ObFtsIndexBuilderUtil::determine_fts_docid_type(
+                   table_schema, fts_doc_id_type, fts_doc_id_source_col_id))) {
+    } else if (!standalone_fts_provenance
+               && OB_FAIL(ObFtsIndexBuilderUtil::determine_docid_type(
+                   table_schema, legacy_doc_id_type))) {
+    } else if (FALSE_IT(need_rowkey_doc = standalone_fts_provenance
+        ? (ObDocIDType::TABLET_SEQUENCE == fts_doc_id_type)
+        : (ObDocIDType::TABLET_SEQUENCE == legacy_doc_id_type))) {
+    } else if (OB_FAIL(ObVectorIndexUtil::determine_vid_type(table_schema, vector_vid_type))) {
+    } else if (FALSE_IT(need_rowkey_vid = (vector_vid_type == ObDocIDType::TABLET_SEQUENCE))) {
     } else if (OB_FAIL(trans.start(&ddl_service_.get_sql_proxy(), refreshed_schema_version))) {
     } else if (OB_FAIL(new_table_schema.assign(table_schema))) {
     } else if (!new_table_schema.is_valid()) {
@@ -1219,7 +1302,8 @@ int ObIndexBuilder::do_create_local_index(
     } else if (OB_FAIL(schema_guard.get_sys_variable_schema( sys_var_schema))) {
     } else if (OB_ISNULL(sys_var_schema)) {
       ret = OB_ERR_UNEXPECTED;
-    } else if (OB_FAIL(ObCreateIndexOnEmptyTableHelper::check_create_index_on_empty_table_opt(ddl_service_,
+    } else if (!standalone_fts_provenance
+               && OB_FAIL(ObCreateIndexOnEmptyTableHelper::check_create_index_on_empty_table_opt(ddl_service_,
                                                                                               trans,
                                                                                               *sys_var_schema,
                                                                                               database_name,
@@ -1307,13 +1391,34 @@ int ObIndexBuilder::do_create_local_index(
           OB_FAIL(ObFtsIndexBuilderUtil::generate_fts_aux_index_name(my_arg, &allocator))) {
       } else if ((ObIndexBuilderUtil::is_do_create_dense_vec_index(my_arg.index_type_) || is_vec_spiv_index_aux(my_arg.index_type_)) &&
           OB_FAIL(ObVecIndexBuilderUtil::generate_vec_index_name(&allocator, my_arg.index_type_, my_arg.index_name_, my_arg.index_name_))) {
-      } else if (OB_FAIL(ObIndexBuilderUtil::adjust_expr_index_args(
-             my_arg, new_table_schema, allocator, gen_columns))) {
+      } else if (standalone_fts_provenance
+                 && OB_FAIL(ObFtsIndexBuilderUtil::adjust_fts_args(
+                     my_arg,
+                     new_table_schema,
+                     allocator,
+                     gen_columns,
+                     fts_doc_id_type,
+                     fts_doc_id_source_col_id))) {
+      } else if (!standalone_fts_provenance
+                 && OB_FAIL(ObIndexBuilderUtil::adjust_expr_index_args(
+                     my_arg, new_table_schema, allocator, gen_columns))) {
       } else if ((is_generate_rowkey_doc || is_generate_rowkey_vid) &&
                  OB_FAIL(ObDDLLock::lock_table_in_trans(new_table_schema, transaction::tablelock::EXCLUSIVE, trans))) {
       } else if (OB_FAIL(generate_schema(my_arg, new_table_schema,
                      global_index_without_column_info,
                      true /*generate_id*/, index_schema))) {
+      } else if (standalone_fts_provenance
+                 && (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == fts_doc_id_type
+                     || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == fts_doc_id_type)
+                 && OB_FAIL(ObFtsIndexBuilderUtil::mark_fts_direct_doc_id_column(
+                     index_schema, fts_doc_id_type, fts_doc_id_source_col_id))) {
+      } else if (standalone_fts_provenance
+                 && !is_generate_rowkey_doc
+                 && OB_FAIL(validate_standalone_fts_generated_schema_(
+                     new_table_schema,
+                     index_schema,
+                     fts_doc_id_type,
+                     fts_doc_id_source_col_id))) {
       }
       // create empty major for domain table
       if (OB_FAIL(ret)) {
@@ -1402,13 +1507,16 @@ int ObIndexBuilder::do_create_local_index(
 // and table_name, which will used for getting data table schema in generate_schema
 int ObIndexBuilder::do_create_index(
     const ObCreateIndexArg &arg,
-    obcall::ObAlterTableRes &res)
+    obcall::ObAlterTableRes &res,
+    const bool standalone_create_index_provenance)
 {
   int ret = OB_SUCCESS;
   ObSchemaGetterGuard schema_guard;
   const bool is_index = false;
   const ObTableSchema *table_schema = NULL;
   uint64_t table_id = OB_INVALID_ID;
+  const bool standalone_fts_provenance = standalone_create_index_provenance
+      && is_standalone_fts_create_arg_(arg);
   schema_guard.set_session_id(arg.session_id_);
   
   if (!ddl_service_.is_inited()) {
@@ -1449,7 +1557,8 @@ int ObIndexBuilder::do_create_index(
              || is_fts_index(arg.index_type_)
              || is_multivalue_index(arg.index_type_)
              || is_vec_index(arg.index_type_)) {
-    if (OB_FAIL(do_create_local_index(schema_guard, arg, *table_schema, res))) {
+    if (OB_FAIL(do_create_local_index(
+        schema_guard, arg, *table_schema, res, standalone_fts_provenance))) {
     }
   } else if (INDEX_TYPE_NORMAL_GLOBAL == arg.index_type_
              || INDEX_TYPE_UNIQUE_GLOBAL == arg.index_type_
@@ -1457,7 +1566,8 @@ int ObIndexBuilder::do_create_index(
     if (!table_schema->is_partitioned_table()
         && !arg.index_schema_.is_partitioned_table()) {
       // create a global index with local storage when both the data table and index table are non-partitioned
-      if (OB_FAIL(do_create_local_index(schema_guard, arg, *table_schema, res))) {
+      if (OB_FAIL(do_create_local_index(
+          schema_guard, arg, *table_schema, res, standalone_fts_provenance))) {
       }
     } else {
       if (OB_FAIL(do_create_global_index(schema_guard, arg, *table_schema, res))) {

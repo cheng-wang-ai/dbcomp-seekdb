@@ -56,6 +56,21 @@ struct DurableTaskIdentity
 class ObFtsDirectPkStage2ATest
 {
 public:
+  static bool is_standalone_fts_create_arg(const obcall::ObCreateIndexArg &arg)
+  {
+    return ObIndexBuilder::is_standalone_fts_create_arg_(arg);
+  }
+
+  static int validate_standalone_fts_generated_schema(
+      const share::schema::ObTableSchema &data_schema,
+      const share::schema::ObTableSchema &index_schema,
+      const common::ObDocIDType selected_doc_id_type,
+      const uint64_t selected_source_col_id)
+  {
+    return ObIndexBuilder::validate_standalone_fts_generated_schema_(
+        data_schema, index_schema, selected_doc_id_type, selected_source_col_id);
+  }
+
   static void set_decision(ObFtsIndexBuildTask &task,
                            const common::ObDocIDType type,
                            const uint64_t source_col_id)
@@ -1815,6 +1830,106 @@ void test_stage2a_aux_marker_transport()
           "persisted aux decision is stable after base mutation");
 }
 
+void test_standalone_fts_activation_boundary()
+{
+  {
+    obcall::ObCreateIndexArg arg;
+    arg.index_type_ = INDEX_TYPE_FTS_INDEX_LOCAL;
+    require(rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "plain FTS domain arg has standalone provenance");
+    arg.is_inner_ = true;
+    require(!rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "inner FTS auxiliary is not standalone");
+    arg.is_inner_ = false;
+    arg.is_rebuild_index_ = true;
+    require(!rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "rebuild FTS is not standalone");
+    arg.is_rebuild_index_ = false;
+    arg.is_offline_rebuild_ = true;
+    require(!rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "offline rebuild FTS is not standalone");
+    arg.is_offline_rebuild_ = false;
+    arg.index_type_ = INDEX_TYPE_FTS_DOC_WORD_LOCAL;
+    require(!rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "docword auxiliary is not standalone");
+    arg.index_type_ = INDEX_TYPE_ROWKEY_DOC_ID_LOCAL;
+    require(!rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "mapping auxiliary is not standalone");
+    arg.index_type_ = INDEX_TYPE_VEC_DELTA_BUFFER_LOCAL;
+    require(!rootserver::ObFtsDirectPkStage2ATest::is_standalone_fts_create_arg(arg),
+            "vector auxiliary is not standalone FTS");
+  }
+
+  ObArenaAllocator allocator;
+  const ObDocIDType native_types[] = {
+      ObDocIDType::DIRECT_SIGNED_BIGINT_PK,
+      ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK,
+      ObDocIDType::HIDDEN_INC_PK,
+  };
+  for (const ObDocIDType type : native_types) {
+    const bool hidden = ObDocIDType::HIDDEN_INC_PK == type;
+    const uint64_t source_id = hidden
+        ? OB_HIDDEN_PK_INCREMENT_COLUMN_ID : OB_APP_MIN_COLUMN_ID;
+    const ObObjType obj_type = ObDocIDType::DIRECT_SIGNED_BIGINT_PK == type
+        ? ObIntType : ObUInt64Type;
+    ObTableSchema base(&allocator);
+    init_base_schema(base);
+    if (hidden) {
+      base.set_table_organization_mode(TOM_HEAP_ORGANIZED);
+    }
+    add_column(base, allocator, source_id, obj_type, 0, "native_source", 1);
+    if (hidden) {
+      ObColumnSchemaV2 *hidden_col = base.get_column_schema(source_id);
+      require(nullptr != hidden_col, "hidden source exists");
+      hidden_col->set_is_hidden(true);
+      hidden_col->set_charset_type(CHARSET_BINARY);
+      hidden_col->set_collation_type(CS_TYPE_BINARY);
+    }
+    require_valid_schema(base, "standalone native base fixture is valid");
+
+    ObTableSchema inverse(&allocator);
+    ObTableSchema unused_docword(&allocator);
+    init_persisted_family(inverse, unused_docword, allocator, type, "activation_gate");
+    require(OB_SUCCESS == rootserver::ObFtsDirectPkStage2ATest::validate_standalone_fts_generated_schema(
+                base, inverse, type, source_id),
+            "native generated inverse passes pre-persistence gate");
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_standalone_fts_generated_schema(
+                base, unused_docword, type, source_id),
+            "docword role cannot satisfy the initial inverse gate");
+
+    ObTableSchema cross_base_inverse(&allocator);
+    require(OB_SUCCESS == cross_base_inverse.assign(inverse), "copy inverse for base binding check");
+    cross_base_inverse.set_data_table_id(base.get_table_id() + 1);
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_standalone_fts_generated_schema(
+                base, cross_base_inverse, type, source_id),
+            "inverse from another base fails before persistence");
+
+    ObTableSchema malformed_base(&allocator);
+    require(OB_SUCCESS == malformed_base.assign(base), "copy native base fixture");
+    ObColumnSchemaV2 *malformed_source = malformed_base.get_column_schema(source_id);
+    require(nullptr != malformed_source, "copied native source exists");
+    if (hidden) {
+      malformed_source->set_is_hidden(false);
+    } else {
+      malformed_source->set_nullable(true);
+    }
+    require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_standalone_fts_generated_schema(
+                malformed_base, inverse, type, source_id),
+            "changed base identity fails before persistence");
+
+    if (!hidden) {
+      ObTableSchema unmarked_inverse(&allocator);
+      require(OB_SUCCESS == unmarked_inverse.assign(inverse), "copy direct inverse fixture");
+      ObColumnSchemaV2 *direct_col = unmarked_inverse.get_column_schema(source_id);
+      require(nullptr != direct_col, "copied direct source exists");
+      direct_col->del_column_flag(FTS_DIRECT_DOC_ID_COLUMN_FLAG);
+      require(OB_SCHEMA_ERROR == rootserver::ObFtsDirectPkStage2ATest::validate_standalone_fts_generated_schema(
+                  base, unmarked_inverse, type, source_id),
+              "missing direct marker fails before persistence");
+    }
+  }
+}
+
 void test_stage2a_explicit_adjust()
 {
   ObArenaAllocator allocator;
@@ -1987,6 +2102,7 @@ int main(int argc, char **argv)
   oceanbase::share::schema::test_durable_task_validation_and_provenance();
   oceanbase::share::schema::test_stage2a_selector();
   oceanbase::share::schema::test_stage2a_aux_marker_transport();
+  oceanbase::share::schema::test_standalone_fts_activation_boundary();
   oceanbase::share::schema::test_stage2a_explicit_adjust();
   std::puts("fts_direct_pk_stage1_test: PASS");
   return 0;
