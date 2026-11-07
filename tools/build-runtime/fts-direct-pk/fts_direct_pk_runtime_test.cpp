@@ -41,12 +41,14 @@ class ObDASFuncDataIterTestPeer
 {
 public:
   static int prepare_domain_exprs(
-      ObDASFuncDataIter &iter, ObExpr *first_expr, ObExpr *second_expr)
+      ObDASFuncDataIter &iter, ObExpr *first_expr, ObExpr *second_expr,
+      ObDASIter **sources)
   {
     int ret = OB_SUCCESS;
     ObSEArray<std::pair<ObDocIdExt, int>, 4> first_keys;
     ObSEArray<std::pair<ObDocIdExt, int>, 4> second_keys;
     iter.iter_count_ = 2;
+    iter.tr_merge_iters_ = sources;
     if (OB_FAIL(iter.domain_id_exprs_.push_back(first_expr))) {
     } else if (OB_FAIL(iter.domain_id_exprs_.push_back(second_expr))) {
     } else if (OB_FAIL(iter.child_doc_ids_.push_back(first_keys))) {
@@ -180,6 +182,30 @@ void require(const bool condition, const char *message)
     std::abort();
   }
 }
+
+// DAS iterators use arena allocation and explicit release, as create_das_iter
+// does. Their base destructor calls a virtual release hook after derived
+// destruction, so ordinary stack destruction is not their lifetime contract.
+template <typename Iter>
+class ScopedDASIter
+{
+public:
+  ScopedDASIter() : allocator_("DASIterFixture"), iter_(OB_NEWx(Iter, &allocator_))
+  {
+    require(nullptr != iter_, "allocate DAS iterator fixture");
+  }
+  ~ScopedDASIter()
+  {
+    require(OB_SUCCESS == iter_->release(), "release DAS iterator fixture");
+    allocator_.free(iter_);
+  }
+  Iter &get() { return *iter_; }
+  ScopedDASIter(const ScopedDASIter &) = delete;
+  ScopedDASIter &operator=(const ScopedDASIter &) = delete;
+private:
+  ObArenaAllocator allocator_;
+  Iter *iter_;
+};
 
 class AbortLobReadService final : public ObILobReadService
 {
@@ -603,9 +629,11 @@ void test_functional_native_rowkey_capture()
     sql::ObExpr second_expr;
     first_expr.datum_meta_.type_ = unsigned_type ? ObUInt64Type : ObIntType;
     second_expr.datum_meta_ = first_expr.datum_meta_;
-    sql::ObDASFuncDataIter iter;
+    sql::ObDASIter *sources[] = {nullptr, nullptr};
+    ScopedDASIter<sql::ObDASFuncDataIter> iter_owner;
+    sql::ObDASFuncDataIter &iter = iter_owner.get();
     require(OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::prepare_domain_exprs(
-                iter, &first_expr, &second_expr), "prepare native functional children");
+                iter, &first_expr, &second_expr, sources), "prepare native functional children");
     ObObj key;
     ObRowkey rowkey(&key, 1);
     for (int64_t ordinal = 0; ordinal < 2; ++ordinal) {
@@ -650,7 +678,8 @@ void test_functional_native_rowkey_capture()
                 && 1 == sql::ObDASFuncDataIterTestPeer::get_child_keys(iter, 1).count(),
             "rollback earlier child append when a later child ordinal is invalid");
   }
-  sql::ObDASFuncDataIter empty_iter;
+  ScopedDASIter<sql::ObDASFuncDataIter> empty_iter_owner;
+  sql::ObDASFuncDataIter &empty_iter = empty_iter_owner.get();
   ObObj keys[2];
   keys[0].set_int(1);
   keys[1].set_int(2);
@@ -684,9 +713,11 @@ void test_functional_current_row_frame_capture()
   sequence_expr.datum_off_ = sizeof(ObDatum);
   sequence_expr.batch_idx_mask_ = 0;
 
-  sql::ObDASFuncDataIter iter;
+  sql::ObDASIter *sources[] = {nullptr, nullptr};
+  ScopedDASIter<sql::ObDASFuncDataIter> iter_owner;
+  sql::ObDASFuncDataIter &iter = iter_owner.get();
   require(OB_SUCCESS == sql::ObDASFuncDataIterTestPeer::prepare_domain_exprs(
-              iter, &native_expr, &sequence_expr),
+              iter, &native_expr, &sequence_expr, sources),
           "prepare production functional iterator child expressions");
   ObSEArray<sql::ObExpr *, 1> trigger_rowkey_exprs;
   require(OB_SUCCESS == trigger_rowkey_exprs.push_back(&sequence_expr),
@@ -924,9 +955,12 @@ void test_match_child_shapes_and_sources()
               &canonical_domain_expr, &canonical_relevance_expr),
           "reject match child sort comparator count mismatch");
 
-  sql::ObDASTRMergeIter first_source;
-  sql::ObDASTRMergeIter second_source;
-  sql::ObDASMatchIter match_iter;
+  ScopedDASIter<sql::ObDASTRMergeIter> first_source_owner;
+  ScopedDASIter<sql::ObDASTRMergeIter> second_source_owner;
+  ScopedDASIter<sql::ObDASMatchIter> match_iter_owner;
+  sql::ObDASTRMergeIter &first_source = first_source_owner.get();
+  sql::ObDASTRMergeIter &second_source = second_source_owner.get();
+  sql::ObDASMatchIter &match_iter = match_iter_owner.get();
   require(OB_SUCCESS == sql::ObDASMatchIterTestPeer::set_sources(
               match_iter, &first_source, &second_source),
           "store typed match max-score sources");
