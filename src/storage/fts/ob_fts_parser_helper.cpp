@@ -329,13 +329,33 @@ int ObFTParseHelper::init(
     const common::ObString &parser_name,
     const common::ObString &parser_properties)
 {
+  return init_impl(allocator, parser_name, &parser_properties, nullptr);
+}
+
+int ObFTParseHelper::init(
+    common::ObIAllocator *allocator,
+    const common::ObString &parser_name,
+    const ObFTParserJsonProps &parser_properties)
+{
+  return init_impl(allocator, parser_name, nullptr, &parser_properties);
+}
+
+int ObFTParseHelper::init_impl(
+    common::ObIAllocator *allocator,
+    const common::ObString &parser_name,
+    const common::ObString *parser_properties,
+    const ObFTParserJsonProps *normalized_properties)
+{
   int ret = OB_SUCCESS;
   if (OB_UNLIKELY(is_inited_)) {
     ret = OB_INIT_TWICE;
-  } else if (OB_ISNULL(allocator) || OB_UNLIKELY(parser_name.empty())) {
+  } else if (OB_ISNULL(allocator) || OB_UNLIKELY(parser_name.empty())
+             || OB_UNLIKELY((parser_properties == nullptr) == (normalized_properties == nullptr))) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(parser_name_.parse_from_str(parser_name.ptr(), parser_name.length()))) {
-  } else if (OB_FAIL(parser_property_.parse_for_parser_helper(parser_name_, parser_properties))) {
+  } else if (OB_FAIL(parser_properties != nullptr
+                     ? parser_property_.parse_for_parser_helper(parser_name_, *parser_properties)
+                     : parser_property_.parse_for_parser_helper(parser_name_, *normalized_properties))) {
   } else if (OB_FAIL(parser_name_.get_desc(parser_desc_))) {
   } else if (OB_ISNULL(parser_desc_)) {
     ret = OB_ERR_UNEXPECTED;

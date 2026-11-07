@@ -43,6 +43,7 @@ public:
 
   int parse_from_valid_str(const ObString &str);
 
+  bool is_inited() const { return is_inited_; }
   bool is_empty() const;
 
   int config_set_min_token_size(const int64_t size);
@@ -137,6 +138,7 @@ public:
   ObFTParserProperty();
   ~ObFTParserProperty() = default;
   int parse_for_parser_helper(const ObFTParser &parser, const ObString &json_str);
+  int parse_for_parser_helper(const ObFTParser &parser, const ObFTParserJsonProps &properties);
 
   bool is_equal(const ObFTParserProperty &other) const
   {
@@ -157,6 +159,11 @@ public:
                K_(min_ngram_token_size),
                K_(max_ngram_token_size),
                K_(ik_mode_smart));
+
+private:
+  int parse_from_properties(const ObFTParser &parser,
+                            const ObFTParserJsonProps &properties,
+                            bool use_defaults);
 
 public:
   int64_t min_token_size_;

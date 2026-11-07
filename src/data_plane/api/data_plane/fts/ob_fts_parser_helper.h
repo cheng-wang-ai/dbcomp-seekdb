@@ -161,6 +161,12 @@ public:
       common::ObIAllocator *allocator,
       const common::ObString &parser_name,
       const common::ObString &parser_properties);
+  // The caller initializes and normalizes these properties before init().
+  // They are consumed synchronously; no reference to the JSON tree is retained.
+  int init(
+      common::ObIAllocator *allocator,
+      const common::ObString &parser_name,
+      const ObFTParserJsonProps &parser_properties);
   /**
    * Split document into multiple words
    *
@@ -207,6 +213,11 @@ public:
   TO_STRING_KV(KP_(allocator), K_(parser_name), KP_(parser_desc), K_(is_inited));
 
 private:
+  int init_impl(
+      common::ObIAllocator *allocator,
+      const common::ObString &parser_name,
+      const common::ObString *parser_properties,
+      const ObFTParserJsonProps *normalized_properties);
   static int segment(
       const ObFTParserProperty &property,
       const int64_t parser_version,

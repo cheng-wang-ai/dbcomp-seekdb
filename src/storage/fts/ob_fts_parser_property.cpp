@@ -1020,6 +1020,26 @@ int ObFTParserProperty::parse_for_parser_helper(const ObFTParser &parser, const 
   if (OB_FAIL(props.init())) {
   } else if (OB_FAIL(props.parse_from_valid_str(json_str))) {
   } else {
+    // Preserve the string API distinction between an empty string and "{}".
+    ret = parse_from_properties(parser, props, json_str.empty());
+  }
+  return ret;
+}
+
+int ObFTParserProperty::parse_for_parser_helper(
+    const ObFTParser &parser, const ObFTParserJsonProps &properties)
+{
+  // to_format_json() represents an empty normalized object as an empty string.
+  return parse_from_properties(parser, properties, properties.is_empty());
+}
+
+int ObFTParserProperty::parse_from_properties(
+    const ObFTParser &parser, const ObFTParserJsonProps &props, bool use_defaults)
+{
+  int ret = OB_SUCCESS;
+  if (OB_UNLIKELY(!props.is_inited())) {
+    ret = OB_NOT_INIT;
+  } else {
     if (parser.is_ik()) {
       // set dict tables and copy dict name
       dict_table_ = ObString(ObFTSLiteral::CONFIG_NAME_DICT_TABLE);
@@ -1037,26 +1057,26 @@ int ObFTParserProperty::parse_for_parser_helper(const ObFTParser &parser, const 
         }
       }
     } else if (parser.is_space()) {
-      if (json_str.empty()) {
+      if (use_defaults) {
         min_token_size_ = ObFTSLiteral::FT_DEFAULT_MIN_TOKEN_SIZE;
         max_token_size_ = ObFTSLiteral::FT_DEFAULT_MAX_TOKEN_SIZE;
       } else if (OB_FAIL(props.config_get_min_token_size(min_token_size_))) {
       } else if (OB_FAIL(props.config_get_max_token_size(max_token_size_))) {
       }
     } else if (parser.is_ngram()) {
-      if (json_str.empty()) {
+      if (use_defaults) {
         ngram_token_size_ = ObFTSLiteral::FT_DEFAULT_NGRAM_TOKEN_SIZE;
       } else if (OB_FAIL(props.config_get_ngram_token_size(ngram_token_size_))) {
       }
     } else if (parser.is_beng()) {
-      if (json_str.empty()) {
+      if (use_defaults) {
         min_token_size_ = ObFTSLiteral::FT_DEFAULT_MIN_TOKEN_SIZE;
         max_token_size_ = ObFTSLiteral::FT_DEFAULT_MAX_TOKEN_SIZE;
       } else if (OB_FAIL(props.config_get_min_token_size(min_token_size_))) {
       } else if (OB_FAIL(props.config_get_max_token_size(max_token_size_))) {
       }
     } else if (parser.is_ngram2()) {
-      if (json_str.empty()) {
+      if (use_defaults) {
         min_ngram_token_size_ = ObFTSLiteral::FT_DEFAULT_MIN_NGRAM_SIZE;
         max_ngram_token_size_ = ObFTSLiteral::FT_DEFAULT_MAX_NGRAM_SIZE;
       } else if (OB_FAIL(props.config_get_min_ngram_token_size(min_ngram_token_size_))) {
