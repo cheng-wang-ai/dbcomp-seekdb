@@ -146,6 +146,10 @@ void ObSortOpImpl::ObAdaptiveQS::aqs_radix(int64_t l, int64_t r,
                                             int64_t offset,
                                             int64_t depth_limit)
 {
+  if ((r - l) < 16) {
+    insertion_sort(l, r, common_prefix, offset);
+    return;
+  }
   int more_pos = l, done_pos = l;
   int cache_offset = offset;
 
