@@ -42,7 +42,9 @@ public:
     : cg_(cg)
   { }
 
-  int generate_tsc_ctdef(ObLogTableScan &op, ObTableScanCtDef &tsc_ctdef);
+  int generate_tsc_ctdef(ObLogTableScan &op,
+                         ObTableScanCtDef &tsc_ctdef,
+                         const bool is_vectorized);
   int generate_agent_vt_access_meta(const ObLogTableScan &op, ObTableScanSpec &spec);
   int generate_tsc_filter(const ObLogTableScan &op, ObTableScanSpec &spec);
   int generate_pd_storage_flag(const ObLogPlan *log_plan,
@@ -189,7 +191,8 @@ private:
                              const DASScanCGCtx &cg_ctx,
                              ObTableScanCtDef &tsc_ctdef,
                              ObDASScanCtDef &scan_ctdef,
-                             ObDASBaseCtDef *&root_ctdef);
+                             ObDASBaseCtDef *&root_ctdef,
+                             const bool cardinality_only = false);
   int generate_vec_idx_ctdef(const ObLogTableScan &op, ObTableScanCtDef &tsc_ctdef, ObDASBaseCtDef *&root_ctdef);
   int calc_enable_use_simplified_scan(const ObLogTableScan &op, const ExprFixedArray &result_outputs, ObDASBaseCtDef *root_ctdef);
   int generate_vec_spiv_aux_idx_tbl_ctdef(const ObLogTableScan &op,
@@ -231,7 +234,8 @@ private:
                                            const ObLogTableScan &op,
                                            ObDASScanCtDef &scan_ctdef);
   int generate_text_ir_spec_exprs(const ObTextRetrievalInfo &tr_info,
-                                  ObDASIRScanCtDef &text_ir_scan_ctdef);
+                                  ObDASIRScanCtDef &text_ir_scan_ctdef,
+                                  const bool cardinality_only);
   int check_skip_index_validity(const ObTextRetrievalInfo &tr_info, bool &is_valid) const;
   int generate_text_block_max_scan_ctdef(const ObTextRetrievalInfo &tr_info,
                                          ObDASIRScanCtDef &text_ir_scan_ctdef);

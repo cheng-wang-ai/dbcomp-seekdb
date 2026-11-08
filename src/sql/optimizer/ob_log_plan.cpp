@@ -137,6 +137,7 @@ static bool can_skip_text_retrieval_relevance(const ObDMLStmt *stmt,
     }
     // Subquery rewrites can observe MATCH score outside the access-path filters.
     const bool is_direct_scalar_count = select_stmt->is_single_table_stmt()
+        && 1 == select_stmt->get_condition_size()
         && select_stmt->is_scala_group_by()
         && 1 == select_stmt->get_select_item_size()
         && 1 == select_stmt->get_aggr_item_size()

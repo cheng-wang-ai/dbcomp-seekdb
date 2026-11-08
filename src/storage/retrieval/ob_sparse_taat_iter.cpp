@@ -162,7 +162,8 @@ int ObSRTaaTIterImpl::get_next_rows(const int64_t capacity, int64_t &count)
       }
     }
 
-    if ((OB_SUCC(ret) || OB_ITER_END == ret) && count > 0) {
+    if ((OB_SUCC(ret) || OB_ITER_END == ret) && count > 0
+        && !iter_param_->cardinality_only_) {
       ObEvalCtx *eval_ctx = iter_param_->eval_ctx_;
       ObDatum &id_datum = iter_param_->id_proj_expr_->locate_expr_datum(*eval_ctx, 0);
       set_datum_func_(id_datum, cache_first_id_);
@@ -435,7 +436,8 @@ int ObSRTaaTIterImpl::project_results(const int64_t safe_capacity, int64_t &coun
 {
   int ret = OB_SUCCESS;
   ObEvalCtx *eval_ctx = iter_param_->eval_ctx_;
-  ObDatum *id_datum = iter_param_->id_proj_expr_->locate_batch_datums(*eval_ctx);
+  ObDatum *id_datum = iter_param_->cardinality_only_
+      ? nullptr : iter_param_->id_proj_expr_->locate_batch_datums(*eval_ctx);
   ObExpr *relevance_expr = iter_param_->relevance_proj_expr_;
   ObDatum *relevance_datum = nullptr;
   ObExpr *filter_expr = iter_param_->filter_expr_;
@@ -450,12 +452,14 @@ int ObSRTaaTIterImpl::project_results(const int64_t safe_capacity, int64_t &coun
   for (; OB_SUCC(ret) && count < safe_capacity && *cur_map_iter_ != hash_maps_[cur_map_idx_]->end(); ++(*cur_map_iter_)) {
     ObEvalCtx::BatchInfoScopeGuard guard(*eval_ctx);
     guard.set_batch_idx(count);
-    set_datum_func_(id_datum[count], (*cur_map_iter_)->first);
+    if (!iter_param_->cardinality_only_) {
+      set_datum_func_(id_datum[count], (*cur_map_iter_)->first);
+    }
     if (iter_param_->need_project_relevance()) {
       relevance_datum[count].set_double((*cur_map_iter_)->second);
       relevance_expr->set_evaluated_flag(*eval_ctx);
     }
-    if (0 == count) {
+    if (0 == count && !iter_param_->cardinality_only_) {
       cache_first_id_ = (*cur_map_iter_)->first;
     }
 

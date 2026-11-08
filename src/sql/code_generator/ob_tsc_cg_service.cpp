@@ -29,9 +29,28 @@ using namespace share::schema;
 namespace sql
 {
 
-int ObTscCgService::generate_tsc_ctdef(ObLogTableScan &op, ObTableScanCtDef &tsc_ctdef)
+int ObTscCgService::generate_tsc_ctdef(ObLogTableScan &op,
+                                               ObTableScanCtDef &tsc_ctdef,
+                                               const bool is_vectorized)
 {
   int ret = OB_SUCCESS;
+  const ObTextRetrievalInfo &tr_info = op.get_text_retrieval_info();
+  const bool cardinality_only = is_vectorized
+      && op.is_text_retrieval_scan()
+      && !op.has_func_lookup()
+      && !op.has_es_match()
+      && !op.has_merge_fts_index()
+      && !op.use_index_merge()
+      && !op.get_index_back()
+      && !op.use_batch()
+      && nullptr == op.get_offset_expr()
+      && op.get_output_exprs().empty()
+      && op.get_filter_exprs().empty()
+      && op.get_pushdown_filter_exprs().empty()
+      && !tr_info.requires_mapping()
+      && !tr_info.need_calc_relevance_
+      && nullptr == tr_info.pushdown_match_filter_
+      && !tr_info.need_sort();
   ObDASScanCtDef &scan_ctdef = tsc_ctdef.scan_ctdef_;
   ObDASBaseCtDef *root_ctdef = nullptr;
   ObQueryFlag query_flag;
@@ -132,7 +151,8 @@ int ObTscCgService::generate_tsc_ctdef(ObLogTableScan &op, ObTableScanCtDef &tsc
     if (tr_info.requires_mapping()) {
       cg_ctx.set_fts_mapping(DASScanCGCtx::FTS_DOC_TO_ROWKEY, tr_info.doc_id_idx_tid_);
     }
-    if (OB_FAIL(generate_text_ir_ctdef(op, cg_ctx, tsc_ctdef, tsc_ctdef.scan_ctdef_, root_ctdef))) {
+    if (OB_FAIL(generate_text_ir_ctdef(
+        op, cg_ctx, tsc_ctdef, tsc_ctdef.scan_ctdef_, root_ctdef, cardinality_only))) {
     } else {
       need_attach = true;
     }
@@ -1834,7 +1854,8 @@ int ObTscCgService::generate_text_ir_ctdef(const ObLogTableScan &op,
                                            const DASScanCGCtx &cg_ctx,
                                            ObTableScanCtDef &tsc_ctdef,
                                            ObDASScanCtDef &scan_ctdef,
-                                           ObDASBaseCtDef *&root_ctdef)
+                                           ObDASBaseCtDef *&root_ctdef,
+                                           const bool cardinality_only)
 {
   int ret = OB_SUCCESS;
   const ObTextRetrievalInfo &tr_info = cg_ctx.is_vec_iter_func_lookup_ ? op.get_vec_iter_tr_infos().at(cg_ctx.curr_func_lookup_idx_)
@@ -1936,7 +1957,8 @@ int ObTscCgService::generate_text_ir_ctdef(const ObLogTableScan &op,
 
   if (OB_SUCC(ret)) {
     root_ctdef = ir_scan_ctdef;
-    if (OB_FAIL(generate_text_ir_spec_exprs(tr_info, *ir_scan_ctdef))) {
+    if (OB_FAIL(generate_text_ir_spec_exprs(
+        tr_info, *ir_scan_ctdef, cardinality_only))) {
     } else {
       const ObCostTableScanInfo *est_cost_info = op.get_est_cost_info();
       int partition_row_cnt = 0;
@@ -3088,7 +3110,8 @@ int ObTscCgService::generate_spiv_block_max_spec(
 }
 
 int ObTscCgService::generate_text_ir_spec_exprs(const ObTextRetrievalInfo &tr_info,
-                                                ObDASIRScanCtDef &text_ir_scan_ctdef)
+                                                ObDASIRScanCtDef &text_ir_scan_ctdef,
+                                                const bool cardinality_only)
 {
   int ret = OB_SUCCESS;
   ObSEArray<ObExpr *, 4> result_output;
@@ -3123,7 +3146,8 @@ int ObTscCgService::generate_text_ir_spec_exprs(const ObTextRetrievalInfo &tr_in
         text_ir_scan_ctdef.inv_scan_doc_length_col_ =
             text_ir_scan_ctdef.get_inv_idx_scan_ctdef()->pd_expr_spec_.access_exprs_.at(doc_length_col_idx);
       }
-      if (OB_FAIL(result_output.push_back(text_ir_scan_ctdef.inv_scan_domain_id_col_))) {
+      if (!cardinality_only
+          && OB_FAIL(result_output.push_back(text_ir_scan_ctdef.inv_scan_domain_id_col_))) {
       }
     }
   }

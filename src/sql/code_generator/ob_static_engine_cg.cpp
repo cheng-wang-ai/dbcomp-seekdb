@@ -3575,7 +3575,8 @@ int ObStaticEngineCG::generate_normal_tsc(ObLogTableScan &op, ObTableScanSpec &s
   }
 
   if (OB_SUCC(ret)) {
-    if (OB_FAIL(tsc_cg_service_.generate_tsc_ctdef(op, spec.tsc_ctdef_))) {
+    if (OB_FAIL(tsc_cg_service_.generate_tsc_ctdef(
+        op, spec.tsc_ctdef_, spec.is_vectorized()))) {
     }
     LOG_TRACE("CG index table scan",
               K(spec.tsc_ctdef_.scan_ctdef_.ref_table_id_),
