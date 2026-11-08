@@ -44,6 +44,11 @@ int ObFTCacheDict::match(const ObString &single_word, ObDATrieHit &hit) const
   return reader_.match_with_hit(single_word, hit, hit);
 }
 
+int ObFTCacheDict::match(const FTSingleWordQuery &query, ObDATrieHit &hit) const
+{
+  return reader_.match_with_hit(query, hit, hit);
+}
+
 int ObFTCacheDict::match(const ObString &words, bool &is_match) const
 {
   int ret = OB_SUCCESS;
@@ -74,6 +79,13 @@ int ObFTCacheDict::match_with_hit(const ObString &single_word,
                                   ObDATrieHit &hit) const
 {
   return reader_.match_with_hit(single_word, last_hit, hit);
+}
+
+int ObFTCacheDict::match_with_hit(const FTSingleWordQuery &query,
+                                  const ObDATrieHit &last_hit,
+                                  ObDATrieHit &hit) const
+{
+  return reader_.match_with_hit(query, last_hit, hit);
 }
 
 int ObFTCacheDict::make_and_fetch_cache_entry(const ObFTDictDesc &desc,

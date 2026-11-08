@@ -23,6 +23,31 @@ namespace oceanbase
 {
 namespace storage
 {
+class FTSingleWordQuery final
+{
+public:
+  explicit FTSingleWordQuery(const ObString &word)
+      : word_(word), hash_(0), hash_ready_(false)
+  {
+  }
+
+  const ObString &word() const { return word_; }
+
+  uint64_t hash(const ObString &normalized_word) const
+  {
+    if (!hash_ready_) {
+      hash_ = normalized_word.hash();
+      hash_ready_ = true;
+    }
+    return hash_;
+  }
+
+private:
+  ObString word_;
+  mutable uint64_t hash_;
+  mutable bool hash_ready_;
+};
+
 /**
  * @class ObDATrieHit
  * @brief Record the matching path in a Double-Array-Trie and some info.
@@ -119,10 +144,22 @@ public:
   // Match single word.
   virtual int match(const ObString &single_word, ObDATrieHit &hit) const = 0;
 
+  virtual int match(const FTSingleWordQuery &query, ObDATrieHit &hit) const
+  {
+    return match(query.word(), hit);
+  }
+
   // Match single word with hit.
   virtual int match_with_hit(const ObString &single_word,
                              const ObDATrieHit &last_hit,
                              ObDATrieHit &hit) const = 0;
+
+  virtual int match_with_hit(const FTSingleWordQuery &query,
+                             const ObDATrieHit &last_hit,
+                             ObDATrieHit &hit) const
+  {
+    return match_with_hit(query.word(), last_hit, hit);
+  }
 };
 
 } // namespace storage

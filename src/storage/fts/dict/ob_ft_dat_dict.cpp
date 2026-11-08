@@ -251,6 +251,15 @@ int ObFTDATReader<DATA_TYPE>::match_with_hit(const ObString &ft_char,
                                              const ObDATrieHit &last_hit,
                                              ObDATrieHit &hit) const
 {
+  FTSingleWordQuery query(ft_char);
+  return match_with_hit(query, last_hit, hit);
+}
+
+template <typename DATA_TYPE>
+int ObFTDATReader<DATA_TYPE>::match_with_hit(const FTSingleWordQuery &query,
+                                             const ObDATrieHit &last_hit,
+                                             ObDATrieHit &hit) const
+{
   int ret = OB_SUCCESS;
   ObFTWordCode code;
   hit.set_unmatch();
@@ -259,8 +268,10 @@ int ObFTDATReader<DATA_TYPE>::match_with_hit(const ObString &ft_char,
   int32_t *check = reinterpret_cast<int32_t *>(dat_->buff + dat_->check_offset_);
 
   ObFTSingleWord word;
+  const ObString &ft_char = query.word();
   word.set_word(ft_char.ptr(), ft_char.length());
-  if (OB_FAIL(dat_->get_map()->find(word, code)) && OB_ENTRY_NOT_EXIST != ret) {
+  if (OB_FAIL(dat_->get_map()->find_with_hash(word, query.hash(word.get_word()), code))
+      && OB_ENTRY_NOT_EXIST != ret) {
   } else if (OB_ENTRY_NOT_EXIST == ret) {
     ret = OB_SUCCESS;
     hit.set_unmatch();
@@ -301,8 +312,14 @@ ObArrayHashMap *ObFTDAT::get_map() { return reinterpret_cast<ObArrayHashMap *>(b
 
 int ObArrayHashMap::find(const ObFTSingleWord &word, ObFTWordCode &code) const
 {
+  return find_with_hash(word, word.get_word().hash(), code);
+}
+
+int ObArrayHashMap::find_with_hash(const ObFTSingleWord &word,
+                                   const uint64_t hash,
+                                   ObFTWordCode &code) const
+{
   int ret = OB_ENTRY_NOT_EXIST;
-  uint64_t hash = word.get_word().hash();
   uint64_t index = hash % header_.capacity_;
   while (header_.data[index].used) {
     if (header_.data[index].word == word) {
