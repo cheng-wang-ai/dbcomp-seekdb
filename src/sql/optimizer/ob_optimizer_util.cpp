@@ -6947,49 +6947,70 @@ int ObOptimizerUtil::check_can_encode_sortkey(const common::ObIArray<OrderItem> 
   bool has_hint = false;
   can_sort_opt = true;
   bool old_can_opt = false;
+  bool check_online_ddl_hint_safety = false;
+  bool has_encodable_varchar = false;
   const ObOptParamHint opt_params = plan.get_optimizer_context().get_global_hint().opt_params_;
   if (OB_FAIL(opt_params.has_opt_param(ObOptParamHint::ENABLE_NEWSORT, has_hint))) {
   } else if (has_hint) {
     if (OB_FAIL(opt_params.get_bool_opt_param(ObOptParamHint::ENABLE_NEWSORT, can_sort_opt))) {
+    } else {
+      check_online_ddl_hint_safety =
+          can_sort_opt && plan.get_optimizer_context().is_online_ddl();
     }
   } else {
     can_sort_opt &= config::_enable_newsort();
+  }
 
+  if (OB_SUCC(ret) && can_sort_opt && (!has_hint || check_online_ddl_hint_safety)) {
     for (int64_t i = 0; OB_SUCC(ret) && can_sort_opt && i < order_keys.count(); i++) {
-      if (!ObOrderPerservingEncoder::can_encode_sortkey(
-                            order_keys.at(i).expr_->get_data_type(),
-                            order_keys.at(i).expr_->get_collation_type())) {
+      const ObObjType data_type = order_keys.at(i).expr_->get_data_type();
+      const ObCollationType collation_type = order_keys.at(i).expr_->get_collation_type();
+      const bool can_encode_varchar = check_online_ddl_hint_safety
+          && ObVarcharType == data_type
+          && ObOrderPerservingEncoder::can_encode_sortkey(ObCharType, collation_type);
+      has_encodable_varchar |= can_encode_varchar;
+      if (!can_encode_varchar
+          && !ObOrderPerservingEncoder::can_encode_sortkey(data_type, collation_type)) {
         can_sort_opt = false;
-      } else if (OB_FAIL(sort_keys.push_back(order_keys.at(i).expr_))) {
+      } else if (!check_online_ddl_hint_safety
+                 && OB_FAIL(sort_keys.push_back(order_keys.at(i).expr_))) {
       } else { /* do nothing */ }
     }
     old_can_opt = can_sort_opt;
 
-    // add width / row size policy, EN_ENABLE_NEWSORT_FORCE tracepoint will skip it
-    if (OB_FAIL(ret)) {
-      // do nothing
-    } else if (!can_sort_opt) {
-      // do nothing
-    } else if (OB_FAIL(ObOptEstCost::estimate_width_for_exprs(plan.get_basic_table_metas(),
-                                                              plan.get_selectivity_ctx(),
-                                                              sort_keys,
-                                                              avg_len))) {
-    } else if (avg_len > 256) {
-      can_sort_opt = false;
-    } else if (card < 1000) {
-      can_sort_opt = false;
-    } else if (avg_len < 64 && card < 100000) {
-      can_sort_opt = false;
-    } else if (avg_len > 64 && avg_len < 128 && card < 1500000 ) {
-      can_sort_opt = false;
-    } else {
-      // do nothing
-    }
+    // Explicit true keeps its force semantics after capability validation.
+    // FTS word expansion happens during execution; logical card counts documents.
+    if (!check_online_ddl_hint_safety) {
+      // add width / row size policy, EN_ENABLE_NEWSORT_FORCE tracepoint will skip it
+      if (OB_FAIL(ret)) {
+        // do nothing
+      } else if (!can_sort_opt) {
+        // do nothing
+      } else if (OB_FAIL(ObOptEstCost::estimate_width_for_exprs(plan.get_basic_table_metas(),
+                                                                plan.get_selectivity_ctx(),
+                                                                sort_keys,
+                                                                avg_len))) {
+      } else if (avg_len > 256) {
+        can_sort_opt = false;
+      } else if (card < 1000) {
+        can_sort_opt = false;
+      } else if (avg_len < 64 && card < 100000) {
+        can_sort_opt = false;
+      } else if (avg_len > 64 && avg_len < 128 && card < 1500000 ) {
+        can_sort_opt = false;
+      } else {
+        // do nothing
+      }
 
-    int tmp_ret = OB_SUCCESS;
-    tmp_ret = OB_E(EventTable::EN_ENABLE_NEWSORT_FORCE) OB_SUCCESS;
-    if (OB_SUCCESS != tmp_ret) {
-      can_sort_opt = old_can_opt;
+      int tmp_ret = OB_SUCCESS;
+      tmp_ret = OB_E(EventTable::EN_ENABLE_NEWSORT_FORCE) OB_SUCCESS;
+      if (OB_SUCCESS != tmp_ret) {
+        can_sort_opt = old_can_opt;
+      }
+    }
+    if (OB_SUCC(ret) && can_sort_opt && check_online_ddl_hint_safety) {
+      LOG_DEBUG("encoded sortkey forced for online ddl after capability validation",
+                K(card), K(has_hint), K(has_encodable_varchar));
     }
   }
   return ret;
