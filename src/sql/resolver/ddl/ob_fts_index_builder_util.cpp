@@ -253,6 +253,11 @@ bool ObFtsIndexBuilderUtil::is_native_fts_aux_reorder_pair(
   uint64_t target_doc_id = OB_INVALID_ID;
   uint64_t source_word_id = OB_INVALID_ID;
   uint64_t target_word_id = OB_INVALID_ID;
+  ObSkipIndexColumnAttr expected_word_count_attr;
+  expected_word_count_attr.set_bm25_token_freq_param();
+  expected_word_count_attr.set_sum();
+  ObSkipIndexColumnAttr expected_doc_length_attr;
+  expected_doc_length_attr.set_bm25_doc_len_param();
   static const char suffix[] = "_fts_doc_word";
   const int64_t suffix_length = sizeof(suffix) - 1;
   const ObString &source_name = source.get_table_name_str();
@@ -278,24 +283,43 @@ bool ObFtsIndexBuilderUtil::is_native_fts_aux_reorder_pair(
          valid && iter != source.column_end(); ++iter) {
       const ObColumnSchemaV2 *source_col = *iter;
       const ObColumnSchemaV2 *target_col = nullptr;
-      if (nullptr == source_col
-          || nullptr == (target_col = target.get_column_schema(source_col->get_column_id()))
+      if (nullptr == source_col) {
+        valid = false;
+      } else {
+        const ObSkipIndexColumnAttr &source_skip_attr = source_col->get_skip_index_attr();
+        const bool is_word_count = source_skip_attr.get_packed_value()
+            == expected_word_count_attr.get_packed_value()
+            && source_skip_attr.has_bm25_token_freq_param()
+            && source_skip_attr.has_sum()
+            && !source_skip_attr.has_bm25_doc_len_param();
+        const bool is_doc_length = source_skip_attr.get_packed_value()
+            == expected_doc_length_attr.get_packed_value()
+            && source_skip_attr.has_bm25_doc_len_param()
+            && !source_skip_attr.has_bm25_token_freq_param()
+            && !source_skip_attr.has_sum();
+        if (nullptr == (target_col = target.get_column_schema(source_col->get_column_id()))
           || source_col->get_column_name_str() != target_col->get_column_name_str()
           || source_col->get_meta_type() != target_col->get_meta_type()
           || source_col->get_accuracy() != target_col->get_accuracy()
           || source_col->is_nullable() != target_col->is_nullable()
           || source_col->is_word_segment_column() != target_col->is_word_segment_column()
           || source_col->is_word_segment_column() != (source_col->get_column_id() == source_word_id)
+          || source_skip_attr.get_packed_value()
+              != target_col->get_skip_index_attr().get_packed_value()
           || (source_col->is_word_count_column() && source_col->is_doc_length_column())
-          || ((source_col->is_word_count_column() || source_col->is_doc_length_column())
+          || (target_col->is_word_count_column() && target_col->is_doc_length_column())
+          || (source_col->is_word_count_column() && !is_word_count)
+          || (source_col->is_doc_length_column() && !is_doc_length)
+          || (target_col->is_word_count_column() && !is_word_count)
+          || (target_col->is_doc_length_column() && !is_doc_length)
+          || ((is_word_count || is_doc_length)
               && (source_col->get_column_id() == source_doc_id
-                  || source_col->get_column_id() == source_word_id))
-          || source_col->is_word_count_column() != target_col->is_word_count_column()
-          || source_col->is_doc_length_column() != target_col->is_doc_length_column()) {
-        valid = false;
-      } else {
-        word_count_columns += source_col->is_word_count_column() ? 1 : 0;
-        doc_length_columns += source_col->is_doc_length_column() ? 1 : 0;
+                  || source_col->get_column_id() == source_word_id))) {
+          valid = false;
+        } else {
+          word_count_columns += is_word_count ? 1 : 0;
+          doc_length_columns += is_doc_length ? 1 : 0;
+        }
       }
     }
     valid = valid && 1 == word_count_columns && 1 == doc_length_columns;
