@@ -237,6 +237,12 @@ int ObSRDaaTIterImpl::get_next_rows(const int64_t capacity, int64_t &count)
     const int64_t real_capacity = MIN(capacity, iter_param_->max_batch_size_);
     while (OB_SUCC(ret) && count < real_capacity) {
       if (iter_param_->cached_run_enabled_
+          && iter_param_->id_proj_expr_->datum_meta_.type_ == common::ObIntType
+          && OB_FAIL(do_native_count_window(real_capacity, count))) {
+        if (OB_UNLIKELY(OB_ITER_END != ret)) {
+        }
+      } else if (iter_param_->cached_run_enabled_
+          && iter_param_->id_proj_expr_->datum_meta_.type_ != common::ObIntType
           && OB_FAIL(do_one_merge_round_with_cached_run(real_capacity, count))) {
         if (OB_UNLIKELY(OB_ITER_END != ret)) {
         }
@@ -260,6 +266,102 @@ int ObSRDaaTIterImpl::get_next_rows(const int64_t capacity, int64_t &count)
 int ObSRDaaTIterImpl::pre_process()
 {
   return OB_NOT_IMPLEMENT;
+}
+
+int ObSRDaaTIterImpl::do_native_count_window(
+    const int64_t capacity,
+    int64_t &count)
+{
+  int ret = OB_SUCCESS;
+  static const int64_t MAX_WINDOW_WIDTH = 1024;
+  static const int64_t BITMAP_WORD_CNT = MAX_WINDOW_WIDTH / 64;
+  uint64_t bits[BITMAP_WORD_CNT] = {0};
+  const common::ObLimitParam *limit_param = iter_param_->limit_param_;
+  int64_t width = capacity - count;
+  bool global_iter_end = false;
+
+  if (limit_param->is_valid()) {
+    width = MIN(width, limit_param->limit_ - output_row_cnt_);
+  }
+  width = MIN(width, MAX_WINDOW_WIDTH);
+
+  if (OB_UNLIKELY(width <= 0)) {
+    ret = OB_ITER_END;
+  } else if (OB_FAIL(fill_merge_heap())) {
+    if (OB_UNLIKELY(OB_ITER_END != ret)) {
+    }
+  } else {
+    const ObSRMergeItem *top_item = nullptr;
+    uint64_t base = 0;
+    if (OB_FAIL(merge_heap_top(top_item))) {
+    } else if (OB_UNLIKELY(top_item->iter_idx_ < 0
+        || top_item->iter_idx_ >= iter_domain_ids_.count())
+        || OB_ISNULL(iter_domain_ids_[top_item->iter_idx_])) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      base = static_cast<uint64_t>(
+          iter_domain_ids_[top_item->iter_idx_]->get_int()) ^ (1ULL << 63);
+    }
+
+    bool window_complete = false;
+    while (OB_SUCC(ret) && !window_complete) {
+      int64_t iter_idx = OB_INVALID_INDEX;
+      uint64_t key = 0;
+      if (OB_FAIL(merge_heap_top(top_item))) {
+      } else if (OB_UNLIKELY(top_item->iter_idx_ < 0
+          || top_item->iter_idx_ >= iter_domain_ids_.count())
+          || OB_ISNULL(iter_domain_ids_[top_item->iter_idx_])) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (FALSE_IT(iter_idx = top_item->iter_idx_)) {
+      } else if (FALSE_IT(key = static_cast<uint64_t>(
+          iter_domain_ids_[iter_idx]->get_int()) ^ (1ULL << 63))) {
+      } else if (OB_UNLIKELY(key < base)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (key - base >= static_cast<uint64_t>(width)) {
+        window_complete = true;
+      } else {
+        const uint64_t offset = key - base;
+        int64_t consumed = 0;
+        ObISRDaaTDimIter *dim_iter = dim_iters_->at(iter_idx);
+        bits[offset >> 6] |= 1ULL << (offset & 63);
+        if (OB_FAIL(merge_heap_pop())) {
+        } else if (FALSE_IT(next_round_iter_idxes_[next_round_cnt_++] = iter_idx)) {
+        } else if (OB_ISNULL(dim_iter)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_FAIL(dim_iter->consume_cached_native_window(
+                       base, width, bits, BITMAP_WORD_CNT, consumed))) {
+        } else if (OB_UNLIKELY(consumed < 0)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (OB_FAIL(fill_merge_heap())) {
+          if (OB_ITER_END == ret) {
+            ret = OB_SUCCESS;
+            global_iter_end = true;
+            window_complete = true;
+          }
+        }
+      }
+    }
+
+    if (OB_SUCC(ret)) {
+      int64_t unique_count = 0;
+      for (int64_t i = 0; i < BITMAP_WORD_CNT; ++i) {
+        unique_count += __builtin_popcountll(bits[i]);
+      }
+      if (OB_UNLIKELY(unique_count <= 0 || unique_count > width
+          || unique_count > capacity - count)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        count += unique_count;
+        input_row_cnt_ += unique_count;
+        output_row_cnt_ += unique_count;
+        if (global_iter_end
+            || (limit_param->is_valid() && output_row_cnt_ >= limit_param->limit_)) {
+          ret = OB_ITER_END;
+        }
+      }
+    }
+  }
+  return ret;
 }
 
 int ObSRDaaTIterImpl::do_one_merge_round(int64_t &count)

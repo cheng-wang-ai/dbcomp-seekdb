@@ -136,6 +136,12 @@ public:
       const ObDatum *exclusive_upper_bound,
       const int64_t max_rows,
       int64_t &consumed) override;
+  virtual int consume_cached_native_window(
+      const uint64_t base,
+      const int64_t width,
+      uint64_t *bits,
+      const int64_t word_cnt,
+      int64_t &consumed) override;
 public:
   int get_token_doc_cnt(int64_t &token_doc_cnt) const { return token_iter_->get_token_doc_cnt(token_doc_cnt); }
   virtual int get_dim_max_score(double &score) override {

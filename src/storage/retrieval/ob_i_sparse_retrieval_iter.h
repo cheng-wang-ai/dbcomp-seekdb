@@ -87,6 +87,19 @@ public:
     consumed = 0;
     return OB_SUCCESS;
   }
+  // Add already buffered signed integer ids in [base, base + width) to bits.
+  // The default implementation leaves both the iterator and bitmap unchanged.
+  virtual int consume_cached_native_window(
+      const uint64_t base,
+      const int64_t width,
+      uint64_t *bits,
+      const int64_t word_cnt,
+      int64_t &consumed)
+  {
+    UNUSEDx(base, width, bits, word_cnt);
+    consumed = 0;
+    return OB_SUCCESS;
+  }
   // interface for plain dynamic pruning algorithms such as WAND and MaxScore
   virtual int get_dim_max_score(double &score)
   {

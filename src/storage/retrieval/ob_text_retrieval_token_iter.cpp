@@ -575,6 +575,48 @@ int ObTextRetrievalDaaTTokenIter::consume_cached_rows_before(
   return ret;
 }
 
+int ObTextRetrievalDaaTTokenIter::consume_cached_native_window(
+    const uint64_t base,
+    const int64_t width,
+    uint64_t *bits,
+    const int64_t word_cnt,
+    int64_t &consumed)
+{
+  int ret = OB_SUCCESS;
+  int64_t candidate_idx = cur_idx_;
+  consumed = 0;
+  if (OB_ISNULL(bits) || OB_UNLIKELY(width <= 0 || word_cnt <= 0
+      || width > word_cnt * 64 || cur_idx_ < 0 || cur_idx_ >= count_)
+      || OB_ISNULL(inv_scan_domain_id_col_)
+      || OB_UNLIKELY(inv_scan_domain_id_col_->datum_meta_.type_ != common::ObIntType)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else {
+    bool in_window = true;
+    while (OB_SUCC(ret) && in_window && candidate_idx + 1 < count_) {
+      const uint64_t key = static_cast<uint64_t>(
+          doc_id_[candidate_idx + 1].get_datum().get_int()) ^ (1ULL << 63);
+      if (OB_UNLIKELY(key < base)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        const uint64_t offset = key - base;
+        if (offset >= static_cast<uint64_t>(width)) {
+          in_window = false;
+        } else {
+          bits[offset >> 6] |= 1ULL << (offset & 63);
+          ++candidate_idx;
+          ++consumed;
+        }
+      }
+    }
+    if (OB_SUCC(ret)) {
+      cur_idx_ = candidate_idx;
+    } else {
+      consumed = 0;
+    }
+  }
+  return ret;
+}
+
 int ObTextRetrievalDaaTTokenIter::advance_to(const ObDatum &id_datum)
 {
   int ret = OB_SUCCESS;
