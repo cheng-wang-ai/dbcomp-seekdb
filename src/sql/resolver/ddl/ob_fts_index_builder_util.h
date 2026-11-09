@@ -54,6 +54,10 @@ public:
       ObDocIDType &doc_id_type,
       uint64_t &doc_id_col_id,
       uint64_t &word_col_id);
+  // Positive-only eligibility; unsupported/legacy shapes keep ordinary base backfill.
+  static bool is_native_fts_aux_reorder_target(const ObTableSchema &target);
+  static bool is_native_fts_aux_reorder_pair(
+      const ObTableSchema &source, const ObTableSchema &target);
   static int check_need_doc_id(
       const ObTableSchema &table_schema,
       bool &need_doc_id);

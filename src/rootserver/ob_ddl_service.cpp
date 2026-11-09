@@ -43,6 +43,7 @@
 #include "rootserver/ob_ddl_service_launcher.h" // for ObDDLServiceLauncher
 #include "rootserver/ddl_task/ob_sys_ddl_util.h" // ObSysDDLSchedulerUtil
 #include "rootserver/ddl_task/ob_ddl_task_util.h"
+#include "rootserver/ddl_task/ob_fts_index_build_task.h"
 #include "rootserver/ob_index_builder.h"
 #include "rootserver/ob_ddl_sql_generator.h"
 #include "rootserver/ob_local_management_service.h"
@@ -4796,7 +4797,59 @@ int ObDDLService::create_aux_index_task_(
     param.ddl_need_retry_at_executor_ = (share::schema::is_rowkey_doc_aux(create_index_arg.index_type_) || share::schema::is_vec_rowkey_vid_type(create_index_arg.index_type_))
                                         && !create_index_arg.is_offline_rebuild_;
     param.new_snapshot_version_ = snapshot_version;
-    if (OB_FAIL(ObSysDDLSchedulerUtil::create_ddl_task(param, trans, task_record))) {
+    param.build_source_table_id_ = data_schema->get_table_id();
+    if (!data_schema->is_partitioned_table()
+        && ObFtsIndexBuilderUtil::is_native_fts_aux_reorder_target(*idx_schema)) {
+      ObDDLTaskRecord parent_record;
+      ObSchemaGetterGuard schema_guard;
+      const ObTableSchema *source_schema = nullptr;
+      SMART_VAR(ObFtsIndexBuildTask, parent_task) {
+        int64_t pos = 0;
+        if (OB_FAIL(ObDDLTaskRecordOperator::get_ddl_task_record(
+                parent_task_id, *GCTX.sql_proxy_, allocator, parent_record))) {
+        } else if (parent_record.ddl_type_ != DDL_CREATE_FTS_INDEX
+                   || parent_record.object_id_ != data_schema->get_table_id()
+                   || parent_record.task_id_ != parent_task_id) {
+          ret = OB_SCHEMA_ERROR;
+        } else if (OB_FAIL(parent_task.deserialize_params_from_message(
+                       parent_record.message_.ptr(), parent_record.message_.length(), pos))) {
+        } else if (OB_FAIL(schema_service_->get_runtime_schema_guard(schema_guard))) {
+        } else if (OB_FAIL(schema_guard.get_table_schema(
+                       parent_task.get_domain_index_aux_table_id(), source_schema))) {
+        } else if (OB_ISNULL(source_schema)) {
+          ret = OB_TABLE_NOT_EXIST;
+        } else if (!source_schema->is_fts_index_aux()
+                   || source_schema->get_data_table_id() != data_schema->get_table_id()
+                   || idx_schema->get_data_table_id() != data_schema->get_table_id()
+                   || source_schema->get_database_id() != idx_schema->get_database_id()
+                   || source_schema->is_final_invalid_index()
+                   || (OB_INVALID_ID != parent_task.get_fts_doc_word_aux_table_id()
+                       && parent_task.get_fts_doc_word_aux_table_id() != idx_schema->get_table_id())) {
+          ret = OB_SCHEMA_ERROR;
+        } else {
+          ObSqlString expected_name;
+          if (OB_FAIL(expected_name.append(source_schema->get_table_name_str()))) {
+          } else if (OB_FAIL(expected_name.append("_fts_doc_word"))) {
+          } else if (expected_name.string() != idx_schema->get_table_name_str()) {
+            ret = OB_SCHEMA_ERROR;
+          } else if (idx_schema->need_partition_key_for_build_local_index(*source_schema)) {
+            // Domain rows contain the four FTS values, without the base
+            // partition keys and generated-key dependencies needed by DDL.
+            LOG_INFO("keep FTS base source for partition key materialization",
+                     K(parent_task_id), "source_table_id", param.build_source_table_id_,
+                     "target_table_id", idx_schema->get_table_id());
+          } else {
+            if (!ObFtsIndexBuilderUtil::is_native_fts_aux_reorder_pair(*source_schema, *idx_schema)) {
+              ret = OB_SCHEMA_ERROR;
+            } else {
+              param.build_source_table_id_ = source_schema->get_table_id();
+            }
+          }
+        }
+      }
+    }
+    if (OB_FAIL(ret)) {
+    } else if (OB_FAIL(ObSysDDLSchedulerUtil::create_ddl_task(param, trans, task_record))) {
       if (OB_ENTRY_EXIST == ret) {
         trans.reset_last_error();
         ret = OB_SUCCESS;

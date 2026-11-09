@@ -409,7 +409,8 @@ private:
       ObIAllocator &allocator,
       ObDDLTaskRecord &task_record,
       const int64_t snapshot_version = 0,
-      const bool ddl_need_retry_at_executor = false);
+      const bool ddl_need_retry_at_executor = false,
+      const uint64_t build_source_table_id = OB_INVALID_ID);
   int create_build_fts_index_task(
       common::ObISQLClient &proxy,
       const share::schema::ObTableSchema *data_table_schema,

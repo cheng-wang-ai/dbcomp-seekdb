@@ -17,6 +17,9 @@
 #define USING_LOG_PREFIX RS
 
 #include "ob_ddl_task.h"
+#include "common/ob_timeout_ctx.h"
+#include "data_plane/scheduler/ob_sys_task_stat.h"
+#include "rootserver/ddl_task/ob_ddl_task_util.h"
 #include "share/rc/ob_server_runtime.h"
 #include "share/ob_ddl_error_message_table_operator.h"
 #include "rootserver/ob_local_management_service.h"
@@ -187,7 +190,8 @@ ObCreateDDLTaskParam::ObCreateDDLTaskParam()
     vec_rowkey_vid_schema_(nullptr), vec_vid_rowkey_schema_(nullptr), vec_domain_index_schema_(nullptr), vec_index_id_schema_(nullptr), vec_snapshot_data_schema_(nullptr),
     vec_centroid_schema_(nullptr), vec_cid_vector_schema_(nullptr), vec_rowkey_cid_schema_(nullptr), vec_sq_meta_schema_(nullptr), vec_pq_centroid_schema_(nullptr), vec_pq_code_schema_(nullptr),
     hybrid_vec_embedded_schema_(nullptr), data_format_version_(0), ddl_need_retry_at_executor_(false), is_pre_split_(false),
-    new_snapshot_version_(0), initial_rowkey_doc_schema_newly_created_(false)
+    new_snapshot_version_(0), initial_rowkey_doc_schema_newly_created_(false),
+    build_source_table_id_(OB_INVALID_ID)
 {
 }
 
@@ -210,7 +214,8 @@ ObCreateDDLTaskParam::ObCreateDDLTaskParam(const share::ObDDLType &type,
     vec_centroid_schema_(nullptr), vec_cid_vector_schema_(nullptr), vec_rowkey_cid_schema_(nullptr), vec_sq_meta_schema_(nullptr), vec_pq_centroid_schema_(nullptr), vec_pq_code_schema_(nullptr), 
     hybrid_vec_embedded_schema_(nullptr), data_format_version_(0),
     ddl_need_retry_at_executor_(ddl_need_retry_at_executor), is_pre_split_(false), new_snapshot_version_(0),
-    initial_rowkey_doc_schema_newly_created_(false)
+    initial_rowkey_doc_schema_newly_created_(false),
+    build_source_table_id_(OB_INVALID_ID)
 {
 }
 

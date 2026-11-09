@@ -302,6 +302,8 @@ public:
   int64_t new_snapshot_version_;  // fts rowkey doc or vec rowkey vid index build snapshot version or fork_snapshot_version
   // Proven by the schema-creation caller; never inferred by the task from role/name.
   bool initial_rowkey_doc_schema_newly_created_;
+  // Physical backfill source; logical schema/transaction ownership stays with src_table_schema_.
+  uint64_t build_source_table_id_;
 };
 
 class ObDDLTaskRecordOperator final

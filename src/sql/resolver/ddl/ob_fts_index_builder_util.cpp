@@ -229,6 +229,80 @@ int ObFtsIndexBuilderUtil::classify_persisted_fts_aux(
   return ret;
 }
 
+bool ObFtsIndexBuilderUtil::is_native_fts_aux_reorder_target(const ObTableSchema &target)
+{
+  ObDocIDType type = ObDocIDType::INVALID;
+  uint64_t doc_id = OB_INVALID_ID;
+  uint64_t word_id = OB_INVALID_ID;
+  return target.is_fts_doc_word_aux() && !target.is_partitioned_table()
+      && 4 == target.get_column_count()
+      && OB_SUCCESS == classify_persisted_fts_aux(target, type, doc_id, word_id)
+      && nullptr != target.get_column_schema(doc_id)
+      && !target.get_column_schema(doc_id)->is_nullable()
+      && (ObDocIDType::DIRECT_SIGNED_BIGINT_PK == type
+          || ObDocIDType::DIRECT_UNSIGNED_BIGINT_PK == type);
+}
+
+bool ObFtsIndexBuilderUtil::is_native_fts_aux_reorder_pair(
+    const ObTableSchema &source, const ObTableSchema &target)
+{
+  bool valid = false;
+  ObDocIDType source_type = ObDocIDType::INVALID;
+  ObDocIDType target_type = ObDocIDType::INVALID;
+  uint64_t source_doc_id = OB_INVALID_ID;
+  uint64_t target_doc_id = OB_INVALID_ID;
+  uint64_t source_word_id = OB_INVALID_ID;
+  uint64_t target_word_id = OB_INVALID_ID;
+  static const char suffix[] = "_fts_doc_word";
+  const int64_t suffix_length = sizeof(suffix) - 1;
+  const ObString &source_name = source.get_table_name_str();
+  const ObString &target_name = target.get_table_name_str();
+  if (is_native_fts_aux_reorder_target(target)
+      && source.is_fts_index_aux() && !source.is_partitioned_table()
+      && 4 == source.get_column_count()
+      && source.get_data_table_id() == target.get_data_table_id()
+      && source.get_database_id() == target.get_database_id()
+      && source.get_parser_name_str() == target.get_parser_name_str()
+      && source.get_parser_property_str() == target.get_parser_property_str()
+      && target_name.length() == source_name.length() + suffix_length
+      && 0 == MEMCMP(target_name.ptr(), source_name.ptr(), source_name.length())
+      && 0 == MEMCMP(target_name.ptr() + source_name.length(), suffix, suffix_length)
+      && OB_SUCCESS == classify_persisted_fts_aux(source, source_type, source_doc_id, source_word_id)
+      && OB_SUCCESS == classify_persisted_fts_aux(target, target_type, target_doc_id, target_word_id)
+      && source_type == target_type && source_doc_id == target_doc_id
+      && source_word_id == target_word_id) {
+    valid = true;
+    int64_t word_count_columns = 0;
+    int64_t doc_length_columns = 0;
+    for (ObTableSchema::const_column_iterator iter = source.column_begin();
+         valid && iter != source.column_end(); ++iter) {
+      const ObColumnSchemaV2 *source_col = *iter;
+      const ObColumnSchemaV2 *target_col = nullptr;
+      if (nullptr == source_col
+          || nullptr == (target_col = target.get_column_schema(source_col->get_column_id()))
+          || source_col->get_column_name_str() != target_col->get_column_name_str()
+          || source_col->get_meta_type() != target_col->get_meta_type()
+          || source_col->get_accuracy() != target_col->get_accuracy()
+          || source_col->is_nullable() != target_col->is_nullable()
+          || source_col->is_word_segment_column() != target_col->is_word_segment_column()
+          || source_col->is_word_segment_column() != (source_col->get_column_id() == source_word_id)
+          || (source_col->is_word_count_column() && source_col->is_doc_length_column())
+          || ((source_col->is_word_count_column() || source_col->is_doc_length_column())
+              && (source_col->get_column_id() == source_doc_id
+                  || source_col->get_column_id() == source_word_id))
+          || source_col->is_word_count_column() != target_col->is_word_count_column()
+          || source_col->is_doc_length_column() != target_col->is_doc_length_column()) {
+        valid = false;
+      } else {
+        word_count_columns += source_col->is_word_count_column() ? 1 : 0;
+        doc_length_columns += source_col->is_doc_length_column() ? 1 : 0;
+      }
+    }
+    valid = valid && 1 == word_count_columns && 1 == doc_length_columns;
+  }
+  return valid;
+}
+
 int ObFtsIndexBuilderUtil::check_need_doc_id(
     const ObTableSchema &table_schema,
     bool &need_doc_id)

@@ -18,6 +18,8 @@
 
 #include "config_bridge.h"
 #include "ob_index_build_task.h"
+#include "common/ob_timeout_ctx.h"
+#include "share/ob_share_util.h"
 #include "share/rc/ob_server_runtime.h"
 #include "rootserver/ddl_task/ob_ddl_task_util.h"
 #include "rootserver/ob_local_ddl_serial_call.h"
@@ -219,7 +221,8 @@ ObAsyncTask *ObIndexSSTableBuildTask::deep_copy(char *buf, const int64_t buf_siz
 /***************         ObIndexBuildTask        *************/
 
 ObIndexBuildTask::ObIndexBuildTask()
-  : ObDDLTask(ObDDLType::DDL_CREATE_INDEX), index_table_id_(target_object_id_), local_management_service_(nullptr),
+  : ObDDLTask(ObDDLType::DDL_CREATE_INDEX), index_table_id_(target_object_id_),
+    build_source_table_id_(OB_INVALID_ID), local_management_service_(nullptr),
     is_sstable_complete_task_submitted_(false), sstable_complete_request_time_(0), sstable_complete_ts_(0),
     check_unique_snapshot_(0), complete_sstable_job_ret_code_(INT64_MAX), create_index_arg_(),
     is_retryable_ddl_(true)
@@ -311,7 +314,8 @@ int ObIndexBuildTask::init(
     const uint64_t data_format_version,
     const int64_t task_status /* = TaskStatus::PREPARE */,
     const int64_t snapshot_version /* = 0 */,
-    const bool is_retryable_ddl /* = true*/)
+    const bool is_retryable_ddl /* = true*/,
+    const uint64_t build_source_table_id /* = OB_INVALID_ID */)
 {
   int ret = OB_SUCCESS;
   if (OB_UNLIKELY(is_inited_)) {
@@ -338,6 +342,7 @@ int ObIndexBuildTask::init(
     is_unique_index_ = index_schema->is_unique_index();
 
     object_id_ = data_table_schema->get_table_id();
+    build_source_table_id_ = OB_INVALID_ID == build_source_table_id ? object_id_ : build_source_table_id;
     index_table_id_ = index_schema->get_table_id();
     schema_version_ = schema_version;
     parallelism_ = parallelism;
@@ -397,10 +402,17 @@ int ObIndexBuildTask::init(const ObDDLTaskRecord &task_record)
   } else if (OB_FAIL(DDL_SIM(task_record.task_id_, DDL_TASK_INIT_BY_RECORD_FAILED))) {
   } else if (OB_FAIL(deserialize_params_from_message(task_record.message_.ptr(), task_record.message_.length(), pos))) {
   }
+  if (OB_SUCC(ret) && task_version_ != task_record.task_version_) {
+    ret = OB_DESERIALIZE_ERROR;
+  }
   if (OB_SUCC(ret)) {
     task_type_ = task_record.ddl_type_;
 
     object_id_ = data_table_id;
+    // Messages predating physical-source reuse end immediately after the scheduler.
+    if (OB_INVALID_ID == build_source_table_id_) {
+      build_source_table_id_ = object_id_;
+    }
     index_table_id_ = index_table_id;
     schema_version_ = schema_version;
     snapshot_version_ = task_record.snapshot_version_;
@@ -481,6 +493,34 @@ int ObIndexBuildTask::check_health()
     } else if (ObIndexStatus::INDEX_STATUS_INDEX_ERROR == index_schema->get_index_status()) {
       ret = OB_SUCCESS == ret_code_ ? OB_ERR_ADD_INDEX : ret_code_;
     }
+    if (OB_SUCC(ret) && build_source_table_id_ != object_id_) {
+      const ObTableSchema *source_schema = nullptr;
+      if (OB_FAIL(schema_guard.get_table_schema(build_source_table_id_, source_schema))) {
+      } else if (OB_ISNULL(source_schema)) {
+        ret = OB_TABLE_NOT_EXIST;
+      } else if (!source_schema->is_fts_index_aux() || !index_schema->is_fts_doc_word_aux()
+                 || source_schema->get_data_table_id() != object_id_
+                 || index_schema->get_data_table_id() != object_id_
+                 || source_schema->get_database_id() != index_schema->get_database_id()) {
+        ret = OB_SCHEMA_ERROR;
+      } else {
+        ObSqlString expected_name;
+        if (OB_FAIL(expected_name.append(source_schema->get_table_name_str()))) {
+        } else if (OB_FAIL(expected_name.append("_fts_doc_word"))) {
+        } else if (expected_name.string() != index_schema->get_table_name_str()) {
+          ret = OB_SCHEMA_ERROR;
+        } else if (source_schema->is_final_invalid_index()) {
+          ret = OB_ERR_ADD_INDEX;
+        } else if (ObDDLTaskStatus::PREPARE != task_status_
+                       && ObDDLTaskStatus::FAIL != task_status_
+                       && ObDDLTaskStatus::SUCCESS != task_status_
+                       && !source_schema->can_read_index()) {
+          // A recovered RS may have Vtarget before it refreshes the source's
+          // later AVAILABLE version. Do not turn that cache lag into failure.
+          ret = OB_SCHEMA_EAGAIN;
+        }
+      }
+    }
     #ifdef ERRSIM
       if (OB_SUCC(ret)) {
         ret = check_errsim_error();
@@ -509,6 +549,20 @@ int ObIndexBuildTask::prepare()
     ret = OB_NOT_INIT;
   } else if (ObDDLTaskStatus::PREPARE != task_status_) {
     ret = OB_STATE_NOT_MATCH;
+  } else if (build_source_table_id_ != object_id_) {
+    ObSchemaGetterGuard schema_guard;
+    const ObTableSchema *source_schema = nullptr;
+    if (OB_FAIL(GCTX.schema_service_->get_runtime_schema_guard(schema_guard))) {
+    } else if (OB_FAIL(schema_guard.get_table_schema(build_source_table_id_, source_schema))) {
+    } else if (OB_ISNULL(source_schema)) {
+      ret = OB_TABLE_NOT_EXIST;
+    } else if (source_schema->is_final_invalid_index()) {
+      ret = OB_ERR_ADD_INDEX;
+    } else if (source_schema->can_read_index()) {
+      state_finished = true;
+      LOG_INFO("use FTS domain source for docword build", K(task_id_),
+               K(object_id_), K(build_source_table_id_), K(index_table_id_));
+    }
   } else {
     state_finished = true;
   }
@@ -606,12 +660,12 @@ int ObIndexBuildTask::hold_snapshot(
     ObMultiVersionSchemaService &schema_service = ObMultiVersionSchemaService::get_instance();
     bool need_acquire_lob = false;
     if (OB_FAIL(schema_service.get_runtime_schema_guard(schema_guard))) {
-    } else if (OB_FAIL(schema_guard.get_table_schema( object_id_, data_table_schema))) {
+    } else if (OB_FAIL(schema_guard.get_table_schema( build_source_table_id_, data_table_schema))) {
     } else if (OB_FAIL(schema_guard.get_table_schema( target_object_id_, index_table_schema))) {
     } else if (OB_ISNULL(data_table_schema) || OB_ISNULL(index_table_schema)) {
       ret = OB_TABLE_NOT_EXIST;
     } else if (OB_FAIL(ObDDLUtil::get_tablets(
-                   *GCTX.schema_service_, object_id_, tablet_ids))) {
+                   *GCTX.schema_service_, build_source_table_id_, tablet_ids))) {
     } else if (OB_FAIL(ObDDLUtil::get_tablets(
                    *GCTX.schema_service_, target_object_id_, tablet_ids))) {
     } else if (OB_FAIL(ObDDLUtil::check_need_acquire_lob_snapshot(data_table_schema, index_table_schema, need_acquire_lob))) {
@@ -629,7 +683,7 @@ int ObIndexBuildTask::hold_snapshot(
             trans, SNAPSHOT_FOR_DDL, schema_version_, snapshot_scn, nullptr, tablet_ids))) {
     }
   }
-  LOG_INFO("hold snapshot finished", K(ret), K(snapshot), K(object_id_), K(index_table_id_), K(schema_version_));
+  LOG_INFO("hold snapshot finished", K(ret), K(snapshot), K(build_source_table_id_), K(index_table_id_), K(schema_version_));
   return ret;
 }
 
@@ -639,6 +693,40 @@ int ObIndexBuildTask::release_snapshot(const int64_t snapshot)
   if (OB_UNLIKELY(!is_inited_)) {
     ret = OB_NOT_INIT;
   } else if (OB_FAIL(DDL_SIM(task_id_, DDL_TASK_RELEASE_SNAPSHOT_FAILED))) {
+  } else if (build_source_table_id_ != object_id_) {
+    ObSEArray<ObTabletID, 2> tablet_ids;
+    auto collect_tablets = [&](const uint64_t table_id) {
+      int tmp_ret = OB_SUCCESS;
+      if (OB_INVALID_ID != table_id && OB_SUCCESS != (tmp_ret = ObDDLUtil::get_tablets(
+              *GCTX.schema_service_, table_id, tablet_ids))) {
+        if (OB_TABLE_NOT_EXIST != tmp_ret && OB_SUCCESS == ret) {
+          ret = tmp_ret;
+        }
+      }
+    };
+    // A missing source must not prevent releasing the surviving target's hold.
+    collect_tablets(build_source_table_id_);
+    collect_tablets(target_object_id_);
+    ObSchemaGetterGuard schema_guard;
+    const ObTableSchema *source_schema = nullptr;
+    int tmp_ret = GCTX.schema_service_->get_runtime_schema_guard(schema_guard);
+    if (OB_SUCCESS == tmp_ret) {
+      tmp_ret = schema_guard.get_table_schema(build_source_table_id_, source_schema);
+    }
+    if (OB_SUCCESS == tmp_ret && nullptr != source_schema) {
+      collect_tablets(source_schema->get_aux_lob_meta_tid());
+      collect_tablets(source_schema->get_aux_lob_piece_tid());
+    } else if (OB_SUCCESS != tmp_ret && OB_TABLE_NOT_EXIST != tmp_ret && OB_SUCCESS == ret) {
+      ret = tmp_ret;
+    }
+    // batch_release_snapshot also persists snapshot_version=0. A transient
+    // collection error must leave the entire held snapshot retryable.
+    if (OB_SUCC(ret) && !tablet_ids.empty()) {
+      tmp_ret = batch_release_snapshot(snapshot, tablet_ids);
+      if (OB_SUCCESS == ret) {
+        ret = tmp_ret;
+      }
+    }
   } else {
     ObDDLService &ddl_service = local_management_service_->get_ddl_service();
     ObSEArray<ObTabletID, 2> tablet_ids;
@@ -690,7 +778,7 @@ int ObIndexBuildTask::reap_old_local_build_task(bool &need_exec_new_inner_sql)
   int ret = OB_SUCCESS;
   ObSchemaGetterGuard schema_guard;
   const ObTableSchema *table_schema = nullptr;
-  const int64_t data_table_id = object_id_;
+  const int64_t data_table_id = build_source_table_id_;
   const int64_t dest_table_id = target_object_id_;
   if (OB_UNLIKELY(!is_inited_)) {
     ret = OB_NOT_INIT;
@@ -745,7 +833,7 @@ int ObIndexBuildTask::send_local_build_request(
     if (OB_SUCC(ret)) {
       ObIndexSSTableBuildTask task(
           task_id_,
-          object_id_,
+          build_source_table_id_,
           target_object_id_,
           schema_version_,
           snapshot_version_,
@@ -1037,13 +1125,13 @@ int ObIndexBuildTask::create_schedule_queue()
     ret = OB_NOT_INIT;
   } else if (OB_UNLIKELY(ObDDLTaskStatus::REDEFINITION != task_status_)) {
     ret = OB_STATE_NOT_MATCH;
-  } else if (OB_UNLIKELY(OB_INVALID_ID == object_id_ || OB_INVALID_ID == index_table_id_ ||
+  } else if (OB_UNLIKELY(OB_INVALID_ID == build_source_table_id_ || OB_INVALID_ID == index_table_id_ ||
             task_id_ == OB_INVALID_ID)) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(ObDDLUtil::get_tablets(*GCTX.schema_service_, index_table_id_, index_tablet_ids))) {
   } else if (OB_FAIL(tablet_scheduler_.init(
     index_table_id_,
-    object_id_,
+    build_source_table_id_,
     task_id_,
     parallelism_,
     snapshot_version_,
@@ -1594,6 +1682,7 @@ int ObIndexBuildTask::collect_longops_stat(ObLongopsValue &value)
 int ObIndexBuildTask::serialize_params_to_message(char *buf, const int64_t buf_len, int64_t &pos) const
 {
   int ret = OB_SUCCESS;
+  const int64_t start_pos = pos;
   if (OB_UNLIKELY(nullptr == buf || buf_len <= 0)) {
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_FAIL(ObDDLTask::serialize_params_to_message(buf, buf_len, pos))) {
@@ -1605,6 +1694,12 @@ int ObIndexBuildTask::serialize_params_to_message(char *buf, const int64_t buf_l
   if (OB_SUCC(ret)) {
     if (OB_FAIL(tablet_scheduler_.serialize(buf, buf_len, pos))) {
     }
+  }
+  if (OB_SUCC(ret) && task_version_ >= 2) {
+    OB_UNIS_ENCODE(build_source_table_id_);
+  }
+  if (OB_SUCC(ret) && pos - start_pos != get_serialize_param_size()) {
+    ret = OB_ERR_UNEXPECTED;
   }
   return ret;
 }
@@ -1626,6 +1721,18 @@ int ObIndexBuildTask::deserialize_params_from_message(const char *buf, const int
     if (OB_FAIL(tablet_scheduler_.deserialize(buf, data_len, pos))) {
     }
   }
+  if (OB_SUCC(ret) && 2 == task_version_) {
+    OB_UNIS_DECODE(build_source_table_id_);
+    if (OB_SUCC(ret) && (OB_INVALID_ID == build_source_table_id_ || pos != data_len)) {
+      ret = OB_DESERIALIZE_ERROR;
+    }
+  } else if (OB_SUCC(ret) && 1 == task_version_) {
+    // Legacy v1 estimated check_unique_snapshot as fixed-width, leaving tail
+    // padding. It has no physical-source field; never interpret that padding.
+    build_source_table_id_ = OB_INVALID_ID;
+  } else if (OB_SUCC(ret)) {
+    ret = OB_DESERIALIZE_ERROR;
+  }
   } // end smart var
   return ret;
 }
@@ -1633,10 +1740,11 @@ int ObIndexBuildTask::deserialize_params_from_message(const char *buf, const int
 int64_t ObIndexBuildTask::get_serialize_param_size() const
 {
   return create_index_arg_.get_serialize_size()
-      + serialization::encoded_length_i64(check_unique_snapshot_)
+      + serialization::encoded_length(check_unique_snapshot_)
       + ObDDLTask::get_serialize_param_size()
       + serialization::encoded_length_i8(is_retryable_ddl_)
-      + tablet_scheduler_.get_serialize_size();
+      + tablet_scheduler_.get_serialize_size()
+      + (task_version_ >= 2 ? serialization::encoded_length(build_source_table_id_) : 0);
 }
 
 int ObIndexBuildTask::serialize_and_update_message()
