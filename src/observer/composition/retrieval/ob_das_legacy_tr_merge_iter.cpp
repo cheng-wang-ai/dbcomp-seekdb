@@ -384,6 +384,7 @@ int ObDASLegacyTRMergeIter::create_sparse_retrieval_iter()
   sr_iter_param_.relevance_proj_expr_ = ir_ctdef_->relevance_proj_col_;
   sr_iter_param_.filter_expr_ = ir_ctdef_->match_filter_;
   sr_iter_param_.topk_limit_ = topk_limit_;
+  sr_iter_param_.minimum_should_match_ = ir_rtdef_->minimum_should_match_;
   sr_iter_param_.cardinality_only_ = ir_ctdef_->result_output_.empty();
   if (sr_iter_param_.cardinality_only_
       && (function_lookup_mode_
@@ -426,6 +427,10 @@ int ObDASLegacyTRMergeIter::create_sparse_retrieval_iter()
         }
       }
     }
+  }
+  if (OB_SUCC(ret) && sr_iter_param_.cardinality_only_) {
+    sr_iter_param_.cached_run_enabled_ = daat_mode_
+        && ir_rtdef_->minimum_should_match_ <= 1;
   }
   if (OB_FAIL(ret)) {
   } else if (topk_mode_) {

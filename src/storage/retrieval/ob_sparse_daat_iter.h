@@ -86,8 +86,16 @@ public:
 protected:
   virtual int pre_process();
   virtual int do_one_merge_round(int64_t &count);
+  int do_one_merge_round_with_cached_run(const int64_t capacity, int64_t &count);
   virtual int fill_merge_heap();
   virtual int collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id);
+  int collect_dims_by_id_with_cached_run(
+      const ObDatum *&id_datum,
+      double &relevance,
+      bool &got_valid_id,
+      const bool allow_cached_run,
+      int64_t &cached_run_iter_idx,
+      const ObDatum *&exclusive_upper_bound);
   virtual int process_collected_row(const ObDatum &id_datum, const double relevance);
   virtual int filter_on_demand(const int64_t count, const double relevance, bool &need_project);
   virtual int cache_result(int64_t &count, const ObDatum &id_datum, const double relevance);

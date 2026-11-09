@@ -76,6 +76,17 @@ public:
   // interface for daat processing
   virtual int get_curr_score(double &score) const = 0;
   virtual int get_curr_id(const ObDatum *&datum) const = 0;
+  // Consume already buffered rows whose ids are strictly less than exclusive_upper_bound.
+  // The default implementation leaves the iterator unchanged.
+  virtual int consume_cached_rows_before(
+      const ObDatum *exclusive_upper_bound,
+      const int64_t max_rows,
+      int64_t &consumed)
+  {
+    UNUSEDx(exclusive_upper_bound, max_rows);
+    consumed = 0;
+    return OB_SUCCESS;
+  }
   // interface for plain dynamic pruning algorithms such as WAND and MaxScore
   virtual int get_dim_max_score(double &score)
   {
@@ -113,6 +124,8 @@ struct ObSparseRetrievalMergeParam
       topk_limit_(0),
       field_boost_(1.0),
       max_batch_size_(1),
+      minimum_should_match_(0),
+      cached_run_enabled_(false),
       cardinality_only_(false)
   {}
   ~ObSparseRetrievalMergeParam() {}
@@ -121,7 +134,8 @@ struct ObSparseRetrievalMergeParam
   bool need_pushdown_topk() const { return topk_limit_ > 0; }
   TO_STRING_KV(KPC_(dim_weights), KPC(limit_param_), KP_(eval_ctx),
       KP_(id_proj_expr), KP_(relevance_expr), KP_(relevance_proj_expr), KP_(filter_expr),
-      K_(topk_limit), K_(max_batch_size), K_(cardinality_only));
+      K_(topk_limit), K_(max_batch_size), K_(minimum_should_match),
+      K_(cached_run_enabled), K_(cardinality_only));
   const ObIArray<double> *dim_weights_; // score weight for each dimension
   const common::ObLimitParam *limit_param_;
   sql::ObEvalCtx *eval_ctx_;
@@ -132,6 +146,8 @@ struct ObSparseRetrievalMergeParam
   int64_t topk_limit_;
   double field_boost_;
   int64_t max_batch_size_;
+  int64_t minimum_should_match_;
+  bool cached_run_enabled_;
   bool cardinality_only_; // runtime-only; derived from an empty external result_output
 };
 

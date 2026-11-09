@@ -236,7 +236,12 @@ int ObSRDaaTIterImpl::get_next_rows(const int64_t capacity, int64_t &count)
     count = 0;
     const int64_t real_capacity = MIN(capacity, iter_param_->max_batch_size_);
     while (OB_SUCC(ret) && count < real_capacity) {
-      if (OB_FAIL(do_one_merge_round(count))) {
+      if (iter_param_->cached_run_enabled_
+          && OB_FAIL(do_one_merge_round_with_cached_run(real_capacity, count))) {
+        if (OB_UNLIKELY(OB_ITER_END != ret)) {
+        }
+      } else if (!iter_param_->cached_run_enabled_
+          && OB_FAIL(do_one_merge_round(count))) {
         if (OB_UNLIKELY(OB_ITER_END != ret)) {
         }
       }
@@ -270,6 +275,59 @@ int ObSRDaaTIterImpl::do_one_merge_round(int64_t &count)
   } else if (need_project && OB_FAIL(filter_on_demand(count, relevance, need_project))) {
   } else if (need_project && OB_FAIL(cache_result(count, *id_datum, relevance))) {
     if (OB_ITER_END != ret) {
+    }
+  }
+  return ret;
+}
+
+int ObSRDaaTIterImpl::do_one_merge_round_with_cached_run(
+    const int64_t capacity,
+    int64_t &count)
+{
+  int ret = OB_SUCCESS;
+  bool need_project = true;
+  double relevance = 0.0;
+  const ObDatum *id_datum = nullptr;
+  const ObDatum *exclusive_upper_bound = nullptr;
+  int64_t cached_run_iter_idx = OB_INVALID_INDEX;
+  if (OB_FAIL(fill_merge_heap())) {
+    if (OB_UNLIKELY(OB_ITER_END != ret)) {
+    }
+  } else if (OB_FAIL(collect_dims_by_id_with_cached_run(
+                 id_datum, relevance, need_project,
+                 iter_param_->cached_run_enabled_
+                     && iter_param_->cardinality_only_
+                     && iter_param_->minimum_should_match_ <= 1,
+                 cached_run_iter_idx, exclusive_upper_bound))) {
+  } else if (need_project && OB_FAIL(filter_on_demand(count, relevance, need_project))) {
+  } else if (need_project && OB_FAIL(cache_result(count, *id_datum, relevance))) {
+    if (OB_ITER_END != ret) {
+    }
+  } else if (need_project && iter_param_->cardinality_only_
+      && iter_param_->minimum_should_match_ <= 1
+      && cached_run_iter_idx != OB_INVALID_INDEX
+      && capacity > count) {
+    int64_t max_cached_rows = capacity - count;
+    const common::ObLimitParam *limit_param = iter_param_->limit_param_;
+    if (limit_param->is_valid()) {
+      max_cached_rows = MIN(max_cached_rows, limit_param->limit_ - output_row_cnt_);
+    }
+    int64_t consumed = 0;
+    ObISRDaaTDimIter *dim_iter = dim_iters_->at(cached_run_iter_idx);
+    if (max_cached_rows > 0 && OB_ISNULL(dim_iter)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (max_cached_rows > 0
+        && OB_FAIL(dim_iter->consume_cached_rows_before(
+                       exclusive_upper_bound, max_cached_rows, consumed))) {
+    } else if (OB_UNLIKELY(consumed < 0 || consumed > max_cached_rows)) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      count += consumed;
+      input_row_cnt_ += consumed;
+      output_row_cnt_ += consumed;
+      if (limit_param->is_valid() && output_row_cnt_ >= limit_param->limit_) {
+        ret = OB_ITER_END;
+      }
     }
   }
   return ret;
@@ -312,6 +370,21 @@ int ObSRDaaTIterImpl::fill_merge_heap()
 
 int ObSRDaaTIterImpl::collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id)
 {
+  int64_t cached_run_iter_idx = OB_INVALID_INDEX;
+  const ObDatum *exclusive_upper_bound = nullptr;
+  return collect_dims_by_id_with_cached_run(
+      id_datum, relevance, got_valid_id, false,
+      cached_run_iter_idx, exclusive_upper_bound);
+}
+
+int ObSRDaaTIterImpl::collect_dims_by_id_with_cached_run(
+    const ObDatum *&id_datum,
+    double &relevance,
+    bool &got_valid_id,
+    const bool allow_cached_run,
+    int64_t &cached_run_iter_idx,
+    const ObDatum *&exclusive_upper_bound)
+{
   int ret = OB_SUCCESS;
 
   const ObSRMergeItem *top_item = nullptr;
@@ -319,9 +392,13 @@ int ObSRDaaTIterImpl::collect_dims_by_id(const ObDatum *&id_datum, double &relev
   int64_t iter_idx = 0;
   relevance = 0.0;
   got_valid_id = false;
+  cached_run_iter_idx = OB_INVALID_INDEX;
+  exclusive_upper_bound = nullptr;
+  const bool initial_unique_champion = merge_heap_is_unique_champion();
 
   while (OB_SUCC(ret) && !merge_heap_empty() && !curr_doc_end) {
-    if (merge_heap_is_unique_champion()) {
+    const bool unique_champion = merge_heap_is_unique_champion();
+    if (unique_champion) {
       curr_doc_end = true;
     }
     if (OB_FAIL(merge_heap_top(top_item))) {
@@ -330,6 +407,19 @@ int ObSRDaaTIterImpl::collect_dims_by_id(const ObDatum *&id_datum, double &relev
     } else if (OB_FAIL(merge_heap_pop())) {
     } else {
       next_round_iter_idxes_[next_round_cnt_++] = iter_idx;
+      if (allow_cached_run && initial_unique_champion && unique_champion) {
+        cached_run_iter_idx = iter_idx;
+      }
+    }
+  }
+
+  if (OB_SUCC(ret) && cached_run_iter_idx != OB_INVALID_INDEX && !merge_heap_empty()) {
+    if (OB_FAIL(merge_heap_top(top_item))) {
+    } else if (OB_UNLIKELY(top_item->iter_idx_ < 0
+        || top_item->iter_idx_ >= iter_domain_ids_.count())) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      exclusive_upper_bound = iter_domain_ids_[top_item->iter_idx_];
     }
   }
 

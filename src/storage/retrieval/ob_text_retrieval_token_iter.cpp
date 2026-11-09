@@ -541,6 +541,40 @@ int ObTextRetrievalDaaTTokenIter::get_next_batch(const int64_t capacity, int64_t
   return OB_NOT_IMPLEMENT;
 }
 
+int ObTextRetrievalDaaTTokenIter::consume_cached_rows_before(
+    const ObDatum *exclusive_upper_bound,
+    const int64_t max_rows,
+    int64_t &consumed)
+{
+  int ret = OB_SUCCESS;
+  int64_t candidate_idx = cur_idx_;
+  consumed = 0;
+  if (OB_UNLIKELY(max_rows < 0 || cur_idx_ < 0 || cur_idx_ >= count_)) {
+    ret = OB_INVALID_ARGUMENT;
+  } else {
+    bool before_bound = true;
+    while (OB_SUCC(ret) && before_bound
+        && candidate_idx + 1 < count_ && consumed < max_rows) {
+      int cmp_ret = 0;
+      if (OB_NOT_NULL(exclusive_upper_bound)
+          && OB_FAIL(cmp_func_(doc_id_[candidate_idx + 1].get_datum(),
+                              *exclusive_upper_bound, cmp_ret, nullptr))) {
+      } else if (OB_NOT_NULL(exclusive_upper_bound) && cmp_ret >= 0) {
+        before_bound = false;
+      } else {
+        ++candidate_idx;
+        ++consumed;
+      }
+    }
+    if (OB_SUCC(ret)) {
+      cur_idx_ = candidate_idx;
+    } else {
+      consumed = 0;
+    }
+  }
+  return ret;
+}
+
 int ObTextRetrievalDaaTTokenIter::advance_to(const ObDatum &id_datum)
 {
   int ret = OB_SUCCESS;
