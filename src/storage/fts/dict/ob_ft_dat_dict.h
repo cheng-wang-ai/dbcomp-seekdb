@@ -67,6 +67,10 @@ public:
 
   int find(const ObFTSingleWord &word, ObFTWordCode &code) const;
 
+  int find_with_hash(const ObFTSingleWord &word,
+                     const uint64_t hash,
+                     ObFTWordCode &code) const;
+
 private:
   struct Header header_;
 } __attribute__((packed));
@@ -171,6 +175,10 @@ public:
 
   // Match single word with hit.
   int match_with_hit(const ObString &single_word,
+                     const ObDATrieHit &last_hit,
+                     ObDATrieHit &hit) const;
+
+  int match_with_hit(const FTSingleWordQuery &query,
                      const ObDATrieHit &last_hit,
                      ObDATrieHit &hit) const;
 

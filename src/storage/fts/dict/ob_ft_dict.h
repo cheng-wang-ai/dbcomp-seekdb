@@ -17,12 +17,78 @@
 #ifndef _OCEANBASE_STORAGE_FTS_DICT_OB_FT_DICT_H_
 #define _OCEANBASE_STORAGE_FTS_DICT_OB_FT_DICT_H_
 
+#include "lib/ob_errno.h"
 #include "lib/string/ob_string.h"
+#include "storage/fts/dict/ob_ft_dict_def.h"
 
 namespace oceanbase
 {
 namespace storage
 {
+struct ObFTDAT;
+
+class FTSingleWordQuery final
+{
+public:
+  static constexpr int32_t RESOLUTION_CACHE_CAPACITY = 4;
+
+  explicit FTSingleWordQuery(const ObString &word)
+      : word_(word), hash_(0), hash_ready_(false), resolution_count_(0)
+  {
+  }
+
+  const ObString &word() const { return word_; }
+
+  uint64_t hash(const ObString &normalized_word) const
+  {
+    if (!hash_ready_) {
+      hash_ = normalized_word.hash();
+      hash_ready_ = true;
+    }
+    return hash_;
+  }
+
+  bool find_resolution(const ObFTDAT *identity, int &lookup_ret, ObFTWordCode &code) const
+  {
+    bool found = false;
+    for (int32_t i = 0; !found && i < resolution_count_; ++i) {
+      if (resolutions_[i].identity_ == identity) {
+        lookup_ret = resolutions_[i].lookup_ret_;
+        code = resolutions_[i].code_;
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  void cache_resolution(const ObFTDAT *identity,
+                        const int lookup_ret,
+                        const ObFTWordCode code) const
+  {
+    if (resolution_count_ < RESOLUTION_CACHE_CAPACITY
+        && (OB_SUCCESS == lookup_ret || OB_ENTRY_NOT_EXIST == lookup_ret)) {
+      resolutions_[resolution_count_].identity_ = identity;
+      resolutions_[resolution_count_].lookup_ret_ = lookup_ret;
+      resolutions_[resolution_count_].code_ = code;
+      ++resolution_count_;
+    }
+  }
+
+private:
+  struct Resolution final
+  {
+    const ObFTDAT *identity_;
+    int lookup_ret_;
+    ObFTWordCode code_;
+  };
+
+  ObString word_;
+  mutable uint64_t hash_;
+  mutable bool hash_ready_;
+  mutable int32_t resolution_count_;
+  mutable Resolution resolutions_[RESOLUTION_CACHE_CAPACITY];
+};
+
 /**
  * @class ObDATrieHit
  * @brief Record the matching path in a Double-Array-Trie and some info.
@@ -119,10 +185,22 @@ public:
   // Match single word.
   virtual int match(const ObString &single_word, ObDATrieHit &hit) const = 0;
 
+  virtual int match(const FTSingleWordQuery &query, ObDATrieHit &hit) const
+  {
+    return match(query.word(), hit);
+  }
+
   // Match single word with hit.
   virtual int match_with_hit(const ObString &single_word,
                              const ObDATrieHit &last_hit,
                              ObDATrieHit &hit) const = 0;
+
+  virtual int match_with_hit(const FTSingleWordQuery &query,
+                             const ObDATrieHit &last_hit,
+                             ObDATrieHit &hit) const
+  {
+    return match_with_hit(query.word(), last_hit, hit);
+  }
 };
 
 } // namespace storage

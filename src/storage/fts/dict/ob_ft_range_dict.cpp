@@ -348,6 +348,23 @@ int ObFTRangeDict::match(const ObString &single_word, ObDATrieHit &hit) const
   }
   return ret;
 }
+
+int ObFTRangeDict::match(const FTSingleWordQuery &query, ObDATrieHit &hit) const
+{
+  int ret = OB_SUCCESS;
+  ObIFTDict *dict = nullptr;
+  if (OB_FAIL(find_first_char_range(query.word(), dict)) && OB_ENTRY_NOT_EXIST != ret) {
+  } else if (OB_ENTRY_NOT_EXIST == ret) {
+    hit.set_unmatch();
+    ret = OB_SUCCESS;
+  } else {
+    hit.dict_ = dict;
+    if (OB_FAIL(dict->match(query, hit))) {
+    }
+  }
+  return ret;
+}
+
 int ObFTRangeDict::match(const ObString &words, bool &is_match) const
 {
   // find first char range and find dict
@@ -376,6 +393,13 @@ int ObFTRangeDict::match_with_hit(const ObString &single_word,
                                   ObDATrieHit &hit) const
 {
   return last_hit.dict_->match_with_hit(single_word, last_hit, hit);
+}
+
+int ObFTRangeDict::match_with_hit(const FTSingleWordQuery &query,
+                                  const ObDATrieHit &last_hit,
+                                  ObDATrieHit &hit) const
+{
+  return last_hit.dict_->match_with_hit(query, last_hit, hit);
 }
 
 int ObFTRangeDict::find_first_char_range(const ObString &single_word, ObIFTDict *&dict) const
