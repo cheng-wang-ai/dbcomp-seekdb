@@ -1,0 +1,1024 @@
+{
+  "status": "SUPERVISOR_CACHE_V2_CHECKS_PASS",
+  "verifiedAt": "2026-11-10T13:46:35.130216+00:00",
+  "scope": "Actual supervisor runs; native bounded memory is not cgroup memory.peak; formal hidden tests and score remain unknown.",
+  "dockerBuild": {
+    "command": "docker build --force-rm --compress --cpu-shares 128 --memory 512m --memory-swap 512m --iidfile docker-v2.iid -t dbcomp-minivectordb:round2-dsh-v2 .",
+    "exitCode": 0,
+    "proof": {
+      "verifiedAt": "2026-11-10T13:45:42.689730+00:00",
+      "runtimeImageId": "sha256:11566718863d5a695d0d75c5737dd528adf5723a22d6d391dfe5c8dd13914a3c",
+      "builderImageId": "7d272dc9f02d",
+      "source_sha256": {
+        "src/db.cpp": "fea24b9fa99bb4ed515f746d6cde986acbf1757f7248f7412d695b97198ac2c7",
+        "src/db.h": "f18dc061345dda058be39947c78a9212aac3949d1f48b3d386d2213fe3015fda",
+        "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+        "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+        "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+        "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+        "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+        "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+        "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+      },
+      "allNineSourcesEqual": true,
+      "extractedBinary": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/artifacts/minivectordb-docker-v2",
+      "binary_sha256": "687668a3d0c8f26989051bd5306ae50384b8fc7ebf0a02363a8cbd2926f1b42e"
+    }
+  },
+  "dockerHandshake": {
+    "command": "python3 protocol_check/run.py --image dbcomp-minivectordb:round2-dsh-v2 --handshake-only --output .validation/docker-v2-handshake",
+    "exitCode": 0,
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "handshake",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 348
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    }
+  },
+  "dockerPublic": {
+    "command": "python3 protocol_check/run.py --image dbcomp-minivectordb:round2-dsh-v2 --output .validation/docker-v2-public",
+    "exitCode": 0,
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 320
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 382
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 310
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 357
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 307
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 294
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 299
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 289
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 548
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 293
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 280
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 298
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 560
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 535
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 297
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 278
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 548
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 535
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 548
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 538
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    }
+  },
+  "independentReferenceModel": {
+    "command": "python3 independent_validate.py --binary .validation/perf-build/candidate/minivectordb --output .validation/codex-independent-cache-v2",
+    "exitCode": 0,
+    "result": {
+      "validator": "independent-minivectordb-v1",
+      "seed": 20261110,
+      "binaryName": "minivectordb",
+      "randomOperationTarget": 300,
+      "startedAtUnix": 1794318223,
+      "passed": true,
+      "failure": null,
+      "finishedAtUnix": 1794318223,
+      "counts": {
+        "requests": 368,
+        "successfulSql": 314,
+        "expectedErrors": 52,
+        "processStarts": 4,
+        "forcedKills": 2,
+        "randomOperations": 300,
+        "checks": {
+          "seeded_random_crud_reference_model": 1,
+          "request_id_type_preservation": 1,
+          "multirow_insert_failure_atomicity": 1,
+          "update_failure_atomicity": 1,
+          "failed_statement_transaction_continues": 1,
+          "explicit_rollback": 1,
+          "unicode_character_limit": 1,
+          "unicode_codepoint_order": 1,
+          "bigint_boundaries": 1,
+          "float32_filtered_topk_reference_model": 1,
+          "distance_tie_primary_key_order": 1,
+          "vector_index_transaction_rollback": 1,
+          "invalid_vectors_rejected": 1,
+          "sigkill_discards_uncommitted": 1,
+          "acknowledged_commit_survives_sigkill": 1,
+          "recovery_is_repeatable": 1
+        }
+      },
+      "artifacts": {
+        "logs": "logs",
+        "data": "data"
+      },
+      "scope": "independent black-box validation; not a formal or hidden-test result"
+    }
+  },
+  "nativeBoundedMemory": {
+    "command": "python3 bounded_memory_validate.py --binary .validation/perf-build/candidate/minivectordb --output .validation/codex-memory-cache-v2",
+    "exitCode": 0,
+    "result": {
+      "validator": "bounded-process-memory-v1",
+      "binaryName": "minivectordb",
+      "limits": {
+        "rlimitAsBytes": 100663296,
+        "targetAllocatedDataBytes": 209715200,
+        "targetLogicalPayloadBytes": 230686720,
+        "rowPayloadChars": 4096,
+        "batchRows": 100
+      },
+      "startedAtUnix": 1794318228,
+      "scope": "native child RLIMIT_AS validation; not formal evaluation and not cgroup memory.peak because page cache is outside this process limit",
+      "passed": true,
+      "failure": null,
+      "rowsInserted": 57000,
+      "logicalPayloadBytes": 233472000,
+      "dataBeforeCleanup": {
+        "logicalBytes": 236224160,
+        "allocatedBytes": 236228608,
+        "regularFiles": 1
+      },
+      "processExit": {
+        "sigkillExitCode": -9,
+        "finalShutdownExitCode": 0
+      },
+      "finishedAtUnix": 1794318247,
+      "metrics": {
+        "requests": 600,
+        "processStarts": 3,
+        "forcedKills": 1,
+        "maxVmRssBytes": 39256064,
+        "maxVmHwmBytes": 40050688,
+        "maxVmSizeBytes": 43155456,
+        "maxVmPeakBytes": 44068864
+      },
+      "artifacts": {
+        "progress": "progress.jsonl",
+        "logs": "logs",
+        "data": null
+      },
+      "successfulDataCleanup": true
+    }
+  },
+  "localBenchmark": {
+    "status": "LOCAL_MEASUREMENT_VALID",
+    "config": {
+      "rows": 10000,
+      "dim": 128,
+      "queries": 1000,
+      "k": 10,
+      "batch": 100,
+      "seed": 20260214,
+      "warmup_queries": 20,
+      "cross_check_queries": 5,
+      "drift_threshold": 0.05,
+      "search_mode": "exact",
+      "smoke": false,
+      "batch_semantics": "one autocommit multi-row INSERT per batch"
+    },
+    "analysis": {
+      "scope": "local paired timing and process diagnostics only; not official E/rank/score and not cgroup memory.peak/io.stat",
+      "usable_for_local_comparison": true,
+      "reasons": [],
+      "a1_a2_drift": {
+        "a1_query_total_s": 24.985034921206534,
+        "a2_query_total_s": 24.284547572024167,
+        "absolute_s": 0.7004873491823673,
+        "relative": 0.028036276570812996,
+        "threshold": 0.05,
+        "within_threshold": true
+      },
+      "candidate_vs_a1": {
+        "query_total_s": 5.24220369476825,
+        "absolute_gain_s": 19.742831226438284,
+        "relative_gain": 0.790186257041457,
+        "speedup": 4.766132026907261,
+        "median_query_gain": 0.7756029436537222
+      },
+      "candidate_vs_a2": {
+        "query_total_s": 5.24220369476825,
+        "absolute_gain_s": 19.042343877255917,
+        "relative_gain": 0.7841341833023369,
+        "speedup": 4.63250743122788,
+        "median_query_gain": 0.776271637730655
+      },
+      "result_equality": {
+        "A1_vs_B": {
+          "equal": true,
+          "mismatch_count_first_page": 0,
+          "mismatches": [],
+          "a": "A1",
+          "b": "B"
+        },
+        "A2_vs_B": {
+          "equal": true,
+          "mismatch_count_first_page": 0,
+          "mismatches": [],
+          "a": "A2",
+          "b": "B"
+        },
+        "A1_vs_A2": {
+          "equal": true,
+          "mismatch_count_first_page": 0,
+          "mismatches": [],
+          "a": "A1",
+          "b": "A2"
+        }
+      },
+      "python_cross_check": {
+        "checked": 5,
+        "ok": true,
+        "checks": [
+          {
+            "query": 0,
+            "filtered": true,
+            "expected_ids": [
+              2492,
+              4566,
+              9748,
+              7692,
+              9808,
+              4776,
+              980,
+              2560,
+              8950,
+              4020
+            ],
+            "actual_ids": [
+              2492,
+              4566,
+              9748,
+              7692,
+              9808,
+              4776,
+              980,
+              2560,
+              8950,
+              4020
+            ],
+            "ok": true
+          },
+          {
+            "query": 1,
+            "filtered": false,
+            "expected_ids": [
+              3394,
+              1575,
+              891,
+              7246,
+              3145,
+              411,
+              8079,
+              1688,
+              9281,
+              6584
+            ],
+            "actual_ids": [
+              3394,
+              1575,
+              891,
+              7246,
+              3145,
+              411,
+              8079,
+              1688,
+              9281,
+              6584
+            ],
+            "ok": true
+          },
+          {
+            "query": 250,
+            "filtered": true,
+            "expected_ids": [
+              3492,
+              1736,
+              2732,
+              5098,
+              5632,
+              8796,
+              4020,
+              8024,
+              778,
+              9274
+            ],
+            "actual_ids": [
+              3492,
+              1736,
+              2732,
+              5098,
+              5632,
+              8796,
+              4020,
+              8024,
+              778,
+              9274
+            ],
+            "ok": true
+          },
+          {
+            "query": 500,
+            "filtered": true,
+            "expected_ids": [
+              6742,
+              9374,
+              8922,
+              8748,
+              500,
+              5826,
+              1154,
+              3784,
+              174,
+              7604
+            ],
+            "actual_ids": [
+              6742,
+              9374,
+              8922,
+              8748,
+              500,
+              5826,
+              1154,
+              3784,
+              174,
+              7604
+            ],
+            "ok": true
+          },
+          {
+            "query": 750,
+            "filtered": true,
+            "expected_ids": [
+              3562,
+              6376,
+              2476,
+              3664,
+              5098,
+              248,
+              3586,
+              8434,
+              6312,
+              2026
+            ],
+            "actual_ids": [
+              3562,
+              6376,
+              2476,
+              3664,
+              5098,
+              248,
+              3586,
+              8434,
+              6312,
+              2026
+            ],
+            "ok": true
+          }
+        ]
+      }
+    },
+    "runs": {
+      "A1": {
+        "query_timing": {
+          "count": 1000,
+          "mean_ms": 24.985034921206534,
+          "median_ms": 23.546629585325718,
+          "p95_ms": 35.93777492642403,
+          "min_ms": 21.779651753604412,
+          "max_ms": 91.65466576814651,
+          "total_s": 24.985034921206534
+        },
+        "load_s": 0.8043155120685697,
+        "diagnostics": {
+          "scope": "process-only diagnostic, not cgroup memory.peak/io.stat",
+          "pid": 1923374,
+          "vm_hwm_kb": 5704,
+          "vm_rss_kb": 5576,
+          "io_read_bytes": 0,
+          "io_write_bytes": 5984256,
+          "data_dir_bytes": 5567977
+        }
+      },
+      "B": {
+        "query_timing": {
+          "count": 1000,
+          "mean_ms": 5.24220369476825,
+          "median_ms": 5.283794365823269,
+          "p95_ms": 7.168389856815338,
+          "min_ms": 3.96705511957407,
+          "max_ms": 19.08563356846571,
+          "total_s": 5.24220369476825
+        },
+        "load_s": 0.8135645855218172,
+        "diagnostics": {
+          "scope": "process-only diagnostic, not cgroup memory.peak/io.stat",
+          "pid": 1923694,
+          "vm_hwm_kb": 13416,
+          "vm_rss_kb": 13416,
+          "io_read_bytes": 0,
+          "io_write_bytes": 5984256,
+          "data_dir_bytes": 5567977
+        }
+      },
+      "A2": {
+        "query_timing": {
+          "count": 1000,
+          "mean_ms": 24.284547572024167,
+          "median_ms": 23.617007303982973,
+          "p95_ms": 29.873586259782314,
+          "min_ms": 22.036945447325706,
+          "max_ms": 81.77599869668484,
+          "total_s": 24.284547572024167
+        },
+        "load_s": 0.8339603831991553,
+        "diagnostics": {
+          "scope": "process-only diagnostic, not cgroup memory.peak/io.stat",
+          "pid": 1923745,
+          "vm_hwm_kb": 5664,
+          "vm_rss_kb": 5536,
+          "io_read_bytes": 0,
+          "io_write_bytes": 5984256,
+          "data_dir_bytes": 5567977
+        }
+      }
+    }
+  },
+  "frozenUpstreamInputs": {
+    "count": 72,
+    "sha256AllUnchanged": true
+  },
+  "formalSubmission": {
+    "fetchedAt": "2026-11-10T13:44:21.007Z",
+    "questionId": "600081",
+    "expectedCommit": "b6675ae982d614151b7972581df02877234ca75d",
+    "total": 1,
+    "candidate": {
+      "id": 47249251,
+      "commit": "b6675ae982d614151b7972581df02877234ca75d",
+      "branch": "2026-competition-round2",
+      "status": 0,
+      "machineScore": null,
+      "strMachineScore": null,
+      "maxScoreFlag": 0,
+      "started": null,
+      "ended": null,
+      "cases": []
+    },
+    "records": [
+      {
+        "id": 47249251,
+        "commit": "b6675ae982d614151b7972581df02877234ca75d",
+        "branch": "2026-competition-round2",
+        "status": 0,
+        "machineScore": null,
+        "strMachineScore": null,
+        "maxScoreFlag": 0,
+        "started": null,
+        "ended": null,
+        "cases": []
+      }
+    ]
+  },
+  "dshValidation": {
+    "scope": "local native source/build/test/cache-validation/one paired A1-B-A2 benchmark inside the checkout; not Docker, not formal cgroup E/rank/score",
+    "gate": {
+      "path": ".validation/SUPERVISOR_HOST_GATE.json",
+      "allowBuildOrDatabase": true,
+      "phase": "bounded-cache-validation",
+      "updatedAt": "2026-11-10T13:39:33.300111+00:00",
+      "limits": "One build job, small serial tests, one fixed A1/B/A2 benchmark; recheck host process coexistence before CPU-heavy phases."
+    },
+    "workspace": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb",
+    "host_checks": {
+      "disk_headroom_kib_before": 1413232,
+      "disk_headroom_kib_after": 1304656,
+      "process_comm_only_checks": "No g++/gcc/cc1/cc1plus/clang/minivectordb/perf/observer COMM names were active before build, tests, or benchmark. No process args/env inspected; no other task killed.",
+      "foreign_processes_after": "none in the same COMM-name check"
+    },
+    "compiler": {
+      "identity": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "path": "/usr/bin/g++",
+      "flags": "-std=c++17 -O2 -Wall -Wextra -Wpedantic",
+      "jobs": 1
+    },
+    "source": {
+      "git_head": "b6675ae982d614151b7972581df02877234ca75d",
+      "working_tree_dirty_build_inputs": [
+        "src/db.cpp",
+        "src/db.h"
+      ],
+      "baseline_source_proof_match": true,
+      "baseline_copied_source_tree_sha256": "e8b13b2056175d00b9e0154140c11787261b1ba75924fd0af85696dae6435ed9",
+      "candidate_source_tree_sha256": "a8d5d875c8556afd49caa3afc9f37f0cfc0fe6c36595814f95cb62208075e278",
+      "baseline_source_dir_preserved": ".validation/performance-v2-baseline",
+      "frozen_inputs_unchanged": true,
+      "working_tree_files": [
+        "M README.md",
+        "M src/db.cpp",
+        "M src/db.h",
+        "?? tests/benchmark_vector.py",
+        "?? tests/cache_tests.py"
+      ],
+      "baseline_original_source_proof_rechecked": true
+    },
+    "build": {
+      "baseline": {
+        "command": "make -C .validation/perf-build/baseline-src -j1 CXX=g++ CXXFLAGS='-std=c++17 -O2 -Wall -Wextra -Wpedantic' BUILD_DIR=build",
+        "exit_code": 0,
+        "log": ".validation/perf-logs/baseline-build.log",
+        "binary": ".validation/perf-build/baseline-src/build/minivectordb",
+        "binary_sha256": "a84ffda206c50b5fa80e779b841e6c50e28794248edcb3a4da41a13c3d768b8f"
+      },
+      "candidate": {
+        "command": "make -j1 CXX=g++ CXXFLAGS='-std=c++17 -O2 -Wall -Wextra -Wpedantic' BUILD_DIR=.validation/perf-build/candidate",
+        "exit_code": 0,
+        "log": ".validation/perf-logs/candidate-build.log",
+        "binary": ".validation/perf-build/candidate/minivectordb",
+        "binary_sha256": "06abcccfa15772f86d107330f5d4794c699e5459531db207cfdfeaab5371d699"
+      }
+    },
+    "frozen_protocol": {
+      "candidate_public": {
+        "exit_code": 0,
+        "passed": true,
+        "cases_passed": 20,
+        "cases_total": 20,
+        "result": ".validation/protocol-public-cache-candidate/result.json",
+        "log": ".validation/protocol-public-cache-candidate.log",
+        "command": "TMPDIR=\"$PWD/.validation/tmp-open\" python3 protocol_check/run.py --command '[\"/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/candidate/minivectordb\",\"--data-dir\",\"{data_dir}\"]' --output .validation/protocol-public-cache-candidate"
+      },
+      "baseline_public": {
+        "exit_code": 0,
+        "passed": true,
+        "cases_passed": 20,
+        "cases_total": 20,
+        "result": ".validation/protocol-public-cache-baseline/result.json",
+        "log": ".validation/protocol-public-cache-baseline.log",
+        "command": "TMPDIR=\"$PWD/.validation/tmp-open\" python3 protocol_check/run.py --command '[\"/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/baseline-src/build/minivectordb\",\"--data-dir\",\"{data_dir}\"]' --output .validation/protocol-public-cache-baseline"
+      },
+      "candidate_handshake": {
+        "exit_code": 0,
+        "passed": true,
+        "result": ".validation/protocol-handshake-cache-candidate/result.json",
+        "log": ".validation/protocol-handshake-cache-candidate.log",
+        "command": "TMPDIR=\"$PWD/.validation/tmp-open\" python3 protocol_check/run.py --command '[\"/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/candidate/minivectordb\",\"--data-dir\",\"{data_dir}\"]' --handshake-only --output .validation/protocol-handshake-cache-candidate"
+      }
+    },
+    "independent_regressions": {
+      "run_tests": {
+        "command": "python3 tests/run_tests.py --binary .validation/perf-build/candidate/minivectordb --work-dir .validation/tests-cache-open",
+        "exit_code": 0,
+        "passed": true,
+        "tests_passed": 19,
+        "tests_total": 19,
+        "log": ".validation/tests-cache-open.log",
+        "summary": ".validation/tests-cache-open/summary.json",
+        "test_names": [
+          "test_protocol_ids",
+          "test_bigint_boundaries",
+          "test_unicode",
+          "test_vectors",
+          "test_insert_column_lists",
+          "test_insert_batch_atomic",
+          "test_update_atomic",
+          "test_tx_failure_continue",
+          "test_crash_recovery",
+          "test_torn_tail",
+          "test_query_ordering",
+          "test_vector_index_and_tx",
+          "test_unsupported_and_qualifiers",
+          "test_shutdown_rollback",
+          "test_multitable_transaction",
+          "test_larger_table_scan",
+          "test_crash_during_commit",
+          "test_table_column_bound",
+          "test_wal_cleanup_fault"
+        ]
+      },
+      "cache_tests_including_slow_eviction": {
+        "command": "python3 tests/cache_tests.py --binary .validation/perf-build/candidate/minivectordb --work-dir .validation/cache-tests-open --include-slow",
+        "exit_code": 0,
+        "passed": true,
+        "tests_passed": 5,
+        "tests_total": 5,
+        "log": ".validation/cache-tests-open.log",
+        "summary": ".validation/cache-tests-open/summary.json",
+        "test_names": [
+          "test_cache_repeated_reads_and_mutations",
+          "test_cache_transaction_visibility_and_rollback",
+          "test_cache_sigkill_committed_and_uncommitted",
+          "test_cache_poison_after_warm",
+          "test_cache_eviction_force_slow"
+        ]
+      }
+    },
+    "benchmark": {
+      "command": "python3 tests/benchmark_vector.py .validation/perf-build/baseline-src/build/minivectordb .validation/perf-build/candidate/minivectordb --work-dir .validation/benchmark-vector-cache-open-001",
+      "exit_code": 0,
+      "log": ".validation/benchmark-vector-cache-open-001.log",
+      "report": ".validation/benchmark-vector-cache-open-001/report.json",
+      "mode": "one serial A1/B/A2; no trial or retry loop",
+      "config": {
+        "rows": 10000,
+        "dim": 128,
+        "queries": 1000,
+        "k": 10,
+        "batch": 100,
+        "seed": 20260214,
+        "warmup_queries": 20,
+        "cross_check_queries": 5,
+        "drift_threshold": 0.05,
+        "search_mode": "exact",
+        "smoke": false,
+        "batch_semantics": "one autocommit multi-row INSERT per batch"
+      },
+      "workload": {
+        "data_sha256": "cf1845d8bca7b70d83f2979cfc8d4464df13509aa95d4ef03b6a77d5880a5b6c",
+        "load_requests_sha256": "666cbca075e8d20c9f90a79b91572db1ffb8164b9a4e75125c4bc9327f3a5669",
+        "query_requests_sha256": "1bb909451e730b83daf9f26af7b005e3d48c2c034f0eace8cc6f7a0b0b9dc897",
+        "batch_count": 100
+      },
+      "binary_sha256": {
+        "baseline": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/baseline-src/build/minivectordb",
+        "candidate": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/candidate/minivectordb",
+        "baseline_sha256": "a84ffda206c50b5fa80e779b841e6c50e28794248edcb3a4da41a13c3d768b8f",
+        "candidate_sha256": "06abcccfa15772f86d107330f5d4794c699e5459531db207cfdfeaab5371d699"
+      },
+      "timings": {
+        "A1": {
+          "load_s": 0.8043155120685697,
+          "prepare_s": 0.0017567630857229233,
+          "warmup_s": 0.4807808743789792,
+          "query_total_s": 24.985034921206534,
+          "query_median_ms": 23.546629585325718,
+          "query_p95_ms": 35.93777492642403,
+          "diagnostics_process_only": {
+            "scope": "process-only diagnostic, not cgroup memory.peak/io.stat",
+            "pid": 1923374,
+            "vm_hwm_kb": 5704,
+            "vm_rss_kb": 5576,
+            "io_read_bytes": 0,
+            "io_write_bytes": 5984256,
+            "data_dir_bytes": 5567977
+          }
+        },
+        "B": {
+          "load_s": 0.8135645855218172,
+          "prepare_s": 0.0016174083575606346,
+          "warmup_s": 0.19703144673258066,
+          "query_total_s": 5.24220369476825,
+          "query_median_ms": 5.283794365823269,
+          "query_p95_ms": 7.168389856815338,
+          "diagnostics_process_only": {
+            "scope": "process-only diagnostic, not cgroup memory.peak/io.stat",
+            "pid": 1923694,
+            "vm_hwm_kb": 13416,
+            "vm_rss_kb": 13416,
+            "io_read_bytes": 0,
+            "io_write_bytes": 5984256,
+            "data_dir_bytes": 5567977
+          }
+        },
+        "A2": {
+          "load_s": 0.8339603831991553,
+          "prepare_s": 0.0016093784943223,
+          "warmup_s": 0.4745516376569867,
+          "query_total_s": 24.284547572024167,
+          "query_median_ms": 23.617007303982973,
+          "query_p95_ms": 29.873586259782314,
+          "diagnostics_process_only": {
+            "scope": "process-only diagnostic, not cgroup memory.peak/io.stat",
+            "pid": 1923745,
+            "vm_hwm_kb": 5664,
+            "vm_rss_kb": 5536,
+            "io_read_bytes": 0,
+            "io_write_bytes": 5984256,
+            "data_dir_bytes": 5567977
+          }
+        }
+      },
+      "analysis": {
+        "a1_a2_drift": {
+          "a1_query_total_s": 24.985034921206534,
+          "a2_query_total_s": 24.284547572024167,
+          "absolute_s": 0.7004873491823673,
+          "relative": 0.028036276570812996,
+          "threshold": 0.05,
+          "within_threshold": true
+        },
+        "candidate_vs_a1": {
+          "query_total_s": 5.24220369476825,
+          "absolute_gain_s": 19.742831226438284,
+          "relative_gain": 0.790186257041457,
+          "speedup": 4.766132026907261,
+          "median_query_gain": 0.7756029436537222
+        },
+        "candidate_vs_a2": {
+          "query_total_s": 5.24220369476825,
+          "absolute_gain_s": 19.042343877255917,
+          "relative_gain": 0.7841341833023369,
+          "speedup": 4.63250743122788,
+          "median_query_gain": 0.776271637730655
+        },
+        "result_equality": {
+          "A1_vs_B": {
+            "equal": true
+          },
+          "A2_vs_B": {
+            "equal": true
+          },
+          "A1_vs_A2": {
+            "equal": true
+          }
+        },
+        "python_cross_check": {
+          "checked": 5,
+          "ok": true
+        },
+        "usable_for_local_comparison": true
+      },
+      "caveat": "Process VmHWM/VmRSS and /proc IO are diagnostics only; not cgroup memory.peak/io.stat, official E, rank, or score. One local run only.",
+      "result_summary": {
+        "a1_a2_result_equality": true,
+        "a1_b_result_equality": true,
+        "a2_b_result_equality": true,
+        "python_cross_check_ok": true,
+        "local_measurement_valid": true
+      },
+      "process_diagnostic_caveat": "VmHWM/VmRSS and /proc IO are process-only diagnostics; they are not cgroup memory.peak/io.stat and are not official performance evidence."
+    },
+    "remaining_gaps": [
+      "Docker build/run and formal submission were not performed by this agent.",
+      "No official cgroup memory.peak/io.stat, E, rank, or score was measured.",
+      "One serial A1/B/A2 local benchmark was run; it is not a formal performance result and should not be extrapolated to the judge.",
+      "Process VmHWM/VmRSS is baseline ~5.6 MiB vs candidate ~13.4 MiB in this run; this is a process diagnostic, not cgroup accounting.",
+      "Cache hit/miss internals are not exposed; correctness is black-box tested and the local timing is the only evidence of benefit.",
+      "The candidate working tree is uncommitted; supervisor owns Git publication and formal submission.",
+      "No ASAN/UBSAN run was performed for the cache candidate in this window.",
+      "No formal hidden cases or Docker image run were performed by this agent.",
+      "No RLIMIT/cgroup memory-boundary run was performed for the cache candidate; the cache test exercised a ~36 MB forced-eviction workload only."
+    ]
+  },
+  "nativeRegression": {
+    "passed": true,
+    "binary": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/candidate/minivectordb",
+    "tests": [
+      {
+        "name": "test_protocol_ids",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 12
+      },
+      {
+        "name": "test_bigint_boundaries",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 13
+      },
+      {
+        "name": "test_unicode",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 16
+      },
+      {
+        "name": "test_vectors",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 17
+      },
+      {
+        "name": "test_insert_column_lists",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 13
+      },
+      {
+        "name": "test_insert_batch_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 11
+      },
+      {
+        "name": "test_update_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 11
+      },
+      {
+        "name": "test_tx_failure_continue",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 22
+      },
+      {
+        "name": "test_crash_recovery",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 24
+      },
+      {
+        "name": "test_torn_tail",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 34
+      },
+      {
+        "name": "test_query_ordering",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 10
+      },
+      {
+        "name": "test_vector_index_and_tx",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 18
+      },
+      {
+        "name": "test_unsupported_and_qualifiers",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 13
+      },
+      {
+        "name": "test_shutdown_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 14
+      },
+      {
+        "name": "test_multitable_transaction",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 14
+      },
+      {
+        "name": "test_larger_table_scan",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 53
+      },
+      {
+        "name": "test_crash_during_commit",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 104
+      },
+      {
+        "name": "test_table_column_bound",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 24
+      },
+      {
+        "name": "test_wal_cleanup_fault",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 188
+      }
+    ]
+  },
+  "cacheRegression": {
+    "passed": true,
+    "binary": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/candidate/minivectordb",
+    "tests": [
+      {
+        "name": "test_cache_repeated_reads_and_mutations",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 25
+      },
+      {
+        "name": "test_cache_transaction_visibility_and_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 17
+      },
+      {
+        "name": "test_cache_sigkill_committed_and_uncommitted",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 34
+      },
+      {
+        "name": "test_cache_poison_after_warm",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 103
+      },
+      {
+        "name": "test_cache_eviction_force_slow",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 1611
+      }
+    ],
+    "slow_included": true
+  },
+  "rawBenchmarkSummary": "generating deterministic workload\nrunning A1: /home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/baseline-src/build/minivectordb\nA1: query_total=24.985035s median=23.547ms\nrunning B: /home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/candidate/minivectordb\nB: query_total=5.242204s median=5.284ms\nrunning A2: /home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/perf-build/baseline-src/build/minivectordb\nA2: query_total=24.284548s median=23.617ms\nreport: /home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/benchmark-vector-cache-open-001/report.json\nA1/A2 drift=2.8036%; candidate gain vs A1=79.0186%, vs A2=78.4134%; measurement_valid=True\n"
+}

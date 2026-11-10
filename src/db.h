@@ -2,6 +2,7 @@
 #define MINIVECTORD_B_DB_H
 
 #include <cstdint>
+#include <list>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -88,6 +89,24 @@ private:
         Row row;
     };
 
+    // Rows are immutable once appended to the WAL, so the log offset is a
+    // stable cache key.  A cache entry is deliberately conservative: the
+    // estimate includes the entry object, map/list/allocator overhead, vector
+    // capacities and string capacities.  A row above the per-entry bound is
+    // never cached, and the total is evicted LRU-style at the global bound.
+    struct RowCacheEntry {
+        uint32_t table_id = 0;
+        std::list<uint64_t>::iterator lru_position;
+        Row row;
+        size_t cost = 0;
+    };
+
+    static constexpr size_t kRowCacheLimitBytes = 32U * 1024U * 1024U;
+    static constexpr size_t kRowCacheMaxEntryBytes = 1U * 1024U * 1024U;
+    mutable std::list<uint64_t> row_cache_lru_;
+    mutable std::unordered_map<uint64_t, RowCacheEntry> row_cache_;
+    mutable size_t row_cache_bytes_ = 0;
+
     struct LogRecord {
         uint32_t type = 0;
         uint64_t txid = 0;
@@ -125,6 +144,12 @@ private:
     uint32_t resolve_column(const Table &table, const std::string &name) const;
 
     Row read_row(const Table &table, uint64_t offset) const;
+    Row read_row_uncached(const Table &table, uint64_t offset) const;
+    static size_t row_cache_cost(const Row &row);
+    void row_cache_insert(uint64_t offset, uint32_t table_id,
+                          const Row &row) const;
+    void row_cache_erase(uint64_t offset) const;
+    void row_cache_clear() const;
     bool load_visible_row(const Table &table, int64_t key, Row &row) const;
     bool visible_exists(const Table &table, int64_t key) const;
 
@@ -143,6 +168,8 @@ private:
             if (live_it == table.live.end() || live_it->second != ref.second) {
                 continue;
             }
+            // The current visible offset has been established before the
+            // cached reader is consulted; a stale ref never reaches it.
             Row row = read_row(table, ref.second);
             if (!callback(row)) return;
         }

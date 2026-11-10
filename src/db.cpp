@@ -12,8 +12,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <memory>
+#include <new>
 #include <queue>
 #include <set>
 #include <string>
@@ -281,6 +283,7 @@ void Database::open() {
 }
 
 void Database::close() {
+    row_cache_clear();
     if (tx_active_) {
         tx_changes_.clear();
         tx_active_ = false;
@@ -307,6 +310,7 @@ void Database::close() {
 }
 
 void Database::recover() {
+    row_cache_clear();
     struct stat st {};
     if (::fstat(fd_, &st) != 0) {
         fail("storage_error", errno_message("stat database log during recovery"));
@@ -576,7 +580,7 @@ std::string Database::encode_delete(uint32_t table_id, int64_t key) const {
     return payload;
 }
 
-Row Database::read_row(const Table &table, uint64_t offset) const {
+Row Database::read_row_uncached(const Table &table, uint64_t offset) const {
     std::string header_bytes(kHeaderSize, '\0');
     pread_exact(fd_, &header_bytes[0], kHeaderSize, offset, "read row header");
     Header header;
@@ -615,6 +619,106 @@ Row Database::read_row(const Table &table, uint64_t offset) const {
         }
     }
     require(pos == payload.size(), "trailing bytes in row record");
+    return row;
+}
+
+size_t Database::row_cache_cost(const Row &row) {
+    // Conservative accounting: the entry object itself, fixed map/list and
+    // allocator overhead, then all dynamic capacities held by the row.
+    size_t cost = sizeof(RowCacheEntry) + 256;
+    if (row.values.capacity() != 0) cost += 32;
+    cost += row.values.capacity() * sizeof(Value);
+    for (const Value &value : row.values) {
+        cost += value.text.capacity();
+        cost += value.vector.capacity() * sizeof(float);
+        if (!value.text.empty()) cost += 32;
+        if (!value.vector.empty()) cost += 32;
+    }
+    return cost;
+}
+
+void Database::row_cache_erase(uint64_t offset) const {
+    auto it = row_cache_.find(offset);
+    if (it == row_cache_.end()) return;
+    if (row_cache_bytes_ < it->second.cost) {
+        // Should not happen; clear both containers rather than continuing
+        // with a cache-size accounting invariant that is known to be broken.
+        row_cache_clear();
+        return;
+    }
+    row_cache_bytes_ -= it->second.cost;
+    row_cache_lru_.erase(it->second.lru_position);
+    row_cache_.erase(it);
+}
+
+void Database::row_cache_clear() const {
+    row_cache_.clear();
+    row_cache_lru_.clear();
+    row_cache_bytes_ = 0;
+}
+
+void Database::row_cache_insert(uint64_t offset, uint32_t table_id,
+                                const Row &row) const {
+    const size_t cost = row_cache_cost(row);
+    if (cost > kRowCacheMaxEntryBytes || cost > kRowCacheLimitBytes) return;
+    auto existing = row_cache_.find(offset);
+    if (existing != row_cache_.end()) {
+        if (existing->second.table_id == table_id) {
+            row_cache_lru_.splice(row_cache_lru_.begin(), row_cache_lru_,
+                                  existing->second.lru_position);
+            return;
+        }
+        row_cache_erase(offset);
+    }
+    // Evict before insertion so the live cache never temporarily exceeds the
+    // stated bound.  The new offset is not in the LRU list yet.
+    while (!row_cache_lru_.empty() &&
+           row_cache_bytes_ + cost > kRowCacheLimitBytes) {
+        row_cache_erase(row_cache_lru_.back());
+    }
+    if (row_cache_bytes_ + cost > kRowCacheLimitBytes) {
+        row_cache_clear();
+        return;
+    }
+    RowCacheEntry entry;
+    entry.table_id = table_id;
+    entry.cost = cost;
+    entry.row = row;  // may throw; caller treats cache insertion as best-effort
+    row_cache_lru_.push_front(offset);
+    entry.lru_position = row_cache_lru_.begin();
+    auto inserted = row_cache_.emplace(offset, std::move(entry));
+    if (!inserted.second) {
+        // Defensive: do not leave an LRU entry without a matching map entry.
+        row_cache_clear();
+        return;
+    }
+    row_cache_bytes_ += inserted.first->second.cost;
+    while (row_cache_bytes_ > kRowCacheLimitBytes &&
+           !row_cache_lru_.empty()) {
+        row_cache_erase(row_cache_lru_.back());
+    }
+    if (row_cache_bytes_ > kRowCacheLimitBytes) row_cache_clear();
+}
+
+Row Database::read_row(const Table &table, uint64_t offset) const {
+    auto cached = row_cache_.find(offset);
+    if (cached != row_cache_.end() && cached->second.table_id == table.id) {
+        row_cache_lru_.splice(row_cache_lru_.begin(), row_cache_lru_,
+                              cached->second.lru_position);
+        return cached->second.row;
+    }
+    if (cached != row_cache_.end()) {
+        // Defensive: a log offset belongs to one table.  Never let a stale or
+        // mismatched entry answer a read.
+        row_cache_erase(offset);
+    }
+    Row row = read_row_uncached(table, offset);
+    try {
+        row_cache_insert(offset, table.id, row);
+    } catch (const std::exception &) {
+        // A cache failure must not turn a valid row read into a query failure.
+        row_cache_clear();
+    }
     return row;
 }
 
@@ -704,6 +808,7 @@ uint64_t Database::append_transaction(std::vector<LogItem> &items) {
                 fd_ = -1;
             }
         }
+        row_cache_clear();
         throw;
     }
     if (txid == std::numeric_limits<uint64_t>::max()) {
@@ -714,6 +819,7 @@ uint64_t Database::append_transaction(std::vector<LogItem> &items) {
 }
 
 void Database::truncate_tail(uint64_t offset) {
+    row_cache_clear();
     if (::ftruncate(fd_, static_cast<off_t>(offset)) != 0) {
         fail("storage_error", errno_message("truncate log tail"));
     }
@@ -764,11 +870,15 @@ void Database::commit_index(const Table &table, const IndexDef &index,
 }
 
 void Database::apply_row_put(Table &table, int64_t key, uint64_t offset) {
+    auto existing = table.live.find(key);
+    if (existing != table.live.end()) row_cache_erase(existing->second);
     table.live[key] = offset;
     table.refs.emplace_back(key, offset);
 }
 
 void Database::apply_row_delete(Table &table, int64_t key) {
+    auto existing = table.live.find(key);
+    if (existing != table.live.end()) row_cache_erase(existing->second);
     table.live.erase(key);
 }
 

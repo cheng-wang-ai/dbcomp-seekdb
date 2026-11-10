@@ -84,7 +84,9 @@ running after an expected SQL error.
 
 ## Storage and transaction design
 
-The implementation deliberately does not keep table rows in memory.
+The implementation keeps only compact directory metadata and a bounded
+immutable-offset row cache in memory; it does not keep an unbounded table
+snapshot.
 
 ### Append-only transactional log
 
@@ -128,14 +130,29 @@ primary key -> current row-file offset
 live (primary key, offset) references, used for streaming scans
 ```
 
-Rows and vectors are read from the log one record at a time during scans.
-There is no full-table row/vector cache.  Stale offset references left by
-updates/deletes are periodically compacted to roughly twice the live row count
-(plus a constant), which bounds index growth.  Queries with `ORDER BY ... LIMIT`
-use a bounded top-K heap rather than materializing the whole table.  A query
-without `ORDER BY` streams until its `LIMIT`, or materializes only the result
-rows when no limit is present.  A transaction keeps its uncommitted write set
-in memory so readers can see their own writes; committed rows stay on disk.
+Rows and vectors are read from the log one record at a time during scans, with
+a disk fallback for every read.  A small LRU row cache is keyed by the
+immutable log offset:
+
+- limit: 32 MiB of conservatively estimated cache memory;
+- a single row estimated above 1 MiB is never cached;
+- the estimate includes the entry object, map/list/allocator overhead and all
+  string/vector/value capacities, not just payload bytes;
+- the primary-key-to-offset visibility check runs before the cache, so an old
+  offset can never answer for a newer visible version;
+- update/delete erase the previous live offset's cache entry, oversized rows
+  bypass the cache, and the cache is cleared on recovery, WAL cleanup failure,
+  truncation and close.
+
+Stale offset references left by updates/deletes are periodically compacted to
+roughly twice the live row count (plus a constant), which bounds index growth.
+Queries with `ORDER BY ... LIMIT` use a bounded top-K heap rather than
+materializing the whole table.  A query without `ORDER BY` streams until its
+`LIMIT`, or materializes only the result rows when no limit is present.  A
+transaction keeps its uncommitted write set in memory so readers can see their
+own writes; committed rows stay on disk.  The cache is a performance
+hypothesis and is not claimed to be faster until the paired benchmark has
+actually run under the supervisor's resource gate.
 
 ### Recovery and ready
 
@@ -149,6 +166,18 @@ the record log.
 
 ## Tests and validation
 
+> **Current cache-validation status.** The supervisor opened the host gate for
+> a bounded validation window.  A fixed baseline was rebuilt from a copied,
+> untouched `b6675ae` source tree and the current candidate was built with the
+> same `g++ 13.3.0`, C++17 `-O2 -Wall -Wextra -Wpedantic`, one make job.  The
+> candidate passed the frozen handshake and all 20 public cases, the 19-test
+> independent suite, and all 5 cache tests including the ~36 MB forced-eviction
+> test.  One serial full local A1/B/A2 benchmark completed with 2.80% A1/A2
+> drift and was classified as a valid local measurement.  See
+> `.validation/PERFORMANCE_CACHE_VALIDATION.json` and the run logs for exact
+> commands, hashes, result equality checks and raw timings.  These are local
+> native measurements, not Docker/formal/cgroup results.
+
 The frozen upstream inputs (`mysqltest/`, `protocol_check/`,
 `STDIO_PROTOCOL.md`, `.github/`) are not modified.  Independent black-box
 tests live in `tests/run_tests.py` and use only the JSONL process interface.
@@ -157,15 +186,16 @@ Public cases (all 20) run against a local process with a temporary database
 under this checkout:
 
 ```bash
-mkdir -p .validation/tmp
-TMPDIR="$PWD/.validation/tmp" python3 protocol_check/run.py \
-  --command '["'"$PWD"'/build/minivectordb","--data-dir","{data_dir}"]' \
-  --handshake-only --output .validation/protocol-handshake-final
-TMPDIR="$PWD/.validation/tmp" python3 protocol_check/run.py \
-  --command '["'"$PWD"'/build/minivectordb","--data-dir","{data_dir}"]' \
-  --output .validation/protocol-public-final
-python3 tests/run_tests.py --binary build/minivectordb \
-  --work-dir .validation/tests-final
+mkdir -p .validation/tmp-open
+TMPDIR="$PWD/.validation/tmp-open" python3 protocol_check/run.py \
+  --command '["'"$PWD"'/.validation/perf-build/candidate/minivectordb","--data-dir","{data_dir}"]' \
+  --handshake-only --output .validation/protocol-handshake-cache-candidate
+TMPDIR="$PWD/.validation/tmp-open" python3 protocol_check/run.py \
+  --command '["'"$PWD"'/.validation/perf-build/candidate/minivectordb","--data-dir","{data_dir}"]' \
+  --output .validation/protocol-public-cache-candidate
+python3 tests/run_tests.py \
+  --binary .validation/perf-build/candidate/minivectordb \
+  --work-dir .validation/tests-cache-open
 ```
 
 The independent suite covers protocol IDs and active ready, BIGINT min/max and
@@ -184,6 +214,61 @@ binaries because preloading changes the ASAN runtime order.  Results are
 written to the requested work directory as `summary.json`; each test's stderr
 is kept in its test directory.
 
+### Performance cache and paired benchmark validation
+
+The cache-specific suite and the stdlib-only paired benchmark were executed in
+the approved window.  Exact commands, exit codes, hashes and logs are in
+`.validation/PERFORMANCE_CACHE_VALIDATION.json`; the main runs were:
+
+```bash
+python3 tests/cache_tests.py \
+  --binary .validation/perf-build/candidate/minivectordb \
+  --work-dir .validation/cache-tests-open --include-slow
+python3 tests/benchmark_vector.py \
+  .validation/perf-build/baseline-src/build/minivectordb \
+  .validation/perf-build/candidate/minivectordb \
+  --work-dir .validation/benchmark-vector-cache-open-001
+```
+
+The single local A1/B/A2 run used 10,000 x 128-dimension float32 rows, 100 rows per
+autocommit INSERT, 1,000 TopK queries (half filtered, K=10), fixed
+seed, and one serial run per binary.  Totals include the database request and
+JSON response handling, not Python validation/truth computation:
+
+| run | query total | median query | p95 query |
+| --- | ---: | ---: | ---: |
+| A1 baseline | 24.985 s | 23.547 ms | 35.938 ms |
+| B candidate | 5.242 s | 5.284 ms | 7.168 ms |
+| A2 baseline | 24.285 s | 23.617 ms | 29.874 ms |
+
+- A1/A2 drift: **2.80%** (limit 5%, so the local measurement is not rejected).
+- Candidate vs A1: **-79.02%** query total, 4.77x.
+- Candidate vs A2: **-78.41%** query total, 4.63x.
+- All 1,000 results equal across A1/B/A2; the 5 independent Python float32
+  brute-force TopK cross-checks passed.
+- Process-only `VmHWM` diagnostic: A1 5,704 KiB, B 13,416 KiB, A2 5,664 KiB.
+  This is **not** cgroup `memory.peak`/`io.stat`; no official E/rank/score.
+
+The candidate improved in this one local comparison. The supervisor subsequently
+built the actual static Docker image and verified its nine source files match
+the candidate. Docker handshake and all 20 public cases passed. An independent
+reference model passed 368 requests including 300 random CRUD operations and
+two SIGKILLs. A native 96 MiB RLIMIT_AS check passed with 57,000 rows and
+236,224,160 bytes of persisted data, including SIGKILL and repeat recovery;
+peak process VmHWM was 40,050,688 bytes. This excludes cgroup page-cache
+accounting. Committed actual evidence is in `agent/VALIDATION_CACHE_V2.json`;
+`agent/conversation.json` keeps human, agent and tool contributions separate.
+Formal evaluation remains pending.
+
+The benchmark defaults to 10,000 rows, 128 dimensions, 100 rows per autocommit
+INSERT, 1,000 TopK queries (half filtered, K=10), and serial A1/B/A2 runs in
+fresh data directories.  It records exact query/load requests, per-query
+durations, binary SHA-256 and source identity, validates every result, and uses
+an independent Python float32 brute-force cross-check for a small subset.
+`--smoke` provides a smaller plumbing run.  The report is a local timing and
+process-diagnostics result only; it is not cgroup `memory.peak`/`io.stat`, an
+official E, a rank, or a score.
+
 ## Source layout
 
 | Path | Purpose |
@@ -194,6 +279,8 @@ is kept in its test directory.
 | `src/db.{h,cpp}` | log format, recovery, tables, transactions, query execution |
 | `src/util.{h,cpp}` | CRC32, UTF-8 helpers, float32/vector parsing, binary encoding |
 | `tests/run_tests.py` | independent black-box regression suite |
+| `tests/cache_tests.py` | targeted cache visibility/eviction/SIGKILL regressions |
+| `tests/benchmark_vector.py` | local paired A1/B/A2 TopK timing harness (stdlib only) |
 | `tests/fault_inject.c` | test-only LD_PRELOAD fault shim for WAL cleanup |
 | `Makefile`, `Dockerfile` | local build and container build |
 
@@ -206,6 +293,17 @@ is kept in its test directory.
 - The log is append-only and is not compacted.  Repeated rewrites grow disk
   usage; recovery time is proportional to the committed log length.  The
   primary-key/offset directory is compact but lives in memory.
+- The 32 MiB LRU row cache is per process, starts cold and is not persisted.
+  One local A1/B/A2 run measured a ~79% lower query total for this candidate,
+  with process-only `VmHWM` rising from 5,704 KiB to 13,416 KiB.  This is a
+  single local timing diagnostic, not an official performance result, and it
+  does not establish hidden-case behavior or a formal E/rank/score.
+- No fresh sanitizer run was performed for the cache candidate. Formal
+  cgroup accounting, hidden-test admission and official performance results
+  remain unavailable; the earlier baseline submission is still queued.
+- `tests/benchmark_vector.py` is a local non-official A1/B/A2 timing harness.
+  It records process RSS/`/proc` diagnostics only, not cgroup
+  `memory.peak`/`io.stat`; it does not produce official E, rank or scores.
 - An explicit transaction's uncommitted write set (including vector values)
   is held in memory.  Very large explicit transactions can therefore be
   memory-heavy even though committed tables are streamed from disk.
