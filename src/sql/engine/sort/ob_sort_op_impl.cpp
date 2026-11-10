@@ -214,7 +214,9 @@ void ObSortOpImpl::ObAdaptiveQS::inplace_radixsort_more_bucket(int64_t l, int64_
       int more_l = l;
       for (int i = l; i < r; i++) {
         if (sort_rows_.at(i).len_ == common_prefix + 1) {
-          swap(more_l, i);
+          if (more_l != i) {
+            swap(more_l, i);
+          }
           more_l++;
         }
       }
@@ -244,10 +246,32 @@ void ObSortOpImpl::ObAdaptiveQS::inplace_radixsort_more_bucket(int64_t l, int64_
     for (int i = l; i < r; i++) {
       // byte b = index_bytes[i];
       if (i+1 < r) __builtin_prefetch((&sort_rows_.at(i+1).sub_cache_[0]));
-      if ((sort_rows_.at(i).sub_cache_[0] & masks[div_val]) == 0) {
-        swap(i, divide_line);
+      unsigned char cached = sort_rows_.at(i).sub_cache_[0];
+      if ((cached & masks[div_val]) == 0) {
+        if (i != divide_line) {
+          swap(i, divide_line);
+        }
         divide_line++;
       }
+    }
+    if (divide_line == l || divide_line == r) {
+      unsigned char bit_or = 0;
+      unsigned char bit_and = 0xFF;
+      for (int i = l; i < r; i++) {
+        unsigned char cached = sort_rows_.at(i).sub_cache_[0];
+        bit_or |= cached;
+        bit_and &= cached;
+      }
+      unsigned char varying = (bit_or ^ bit_and) & (unsigned char)((1u << div_val) - 1);
+      int next_div = -1;
+      while (varying != 0) {
+        ++next_div;
+        varying >>= 1;
+      }
+      inplace_radixsort_more_bucket(l, r, next_div,
+                                    common_prefix, depth_limit,
+                                    cache_offset, update);
+      return;
     }
     inplace_radixsort_more_bucket(l, divide_line,
                                   div_val - 1, common_prefix,
