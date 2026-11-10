@@ -1,0 +1,15 @@
+.git
+.github
+.agents
+.devcontainer
+agent
+docs
+mysqltest
+protocol_check
+tests
+.validation
+build
+build-*
+conversation.json
+*.log
+*.o
