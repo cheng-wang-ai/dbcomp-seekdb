@@ -1688,6 +1688,91 @@ ExecResult Database::execute_select(const SelectStmt &stmt,
         return result;
     }
 
+    // Narrow exact-result TopK fast path.  Both validated modes use exact
+    // results, so exact and ann may share it.  The key must be one selected
+    // L2_DISTANCE output ASC with LIMIT, optionally followed by the redundant
+    // primary-key ASC key (selected/aliased or hidden): the latter is exactly
+    // the implicit PK tie-break.  Other secondary keys, DESC, no LIMIT and all
+    // other shapes keep the general fallback.
+    bool exact_topk_shape =
+        plan.has_limit && plan.limit > 0 &&
+        (plan.order.size() == 1 || plan.order.size() == 2);
+    if (exact_topk_shape) {
+        const SelectPlan::Order &first = plan.order[0];
+        exact_topk_shape = first.from_output && !first.descending &&
+            first.output_index < plan.outputs.size() &&
+            plan.outputs[first.output_index].distance;
+    }
+    if (exact_topk_shape && plan.order.size() == 2) {
+        const SelectPlan::Order &second = plan.order[1];
+        if (second.descending) {
+            exact_topk_shape = false;
+        } else if (second.from_output) {
+            exact_topk_shape =
+                second.output_index < plan.outputs.size() &&
+                !plan.outputs[second.output_index].distance &&
+                plan.outputs[second.output_index].column == table.pk_index;
+        } else {
+            exact_topk_shape = second.column == table.pk_index;
+        }
+    }
+    if (exact_topk_shape) {
+        const SelectPlan::Order &order = plan.order[0];
+        const SelectPlan::Output &distance_output =
+            plan.outputs[order.output_index];
+        const size_t limit = limit_to_size(plan.limit);
+        struct TopCandidate {
+            double distance = 0.0;
+            int64_t pk = 0;
+            std::vector<OutValue> out;
+        };
+        struct TopCandidateLess {
+            bool operator()(const TopCandidate &a,
+                            const TopCandidate &b) const {
+                if (a.distance != b.distance) {
+                    return a.distance < b.distance;
+                }
+                return a.pk < b.pk;
+            }
+        };
+        std::priority_queue<TopCandidate, std::vector<TopCandidate>,
+                            TopCandidateLess>
+            heap;
+        for_each_visible_row_borrowed(table, [&](const Row &row) {
+            if (!evaluate_condition(plan.condition, row)) return true;
+            const double distance = l2_distance(
+                row.values[distance_output.column].vector,
+                distance_output.query);
+            if (heap.size() == limit) {
+                const TopCandidate &worst = heap.top();
+                if (distance > worst.distance ||
+                    (distance == worst.distance && row.pk >= worst.pk)) {
+                    return true;
+                }
+            }
+            TopCandidate candidate;
+            candidate.distance = distance;
+            candidate.pk = row.pk;
+            candidate.out = evaluate_output(plan, row);
+            heap.push(std::move(candidate));
+            if (heap.size() > limit) heap.pop();
+            return true;
+        });
+        std::vector<TopCandidate> candidates;
+        candidates.reserve(heap.size());
+        while (!heap.empty()) {
+            candidates.push_back(heap.top());
+            heap.pop();
+        }
+        std::sort(candidates.begin(), candidates.end(),
+                  TopCandidateLess{});
+        result.rows.reserve(candidates.size());
+        for (TopCandidate &candidate : candidates) {
+            result.rows.push_back(std::move(candidate.out));
+        }
+        return result;
+    }
+
     std::vector<Candidate> candidates;
     std::priority_queue<Candidate, std::vector<Candidate>, Better> heap(
         Better{&compare_candidates});

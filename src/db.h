@@ -2,6 +2,7 @@
 #define MINIVECTORD_B_DB_H
 
 #include <cstdint>
+#include <exception>
 #include <list>
 #include <map>
 #include <string>
@@ -150,6 +151,33 @@ private:
                           const Row &row) const;
     void row_cache_erase(uint64_t offset) const;
     void row_cache_clear() const;
+    // Borrowed cache read for query-local callbacks.  The callback may use the
+    // row reference only until it returns; it must not perform nested database
+    // reads or otherwise mutate/evict the cache.  A cache miss is decoded into
+    // a local row, passed to the callback, and only then inserted.
+    template <typename Callback>
+    bool read_row_borrowed(const Table &table, uint64_t offset,
+                           Callback &&callback) const {
+        auto cached = row_cache_.find(offset);
+        if (cached != row_cache_.end()) {
+            if (cached->second.table_id == table.id) {
+                row_cache_lru_.splice(row_cache_lru_.begin(), row_cache_lru_,
+                                      cached->second.lru_position);
+                return callback(cached->second.row);
+            }
+            row_cache_erase(offset);
+        }
+        Row row = read_row_uncached(table, offset);
+        const bool keep_going = callback(row);
+        if (!keep_going) return false;
+        try {
+            row_cache_insert(offset, table.id, row);
+        } catch (const std::exception &) {
+            row_cache_clear();
+        }
+        return true;
+    }
+
     bool load_visible_row(const Table &table, int64_t key, Row &row) const;
     bool visible_exists(const Table &table, int64_t key) const;
 
@@ -172,6 +200,36 @@ private:
             // cached reader is consulted; a stale ref never reaches it.
             Row row = read_row(table, ref.second);
             if (!callback(row)) return;
+        }
+        if (overlay != nullptr) {
+            for (const auto &entry : *overlay) {
+                if (entry.second.deleted) continue;
+                if (!callback(entry.second.row)) return;
+            }
+        }
+    }
+
+    // Same visibility sequence as for_each_visible_row, but cache hits are
+    // passed by reference for the duration of the callback only.  Do not
+    // retain that reference after the callback returns.
+    template <typename Callback>
+    void for_each_visible_row_borrowed(const Table &table,
+                                       Callback &&callback) const {
+        auto change_it = tx_changes_.find(table.id);
+        const std::map<int64_t, Change> *overlay = nullptr;
+        if (tx_active_ && change_it != tx_changes_.end()) {
+            overlay = &change_it->second;
+        }
+        for (const auto &ref : table.refs) {
+            if (overlay != nullptr && overlay->find(ref.first) != overlay->end()) {
+                continue;
+            }
+            auto live_it = table.live.find(ref.first);
+            if (live_it == table.live.end() || live_it->second != ref.second) {
+                continue;
+            }
+            // Visibility is established before the borrowed/cached read.
+            if (!read_row_borrowed(table, ref.second, callback)) return;
         }
         if (overlay != nullptr) {
             for (const auto &entry : *overlay) {

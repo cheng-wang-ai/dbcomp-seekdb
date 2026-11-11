@@ -1,0 +1,608 @@
+{
+  "scope": "TopK-v3 current-source correctness only; no local V3 benchmark or cgroup performance claim",
+  "createdAt": "2026-11-11T03:07:47.912170+00:00",
+  "sourceProof": {
+    "verifiedAt": "2026-11-11T03:03:29.537691+00:00",
+    "runtimeImageId": "sha256:b09eceaf1fd4687895ac7dd5001d9caff13f0c7e3c5aae8f819a0085146fd625",
+    "builderImageId": "83a101853b18",
+    "allNineSourcesEqual": true,
+    "source_sha256": {
+      "src/db.cpp": "5520de9ae22101c64f69f35155ec8291b6d7982b4a865cf93c14ec8d74ee5701",
+      "src/db.h": "c8e33cdfe40111ee183738ba21a0183eab963557a26334e77645a434ddf7951c",
+      "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+      "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+      "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+      "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+      "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+    },
+    "binary_sha256": "b6cae4acc732a261e0fe6bd8db7976de40cb1af5348340a73d77a08729bd8a60",
+    "binary": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/artifacts/minivectordb-docker-v3"
+  },
+  "dsh": {
+    "scope": "bounded source/build/correctness validation of TopK v3 only; no benchmark, timing, Docker, Git mutation, submission, or formal evaluation",
+    "gate": {
+      "path": ".validation/SUPERVISOR_HOST_GATE.json",
+      "allowBuildOrDatabase": true,
+      "allowBenchmark": false,
+      "phase": "topk-v3-bounded-correctness-only",
+      "updatedAt": "2026-11-11T02:56:00.679829+00:00",
+      "limits": "makeJobs=1, nice=19, compileVirtualMemoryKiB=524288, normalTestVirtualMemoryKiB=524288, minFreeDiskBytes=536870912, benchmarksAllowed=false, sanitizerRuntime=no virtual-memory limit, quarantine16MiB"
+    },
+    "workspace": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb",
+    "base": {
+      "published_commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+      "git_head_at_validation": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+      "working_tree_dirty_files": [
+        " M README.md",
+        " M src/db.cpp",
+        " M src/db.h",
+        "?? tests/topk_v3_tests.py"
+      ],
+      "fixed_baseline_snapshot": ".validation/topk-v3-baseline",
+      "fixed_baseline_source_proof": ".validation/topk-v3-baseline/source-proof.json",
+      "historical_cache_binary_preserved": ".validation/perf-build/candidate/minivectordb",
+      "historical_cache_binary_sha256": "06abcccfa15772f86d107330f5d4794c699e5459531db207cfdfeaab5371d699"
+    },
+    "source": {
+      "candidate_source_tree_sha256": "569fc1f6e2e3bcc20c5aaa705d575427e97a018c4aa3310b2fa8fa574d6bbb98",
+      "changed_files": [
+        "README.md",
+        "src/db.cpp",
+        "src/db.h",
+        "tests/topk_v3_tests.py"
+      ],
+      "changed_source_hashes": {
+        "README.md": "54626165fbe9ae5a16e9f8ec0a3cd8719f78fbab2133bcc7b40cc9e01a4fffe0",
+        "src/db.cpp": "5520de9ae22101c64f69f35155ec8291b6d7982b4a865cf93c14ec8d74ee5701",
+        "src/db.h": "c8e33cdfe40111ee183738ba21a0183eab963557a26334e77645a434ddf7951c",
+        "tests/topk_v3_tests.py": "92d97b42f3d62bc0feb00e33397c882f5211d09b7c0a7a9349db3bd87a7fd68d"
+      },
+      "frozen_inputs_unchanged": true
+    },
+    "compiler": {
+      "identity": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "path": "/usr/bin/g++",
+      "normal_flags": "-std=c++17 -O2 -Wall -Wextra -Wpedantic",
+      "asan_flags": "-std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic",
+      "jobs": 1,
+      "nice": 19
+    },
+    "build": {
+      "command": "nice -n 19 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O2 -Wall -Wextra -Wpedantic\" BUILD_DIR=.validation/topk-v3-release'",
+      "exit_code": 0,
+      "log": ".validation/topk-v3-release-build.log",
+      "binary": ".validation/topk-v3-release/minivectordb",
+      "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674"
+    },
+    "asan_build": {
+      "command": "nice -n 19 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic\" LDFLAGS=\"-fsanitize=address,undefined\" BUILD_DIR=.validation/topk-v3-asan'",
+      "exit_code": 0,
+      "log": ".validation/topk-v3-asan-build.log",
+      "binary": ".validation/topk-v3-asan/minivectordb",
+      "binary_sha256": "b3bd95a8d679d2d30f9497dc1c7048aed6d25e3277400824d2592be07e3885d0",
+      "runtime_ulimit": "none (ASAN shadow reservation)",
+      "runtime_env": "ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1"
+    },
+    "scope_adjustment": {
+      "exact_and_ann_share_fast_path": true,
+      "ann_results_remain_exact": true,
+      "fast_path": "selected L2_DISTANCE output ASC + LIMIT, optional redundant primary-key ASC second key",
+      "pk_second_key_forms": [
+        "selected PK column",
+        "PK projected under alias",
+        "hidden PK column"
+      ],
+      "fallbacks": "DESC, unrelated/non-PK secondary ordering, no LIMIT, no ordering, unsupported shapes",
+      "pk_tie_order": "signed int64 primary key ascending",
+      "memory": "existing 32MiB immutable-offset cache and LIMIT-bounded output; no vector snapshots"
+    },
+    "normal_tests": {
+      "handshake": {
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; export TMPDIR=\"$1\"; exec python3 protocol_check/run.py --command \"$2\" --handshake-only --output \"$3\"' _ \"$TMP\" \"$CMD\" \"$PWD/.validation/topk-v3-protocol-handshake\"",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 1,
+        "total": 1,
+        "summary": ".validation/topk-v3-protocol-handshake/result.json",
+        "log": ".validation/topk-v3-protocol-handshake.log"
+      },
+      "public": {
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; export TMPDIR=\"$1\"; exec python3 protocol_check/run.py --command \"$2\" --output \"$3\"' _ \"$TMP\" \"$CMD\" \"$PWD/.validation/topk-v3-protocol-public\"",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 20,
+        "total": 20,
+        "summary": ".validation/topk-v3-protocol-public/result.json",
+        "log": ".validation/topk-v3-protocol-public.log"
+      },
+      "run_tests": {
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/run_tests.py --binary .validation/topk-v3-release/minivectordb --work-dir .validation/topk-v3-tests'",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 19,
+        "total": 19,
+        "summary": ".validation/topk-v3-tests/summary.json",
+        "log": ".validation/topk-v3-tests.log"
+      },
+      "cache_tests": {
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/cache_tests.py --binary .validation/topk-v3-release/minivectordb --work-dir .validation/topk-v3-cache-tests --include-slow'",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 5,
+        "total": 5,
+        "summary": ".validation/topk-v3-cache-tests/summary.json",
+        "log": ".validation/topk-v3-cache-tests.log"
+      },
+      "topk_v3_tests": {
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/topk_v3_tests.py --binary .validation/topk-v3-release/minivectordb --work-dir .validation/topk-v3-topk-tests --include-slow'",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 3,
+        "total": 3,
+        "summary": ".validation/topk-v3-topk-tests/summary.json",
+        "log": ".validation/topk-v3-topk-tests.log"
+      },
+      "shell_setup": "BIN=$PWD/.validation/topk-v3-release/minivectordb; CMD='[\"'\"$BIN\"'\",\"--data-dir\",\"{data_dir}\"]'; TMP=$PWD/.validation/topk-v3-tmp; mkdir -p .validation/topk-v3-tmp"
+    },
+    "asan_tests": {
+      "topk_v3": {
+        "command": "nice -n 19 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/topk_v3_tests.py --binary .validation/topk-v3-asan/minivectordb --work-dir .validation/topk-v3-asan-topk-tests --include-slow",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 3,
+        "total": 3,
+        "summary": ".validation/topk-v3-asan-topk-tests/summary.json",
+        "log": ".validation/topk-v3-asan-topk-tests.log",
+        "note": "no ulimit-v"
+      },
+      "cache": {
+        "command": "nice -n 19 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/cache_tests.py --binary .validation/topk-v3-asan/minivectordb --work-dir .validation/topk-v3-asan-cache-tests --include-slow",
+        "exit_code": 0,
+        "passed": true,
+        "passed_count": 4,
+        "total": 4,
+        "summary": ".validation/topk-v3-asan-cache-tests/summary.json",
+        "log": ".validation/topk-v3-asan-cache-tests.log",
+        "note": "no ulimit-v; LD_PRELOAD poison test skipped by Runner for asan path"
+      }
+    },
+    "host_checks": {
+      "process_comm_only": "No observer/perf/foreign minivectordb COMM names seen before build/test phases. Foreign compilers were allowed. No process args/env inspected; no foreign task killed.",
+      "disk_headroom_kib_before_build": 1158308,
+      "disk_headroom_kib_final": 957636,
+      "min_required_kib": 524288,
+      "benchmarks_run": false
+    },
+    "official_context": {
+      "submission": "cache54d formal record 47249749",
+      "admission": "PASS",
+      "E": 1249.927979,
+      "baseline_E": 789.297906,
+      "not_for_v3": true,
+      "note": "Official cache54d feedback only; no local v3 speedup is measured or claimed."
+    },
+    "unexecuted": [
+      "V3 performance benchmark/timing",
+      "Docker build/run",
+      "formal v3 submission/evaluation",
+      "full sanitizer coverage of all legacy suites",
+      "cgroup memory.peak/io.stat measurement"
+    ],
+    "gaps": [
+      "Correctness validation only; no v3 speedup measurement.",
+      "No official v3 E/rank/score; formal cache54d feedback is historical context.",
+      "No Docker image test for v3.",
+      "ASAN/UBSAN covered only topk_v3 and cache suites; cache poison fault injection is intentionally skipped for asan.",
+      "Working tree remains uncommitted; supervisor owns Git publication/submission."
+    ],
+    "performance_claim": "none"
+  },
+  "dockerBuild": {
+    "exitCode": 0,
+    "command": "docker build --force-rm --compress --cpu-shares 128 --memory 512m --memory-swap 512m --iidfile docker-v3.iid -t dbcomp-minivectordb:round2-dsh-v3 .validation/docker-v3-context"
+  },
+  "frozenInputsUnchanged": 72,
+  "dockerHandshake": {
+    "exitCode": 0,
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "handshake",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 523
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    }
+  },
+  "dockerPublic": {
+    "exitCode": 0,
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 527
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 510
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 643
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 417
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 474
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 347
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 356
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 423
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 855
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 441
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 455
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 432
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 824
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 889
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 468
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 479
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 903
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 858
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 708
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 799
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    }
+  },
+  "independentReferenceModel": {
+    "exitCode": 0,
+    "result": {
+      "validator": "independent-minivectordb-v1",
+      "seed": 20261110,
+      "binaryName": "minivectordb-docker-v3",
+      "randomOperationTarget": 300,
+      "startedAtUnix": 1794366209,
+      "passed": true,
+      "failure": null,
+      "finishedAtUnix": 1794366210,
+      "counts": {
+        "requests": 368,
+        "successfulSql": 314,
+        "expectedErrors": 52,
+        "processStarts": 4,
+        "forcedKills": 2,
+        "randomOperations": 300,
+        "checks": {
+          "seeded_random_crud_reference_model": 1,
+          "request_id_type_preservation": 1,
+          "multirow_insert_failure_atomicity": 1,
+          "update_failure_atomicity": 1,
+          "failed_statement_transaction_continues": 1,
+          "explicit_rollback": 1,
+          "unicode_character_limit": 1,
+          "unicode_codepoint_order": 1,
+          "bigint_boundaries": 1,
+          "float32_filtered_topk_reference_model": 1,
+          "distance_tie_primary_key_order": 1,
+          "vector_index_transaction_rollback": 1,
+          "invalid_vectors_rejected": 1,
+          "sigkill_discards_uncommitted": 1,
+          "acknowledged_commit_survives_sigkill": 1,
+          "recovery_is_repeatable": 1
+        }
+      },
+      "artifacts": {
+        "logs": "logs",
+        "data": "data"
+      },
+      "scope": "independent black-box validation; not a formal or hidden-test result"
+    }
+  },
+  "borrowedRowLifetimeNative": {
+    "exitCode": 0,
+    "result": {
+      "scope": "Independent borrowed-row lifetime check; native child96MiB address-space cap except ASAN shadow; not formal scoring",
+      "rows": 1200,
+      "payloadChars": 90000,
+      "asan": false,
+      "passed": true,
+      "checks": [
+        {
+          "mode": "exact",
+          "clause": "ORDER BY d LIMIT 3",
+          "expectedIds": [
+            1,
+            2,
+            3
+          ],
+          "payloadSha256": [
+            "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+            "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+            "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+          ],
+          "passed": true
+        },
+        {
+          "mode": "ann",
+          "clause": "ORDER BY d, id LIMIT 3",
+          "expectedIds": [
+            1,
+            2,
+            3
+          ],
+          "payloadSha256": [
+            "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+            "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+            "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+          ],
+          "passed": true
+        },
+        {
+          "mode": "exact",
+          "clause": "WHERE id>=1198 ORDER BY d LIMIT 3",
+          "expectedIds": [
+            1198,
+            1199,
+            1200
+          ],
+          "payloadSha256": [
+            "7d232186bddd0dfffbbb03fef75c6555999173eb87c13672c43e71c4365c8b89",
+            "ad73ba9c98afcfb2d046fe12d677fea62024a319b21b7329cd2ef4c8452f0dbf",
+            "d4d3f9611382d9f26625f8c19a959743ed5df19860c7acb20f037dd00996c0e3"
+          ],
+          "passed": true
+        }
+      ],
+      "persistedLogicalBytes": 108065855,
+      "requests": 125,
+      "childExitCode": 0,
+      "finishedAt": 1794366338.9267514,
+      "successfulDataCleanup": true
+    }
+  },
+  "borrowedRowLifetimeAsan": {
+    "exitCode": 0,
+    "result": {
+      "scope": "Independent borrowed-row lifetime check; native child96MiB address-space cap except ASAN shadow; not formal scoring",
+      "rows": 1200,
+      "payloadChars": 90000,
+      "asan": true,
+      "passed": true,
+      "checks": [
+        {
+          "mode": "exact",
+          "clause": "ORDER BY d LIMIT 3",
+          "expectedIds": [
+            1,
+            2,
+            3
+          ],
+          "payloadSha256": [
+            "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+            "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+            "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+          ],
+          "passed": true
+        },
+        {
+          "mode": "ann",
+          "clause": "ORDER BY d, id LIMIT 3",
+          "expectedIds": [
+            1,
+            2,
+            3
+          ],
+          "payloadSha256": [
+            "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+            "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+            "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+          ],
+          "passed": true
+        },
+        {
+          "mode": "exact",
+          "clause": "WHERE id>=1198 ORDER BY d LIMIT 3",
+          "expectedIds": [
+            1198,
+            1199,
+            1200
+          ],
+          "payloadSha256": [
+            "7d232186bddd0dfffbbb03fef75c6555999173eb87c13672c43e71c4365c8b89",
+            "ad73ba9c98afcfb2d046fe12d677fea62024a319b21b7329cd2ef4c8452f0dbf",
+            "d4d3f9611382d9f26625f8c19a959743ed5df19860c7acb20f037dd00996c0e3"
+          ],
+          "passed": true
+        }
+      ],
+      "persistedLogicalBytes": 108065855,
+      "requests": 125,
+      "childExitCode": 0,
+      "finishedAt": 1794366370.3912518,
+      "successfulDataCleanup": true
+    }
+  },
+  "borrowedLifetimeValidatorSource": "import argparse,hashlib,json,pathlib,resource,shutil,signal,subprocess,time\np=argparse.ArgumentParser();p.add_argument('--binary',required=True);p.add_argument('--output',required=True);p.add_argument('--asan',action='store_true');a=p.parse_args()\nout=pathlib.Path(a.output).resolve();out.mkdir(exist_ok=False);data=out/'data';log=(out/'stderr.log').open('w');proc=None;seq=0\nreport={'scope':'Independent borrowed-row lifetime check; native child96MiB address-space cap except ASAN shadow; not formal scoring','rows':1200,'payloadChars':90000,'asan':a.asan,'passed':False,'checks':[]}\ndef limit():\n if not a.asan:resource.setrlimit(resource.RLIMIT_AS,(96*1024**2,96*1024**2))\ndef payload(i):\n s='payload-%06d:'%i;return s+'x'*(90000-len(s))\ndef req(sql=None,mode='exact'):\n global seq\n seq+=1;j={'id':seq,'op':'execute','sql':sql,'search_mode':mode} if sql else {'id':seq,'op':'shutdown'}\n proc.stdin.write(json.dumps(j,ensure_ascii=False)+'\\n');proc.stdin.flush();r=json.loads(proc.stdout.readline());assert r.get('id')==seq and r.get('ok') is True,'request failed';return r\nsignal.signal(signal.SIGALRM,lambda *_:(_ for _ in ()).throw(TimeoutError('bounded test timeout')));signal.alarm(180)\ntry:\n proc=subprocess.Popen([str(pathlib.Path(a.binary).resolve()),'--data-dir',str(data)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,text=True,preexec_fn=limit)\n assert json.loads(proc.stdout.readline())=={'type':'ready'},'ready mismatch'\n req('CREATE TABLE t (id BIGINT PRIMARY KEY, payload VARCHAR(100000), v VECTOR(3));')\n for start in range(1,1201,10):\n  vals=[\"(%d,'%s','[%d,0,0]')\"%(i,payload(i),i) for i in range(start,start+10)]\n  assert req('INSERT INTO t VALUES '+','.join(vals)+';').get('affected_rows')==10\n report['persistedLogicalBytes']=sum(f.stat().st_size for f in data.rglob('*') if f.is_file());assert report['persistedLogicalBytes']>96*1024**2\n for mode,tail,ids in [('exact','ORDER BY d LIMIT 3',[1,2,3]),('ann','ORDER BY d, id LIMIT 3',[1,2,3]),('exact','WHERE id>=1198 ORDER BY d LIMIT 3',[1198,1199,1200])]:\n  r=req(\"SELECT id,payload,v,L2_DISTANCE(v,'[0,0,0]') AS d FROM t \"+tail+';',mode)\n  assert r.get('columns')==['id','payload','v','d'],'columns mismatch'\n  expected=[[i,payload(i),[i,0,0],float(i)] for i in ids];assert r.get('rows')==expected,'wrong winners or borrowed projection corruption'\n  report['checks'].append({'mode':mode,'clause':tail,'expectedIds':ids,'payloadSha256':[hashlib.sha256(payload(i).encode()).hexdigest() for i in ids],'passed':True})\n req();proc.stdin.close();assert proc.wait(timeout=15)==0,'shutdown failed';log.flush();stderr=(out/'stderr.log').read_text();assert 'ERROR: AddressSanitizer' not in stderr and 'runtime error:' not in stderr,'sanitizer finding'\n report.update(passed=True,requests=seq,childExitCode=0,finishedAt=time.time());shutil.rmtree(data);report['successfulDataCleanup']=True\nexcept Exception as e:\n report['error']=type(e).__name__+': '+str(e);raise\nfinally:\n signal.alarm(0)\n if proc and proc.poll() is None:proc.kill();proc.wait()\n log.close();(out/'result.json').write_text(json.dumps(report,indent=2)+'\\n');print(json.dumps({'passed':report['passed'],'requests':seq,'dataBytes':report.get('persistedLogicalBytes'),'result':str(out/'result.json')}))\n",
+  "previousFormalCacheResult": {
+    "fetchedAt": "2026-11-11T02:51:38.446Z",
+    "questionId": "600081",
+    "expectedCommit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+    "total": 2,
+    "candidate": {
+      "id": 47249749,
+      "commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+      "branch": "2026-competition-round2",
+      "status": 2,
+      "machineScore": null,
+      "strMachineScore": null,
+      "maxScoreFlag": 0,
+      "successCount": 1,
+      "failCount": 0,
+      "started": "2026-11-11T02:43:25.000+00:00",
+      "ended": "2026-11-11T02:50:16.000+00:00",
+      "cases": [
+        {
+          "name": "MySQL 正式用例",
+          "status": 1,
+          "score": "0",
+          "maxScore": "0",
+          "message": "此项为准入条件，不计排名分",
+          "feedback": {
+            "performance": "性能评测完成；原始指标 E = 1249.927979",
+            "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+          }
+        }
+      ]
+    },
+    "records": [
+      {
+        "id": 47249749,
+        "commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+        "branch": "2026-competition-round2",
+        "status": 2,
+        "machineScore": null,
+        "strMachineScore": null,
+        "maxScoreFlag": 0,
+        "successCount": 1,
+        "failCount": 0,
+        "started": "2026-11-11T02:43:25.000+00:00",
+        "ended": "2026-11-11T02:50:16.000+00:00",
+        "cases": [
+          {
+            "name": "MySQL 正式用例",
+            "status": 1,
+            "score": "0",
+            "maxScore": "0",
+            "message": "此项为准入条件，不计排名分",
+            "feedback": {
+              "performance": "性能评测完成；原始指标 E = 1249.927979",
+              "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+            }
+          }
+        ]
+      },
+      {
+        "id": 47249251,
+        "commit": "b6675ae982d614151b7972581df02877234ca75d",
+        "branch": "2026-competition-round2",
+        "status": 2,
+        "machineScore": null,
+        "strMachineScore": null,
+        "maxScoreFlag": 0,
+        "successCount": 1,
+        "failCount": 0,
+        "started": "2026-11-10T17:52:56.000+00:00",
+        "ended": "2026-11-10T17:59:07.000+00:00",
+        "cases": [
+          {
+            "name": "MySQL 正式用例",
+            "status": 1,
+            "score": "0",
+            "maxScore": "0",
+            "message": "此项为准入条件，不计排名分",
+            "feedback": {
+              "performance": "性能评测完成；原始指标 E = 789.297906",
+              "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

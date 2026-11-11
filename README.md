@@ -154,6 +154,22 @@ own writes; committed rows stay on disk.  The cache is a performance
 hypothesis and is not claimed to be faster until the paired benchmark has
 actually run under the supervisor's resource gate.
 
+The subsequent v3 query-path candidate adds a narrow exact-result fast path for
+one selected `L2_DISTANCE` output ordered ASC with `LIMIT`.  Both validated
+modes (`exact` and `ann`) use it; `ann` still returns exact results.  The key
+may optionally include the semantically redundant primary-key ASC key, whether
+selected directly, projected under an alias, or hidden: distance ties already
+fall back to signed 64-bit PK ascending.  The fast path performs the
+primary-key/offset visibility check and filter first, computes only the
+ordering distance for rows that cannot enter the bounded heap, and calls
+`evaluate_output` (including any other distance/vector projections) only for
+rows that can enter.  TopK reads use callback-local borrowed cache rows; the
+reference is never retained after the callback and a miss decodes into a local
+row before cache insertion.  DESC, non-redundant secondary ordering, no-limit
+and all other shapes retain the general fallback.  This v3 source was later
+compiled and correctness-tested under the bounded gate; no v3 performance
+benchmark has been run.
+
 ### Recovery and ready
 
 On startup the process locks the log, validates/replays the committed prefix,
@@ -166,7 +182,7 @@ the record log.
 
 ## Tests and validation
 
-> **Current cache-validation status.** The supervisor opened the host gate for
+> **Historical cache-v2 validation (`54d4f812`).** The supervisor opened the host gate for
 > a bounded validation window.  A fixed baseline was rebuilt from a copied,
 > untouched `b6675ae` source tree and the current candidate was built with the
 > same `g++ 13.3.0`, C++17 `-O2 -Wall -Wextra -Wpedantic`, one make job.  The
@@ -177,6 +193,17 @@ the record log.
 > `.validation/PERFORMANCE_CACHE_VALIDATION.json` and the run logs for exact
 > commands, hashes, result equality checks and raw timings.  These are local
 > native measurements, not Docker/formal/cgroup results.
+>
+> **Current TopK-v3 status.** The published baseline is `54d4f812...`; the
+> working tree adds the exact-result ORDER BY/LIMIT specialization for both
+> `exact` and `ann`, including the redundant PK ASC secondary key.  It was
+> compiled under `nice 19` with a 512 MiB child virtual-memory limit and passed
+> the frozen 20 public cases, 19-test independent suite, 5 cache tests
+> (including forced eviction), and 3 TopK-v3 tests.  Focused ASAN/UBSAN runs
+> passed 3/3 TopK-v3 tests and 4/4 cache tests (the LD_PRELOAD fault case is
+> skipped for sanitizer binaries).  No v3 benchmark or timing was run.  See
+> `.validation/TOPK_V3_VALIDATION.json` and
+> `.validation/topk-v3-baseline/source-proof.json`.
 
 The frozen upstream inputs (`mysqltest/`, `protocol_check/`,
 `STDIO_PROTOCOL.md`, `.github/`) are not modified.  Independent black-box
@@ -228,6 +255,11 @@ python3 tests/benchmark_vector.py \
   .validation/perf-build/baseline-src/build/minivectordb \
   .validation/perf-build/candidate/minivectordb \
   --work-dir .validation/benchmark-vector-cache-open-001
+
+# TopK-v3 correctness run under the bounded 512 MiB test-child limit
+python3 tests/topk_v3_tests.py \
+  --binary .validation/topk-v3-release/minivectordb \
+  --work-dir .validation/topk-v3-topk-tests --include-slow
 ```
 
 The single local A1/B/A2 run used 10,000 x 128-dimension float32 rows, 100 rows per
@@ -269,6 +301,42 @@ an independent Python float32 brute-force cross-check for a small subset.
 process-diagnostics result only; it is not cgroup `memory.peak`/`io.stat`, an
 official E, a rank, or a score.
 
+### TopK v3 correctness validation
+
+The v3 candidate was built into `.validation/topk-v3-release/minivectordb`
+with `g++ 13.3.0`, C++17 `-O2 -Wall -Wextra -Wpedantic`, `-j1`, under
+`nice 19` and a child `ulimit -v 524288`.  The binary SHA-256 is
+`a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674`.
+
+| Bounded correctness check | Result | Evidence |
+| --- | ---: | --- |
+| Frozen handshake | 1/1 PASS | `.validation/topk-v3-protocol-handshake/result.json` |
+| Frozen public cases | 20/20 PASS | `.validation/topk-v3-protocol-public/result.json` |
+| `tests/run_tests.py` | 19/19 PASS | `.validation/topk-v3-tests/summary.json` |
+| `tests/cache_tests.py --include-slow` | 5/5 PASS | `.validation/topk-v3-cache-tests/summary.json` |
+| `tests/topk_v3_tests.py --include-slow` | 3/3 PASS | `.validation/topk-v3-topk-tests/summary.json` |
+| ASAN/UBSAN TopK-v3 | 3/3 PASS | `.validation/topk-v3-asan-topk-tests/summary.json` |
+| ASAN/UBSAN cache | 4/4 PASS (fault test skipped) | `.validation/topk-v3-asan-cache-tests/summary.json` |
+
+The ASAN/UBSAN build used `-O1 -g -fsanitize=address,undefined
+-fno-omit-frame-pointer` under the same compile-time 512 MiB child limit; the
+sanitizer test runs deliberately had no virtual-memory limit and used
+`ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1`.  Exact commands, codes,
+compiler identity, source/binary hashes, logs and gaps are recorded in
+`.validation/TOPK_V3_VALIDATION.json`.  No benchmark or timing claim is made.
+
+The supervisor subsequently built the static Docker image and verified all nine
+source files match the candidate. The image passed the frozen handshake and
+20 public cases, plus an independent 368-request reference model with 300
+random CRUD operations and two SIGKILLs. A separate borrowed-row lifetime test
+loaded 1,200 vector rows with 90,000-character payloads (108,065,855 bytes on
+disk), kept early TopK winners while later rows evicted their cache entries,
+and checked full string/vector projections in exact and ann modes. All 125
+requests passed both with the image executable under a 96 MiB child address
+limit and with ASAN/UBSAN (no address limit for shadow memory). These checks
+are correctness evidence, not cgroup memory/I/O or performance results. Actual
+records are committed in `agent/VALIDATION_TOPK_V3.json`.
+
 ## Source layout
 
 | Path | Purpose |
@@ -280,6 +348,7 @@ official E, a rank, or a score.
 | `src/util.{h,cpp}` | CRC32, UTF-8 helpers, float32/vector parsing, binary encoding |
 | `tests/run_tests.py` | independent black-box regression suite |
 | `tests/cache_tests.py` | targeted cache visibility/eviction/SIGKILL regressions |
+| `tests/topk_v3_tests.py` | exact-TopK ties/fallbacks/overlay/eviction regressions |
 | `tests/benchmark_vector.py` | local paired A1/B/A2 TopK timing harness (stdlib only) |
 | `tests/fault_inject.c` | test-only LD_PRELOAD fault shim for WAL cleanup |
 | `Makefile`, `Dockerfile` | local build and container build |
@@ -294,13 +363,17 @@ official E, a rank, or a score.
   usage; recovery time is proportional to the committed log length.  The
   primary-key/offset directory is compact but lives in memory.
 - The 32 MiB LRU row cache is per process, starts cold and is not persisted.
-  One local A1/B/A2 run measured a ~79% lower query total for this candidate,
+  One local A1/B/A2 run measured a ~79% lower query total for cache-v2,
   with process-only `VmHWM` rising from 5,704 KiB to 13,416 KiB.  This is a
   single local timing diagnostic, not an official performance result, and it
   does not establish hidden-case behavior or a formal E/rank/score.
-- No fresh sanitizer run was performed for the cache candidate. Formal
-  cgroup accounting, hidden-test admission and official performance results
-  remain unavailable; the earlier baseline submission is still queued.
+- A fresh ASAN/UBSAN run covered the v3 TopK-v3 and cache suites only; it did
+  not cover every legacy suite. No v3 benchmark, cgroup accounting or formal
+  v3 evaluation exists in this commit.
+- Official feedback for the earlier cache submission record `47249749` reports
+  MySQL admission PASS and E `1249.927979` versus baseline `789.297906`.
+  Those are official metrics for that cache submission, not for v3; no local
+  v3 speedup is claimed.
 - `tests/benchmark_vector.py` is a local non-official A1/B/A2 timing harness.
   It records process RSS/`/proc` diagnostics only, not cgroup
   `memory.peak`/`io.stat`; it does not produce official E, rank or scores.

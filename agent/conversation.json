@@ -1,8 +1,8 @@
 {
-  "material_version": "round2-authentic-development-record-v2",
+  "material_version": "round2-authentic-development-record-v3",
   "synthetic": false,
   "material_scope": {
-    "status": "objective_cache_candidate_validated_human_summary_deferred_by_user",
+    "status": "objective_topk_v3_correctness_validated_human_summary_deferred",
     "description": "Selected actual human requests, the actual supervising-agent task, DSH final report and actual validation results. This is not a complete transcript. Agent reasoning traces and credentials are omitted. Human technical predictions and explanations have not been supplied yet; no such student contribution is fabricated or inferred from agent output. The human subsequently requested continuing objective work through DSH and explicitly deferred their subjective summary until the end. This does not block objective work.",
     "redaction": "The API credential supplied in a human message is replaced by [API_KEY_REDACTED].",
     "attribution": "Only user_prompts contain human student messages. Supervising prompts, generated code/reports, reviewer observations and tool outputs are agent or tool contributions, not student understanding."
@@ -11,8 +11,8 @@
     "upstream_commit": "f4d4e26653af823a7601668802f80e374ad6643c",
     "required_branch": "2026-competition-round2",
     "source_sha256": {
-      "src/db.cpp": "fea24b9fa99bb4ed515f746d6cde986acbf1757f7248f7412d695b97198ac2c7",
-      "src/db.h": "f18dc061345dda058be39947c78a9212aac3949d1f48b3d386d2213fe3015fda",
+      "src/db.cpp": "5520de9ae22101c64f69f35155ec8291b6d7982b4a865cf93c14ec8d74ee5701",
+      "src/db.h": "c8e33cdfe40111ee183738ba21a0183eab963557a26334e77645a434ddf7951c",
       "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
       "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
       "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
@@ -21,7 +21,7 @@
       "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
       "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
     },
-    "docker_image_id": "sha256:11566718863d5a695d0d75c5737dd528adf5723a22d6d391dfe5c8dd13914a3c",
+    "docker_image_id": "sha256:b09eceaf1fd4687895ac7dd5001d9caff13f0c7e3c5aae8f819a0085146fd625",
     "same_commit_requirement": "This file, source and Dockerfile are committed together; final student feedback will be added before formal evaluation."
   },
   "user_prompts": [
@@ -44,6 +44,11 @@
       "role": "user",
       "source": "actual_user_message",
       "content": "你先继续使用·dsh完成其他题目，最后由我总结并回答主观题"
+    },
+    {
+      "role": "user",
+      "source": "actual_user_message",
+      "content": "请继续刷分直到除了主观题之外的都刷满"
     }
   ],
   "supervisor_prompts": [
@@ -65,6 +70,16 @@
       "role": "supervisor_agent",
       "source": "actual_dsh_stdin_prompt",
       "content": "Continue the same MiniVectorDB objective implementation task. The human explicitly defers their subjective summary/answers until the end; never ask for or fabricate them.\n\nThe supervisor has now opened .validation/SUPERVISOR_HOST_GATE.json with fresh evidence: the other chat's DSH run003 finished its one A/B/A, all three rounds cleanup_complete/unit_inactive/cgroup_empty true, observer deliberately skipped, and no observer/perf/compiler/database processes remain. Do not inspect outside this checkout. Read the gate.\n\nYour bounded execution now:\n1. Read agent/SUPERVISOR_REVIEW.md and .validation/PERFORMANCE_CACHE_PREP.md; its old stop instruction refers to baseline phase, this newer task authorizes cache validation. Preserve .validation/performance-v2-baseline/ exactly, frozen tests/protocol/Git inputs/agent conversation, and existing validation evidence.\n2. Build baseline in a fresh copied source dir and current candidate in a separate dir with the SAME host g++, C++17 -O2 -Wall -Wextra -Wpedantic, -j1. Capture commands, compiler identity, stdout/stderr, exit codes and source/binary SHA. No Docker, downloads, dependencies, Git mutations, submissions, proxy/env/credential inspection.\n3. Run frozen public protocol suite and tests/run_tests.py, tests/cache_tests.py --include-slow (includes full cache regressions and true eviction). Capture raw logs and JSON summaries. Fix demonstrated defects conservatively if found, then rerun only affected checks and necessary complete suites. Do not change frozen inputs.\n4. Run one serial full default benchmark using prepared tests/benchmark_vector.py (10000x128,1000 queries halffilteredK10,batch100) with fixed seed in fresh dirs and record A1/B/A2. No trial/retry loop if A1/A2 drift fails 5%; preserve unusable result honestly. Avoid huge outputs. Keep the local measurement distinct from formal cgroup E/rank/score. Check all results and independent float32 truth subset. If candidate loses or measurement invalid, retain as unpromoted candidate; do not claim improvement.\n5. Keep all data within checkout. No large archives or disk cleanup needed; about1.4GB root headroom. Stop if fresh disk headroom <512MiB. Before compiler/test/benchmark phases check only process COMM names (not args/env): if foreign observer/perf/compiler/DB is active, stop and report waiting for a new window. Never kill another task. Do not wait/poll in an open-ended loop.\n6. Update README and .validation/PERFORMANCE_CACHE_VALIDATION.json with exact actual commands, codes, paths, result summaries, limits, and remaining gaps. Baseline historical evidence cannot validate current candidate. Do not claim Docker/formal pass or any student contribution. No student exercise changes. Return concise factual report.\n"
+    },
+    {
+      "role": "supervisor_agent",
+      "source": "actual_dsh_stdin_prompt",
+      "content": "Continue the objective full-score effort via DSH, OpenCode Go/deepseek-v4.1-flash/MAX. The human expressly asks to keep improving until all objective points are full; subjective answers stay with the human at the end and do not block this task.\n\nCurrent baseline: published54d4f812ea37b1c849b8ec1e2b21e8006de3f611, bounded32MiB immutable-offset LRU. All public20/native19/cache5, independent random/recovery and96MiB memory checks PASS. One valid local A1/B/A2 query24.985/5.242/24.285seconds. V2 was just submitted formally and is RUNNING record47249749. Earlier baseline b667 formal admission PASS; official performance feedback E789.297906, raw formula/ranking integration may differ from old brief; do not infer a score.\n\nGATE IS CLOSED. The original-competition chat currently compiles another candidate. You may read/edit source and prepare small tests only. No C++ compiler, database, Docker, benchmarks, large hash/archive/data work, downloads or extra dependencies. Do not inspect host services/othercheckouts/credentials/env. Root handles fresh host window and all Git/publication/submission.\n\nAnalyze current query path and implement one small generic next candidate addressing unnecessary allocation/materialization in exact TopK:\n- Current for_each_visible_row copies cached Row and all vectors on every cache hit.\n- execute_select builds projected output/key vectors for every matching row and pushes/pops a heap even when the row cannot beat its worst item.\n- Prefer eliminating these costs conservatively. A narrow exact distance ORDER BY LIMIT specialization with general fallback is acceptable; it must be selected by normal query semantics, never data shape/test names. Preserve default exact, ann exact behavior, filtering BEFORE TopK, projected values/distance, aliases, primary-key tie order, ASC/DESC, large signed PKs, transaction overlays, eviction/oversized-row fallback, recovery/poison and LIMIT0. Keep borrowing strictly callback-local; no pointer/reference into LRU can outlive eviction or callback. Do not weaken storage verification or arithmetic correctness.\n- Do not use unsafe fast-math, approximations/recall relaxation, precomputed answers, AVX-only binaries or unbounded vector snapshots. Keep memory bound. Avoid broad executor refactor and unrelated changes. Only source/tests/README; frozen upstream and agent/conversation untouched.\n- Add meaningful independent regression cases for any new semantic branch; include ties, signed PK extremes, filtered exact/ann, rollback/update/delete/reinsert, multiple output distance expressions and fallback multi-column ordering, DESC, small/large limits, cache eviction safety. New tests may remain unexecuted while gate false. Existing tests stay.\n- Prepare same-flags fixed-baseline54d source snapshot in .validation/topk-v3-baseline by copying only Makefile/src from current baseline BEFORE source edits; source hashes and base commit record. No compiling.\n- Do not invent performance gains. Explicitly mark candidate source-only/uncompiled. Run only Python AST/syntax/help and git diff --check; no waits/poll loops. End with exact changed files/design/prepared tests/unexecuted checks so supervisor can open a later test window.\n"
+    },
+    {
+      "role": "supervisor_agent",
+      "source": "actual_dsh_stdin_prompt",
+      "content": "Continue same objective full-score task. Source-only run005 completed. Read .validation/SUPERVISOR_TOPK_V3_NOTES.md and current SUPERVISOR_HOST_GATE.json. New gate authorizes BOUNDED BUILD/CORRECTNESS ONLY. NO BENCHMARK/TIMINGS/Docker/Git/submission. Original competition is compiling; no observer/perf/database was active. Do not inspect its files, services, arguments, credentials or env.\n\nSupervisor update: submitted cache54d formal record47249749 is now complete: formal MySQL admission PASS, performance E1249.927979 vs baseline789.297906 (~58% better), still below current leader5214.002443. Human subjective material stays pending. These official metrics do not license inventing local measurements.\n\n1. Conservative scope adjustment BEFORE compiling: allow the same exact-result TopK implementation in both validated exact and ann modes (ann still returns exact results). Also recognize semantically redundant ORDER BY distance ASC, primary-key ASC, including PK projected under an alias, as the same comparator if easily verified; keep unrelated secondary ordering/DESC/general shapes in existing fallback. The first distance must still resolve to a selected L2 output and PK ties must remain signed int64 ascending. Add direct regressions for exact-vs-ann equivalence and distance+PK schema/alias cases. Do not broaden into a new index or unrelated executor refactor now.\n2. Preserve fixed .validation/topk-v3-baseline/ and existing built cache54d binary under .validation/perf-build/candidate/. Compile V3 into a NEW .validation/topk-v3-release directory with g++ C++17 -O2 -Wall -Wextra -Wpedantic, -j1. Compile under child `ulimit -v 524288`; parent DSH nice19. Capture actual compiler version, commands, codes, logs and source/binary SHA. No downloads or dependencies.\n3. Under the same child512MiB virtual-memory limit, run candidate frozen public handshake+20, tests/run_tests.py, cache_tests.py --include-slow, topk_v3_tests.py --include-slow. New output dirs, preserve all old results. If observer/perf or foreign minivectordb is active, stop tests for root to reschedule. Foreign compilers are allowed ONLY for these bounded functional checks; never launch benchmarks. Check free disk>=512MiB before each phase. Stop on that limit, never clean outside checkout or kill foreign jobs.\n4. This change adds borrowed cache references, so perform one focused ASAN+UBSAN build in a separate .validation/topk-v3-asan dir (-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer, -j1, compile-only childulimit512MiB). Run only topk_v3_tests.py --include-slow and cache_tests.py --include-slow against that binary. ASAN runtime must NOT inherit ulimit-v because shadow needs huge address space; use ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1. Existing Runner skips LD_PRELOAD fault injection for asan paths. Keep workload bounded; no performance claim from sanitizers.\n5. Fix demonstrated defects then rerun affected suites. No frozen/test expectation hardcoding. Current-source raw evidence separate from baseline historical passes. Update README and .validation/TOPK_V3_VALIDATION.json with exact actual codes/commands/files, results and gaps; this is correctness validation only. NO measured speedup until a real later benchmark or official feedback. Do not edit agent/conversation or student exercise. Return concise factual report after all authorized checks; no polling/wait loops.\n"
     }
   ],
   "dsh_run": {
@@ -76,8 +91,8 @@
     "final_reason": {
       "kind": "completed"
     },
-    "final_report": "## Validation window executed\n\nGate read: `.validation/SUPERVISOR_HOST_GATE.json` is `allowBuildOrDatabase=true`, phase `bounded-cache-validation`.\n\nProcess coexistence checks used only process `comm` names. No foreign `g++`, `gcc`, `cc1`, `cc1plus`, `clang`, `minivectordb`, `perf`, or `observer` process was seen before build, tests, or benchmark. No process was killed. Post-run check also clean.\n\nDisk headroom remained above the 512 MiB stop threshold: ~1.38 GiB before work, ~1.24 GiB after.\n\n## Builds\n\nSame host compiler and flags for both:\n\n- `g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0`\n- `/usr/bin/g++`\n- `-std=c++17 -O2 -Wall -Wextra -Wpedantic`, `-j1`\n\nBaseline was built from a fresh copy of the untouched `.validation/performance-v2-baseline/` source. All baseline source hashes matched `source-proof.json` both before and after copying.\n\n| Build | Exit | Binary SHA-256 | Log |\n|---|---:|---|---|\n| baseline | 0 | `a84ffda206c50b5fa80e779b841e6c50e28794248edcb3a4da41a13c3d768b8f` | `.validation/perf-logs/baseline-build.log` |\n| candidate | 0 | `06abcccfa15772f86d107330f5d4794c699e5459531db207cfdfeaab5371d699` | `.validation/perf-logs/candidate-build.log` |\n\nCandidate build-input tree SHA-256: `a8d5d875c8556afd49caa3afc9f37f0cfc0fe6c36595814f95cb62208075e278`. No compiler warnings appeared in either log.\n\n## Tests\n\n| Check | Result | Exit | Evidence |\n|---|---:|---:|---|\n| Frozen handshake, candidate | PASS | 0 | `.validation/protocol-handshake-cache-candidate/result.json` |\n| Frozen public cases, candidate | 20/20 PASS | 0 | `.validation/protocol-public-cache-candidate/result.json` |\n| Frozen public cases, baseline | 20/20 PASS | 0 | `.validation/protocol-public-cache-baseline/result.json` |\n| `tests/run_tests.py`, candidate | 19/19 PASS | 0 | `.validation/tests-cache-open/summary.json` |\n| `tests/cache_tests.py --include-slow`, candidate | 5/5 PASS | 0 | `.validation/cache-tests-open/summary.json` |\n\nThe cache suite included the true >32 MiB forced-eviction test using ~36 MB of VARCHAR data, plus update/delete/same-PK reinsert, transaction rollback/commit, SIGKILL/restart, and warm-cache WAL-cleanup poison coverage. Raw logs are in `.validation/tests-cache-open.log` and `.validation/cache-tests-open.log`.\n\nFrozen inputs remain unchanged; `git status` reports none modified.\n\n## Paired benchmark\n\nOne serial full default run, no retry loop:\n\n```bash\npython3 tests/benchmark_vector.py \\\n  .validation/perf-build/baseline-src/build/minivectordb \\\n  .validation/perf-build/candidate/minivectordb \\\n  --work-dir .validation/benchmark-vector-cache-open-001\n```\n\nConfig: 10,000 rows x 128 float32 dims, 100 rows per autocommit INSERT, 1,000 queries, half filtered, K=10, fixed seed `20260214`, exact mode.\n\n| Run | Query total | Median | p95 |\n|---|---:|---:|---:|\n| A1 baseline | 24.985035 s | 23.547 ms | 35.938 ms |\n| B candidate | 5.242204 s | 5.284 ms | 7.168 ms |\n| A2 baseline | 24.284548 s | 23.617 ms | 29.874 ms |\n\n- A1/A2 drift: **2.8036%**, below the 5% threshold. Local measurement valid.\n- Candidate vs A1: **79.02% lower query total**, 4.77x.\n- Candidate vs A2: **78.41% lower query total**, 4.63x.\n- All 1,000 result sets equal across A1/B/A2.\n- All 5 independent Python float32 brute-force TopK cross-checks passed.\n- Process-only `VmHWM`: A1 ~5.7 MiB, B ~13.4 MiB, A2 ~5.7 MiB.\n\nThis is a local native timing result only. Process RSS and `/proc` I/O are diagnostics, not cgroup `memory.peak`/`io.stat`, formal E, rank, or score. The candidate remains an uncommitted, unpromoted working-tree candidate.\n\n## Files/evidence updated\n\n- `src/db.h`, `src/db.cpp`: bounded 32 MiB LRU row cache, 1 MiB per-row bypass, visibility-before-cache, old-offset invalidation, cache clear on recovery/close/poison/truncation, disk fallback.\n- `tests/cache_tests.py`: cache regressions including forced eviction.\n- `tests/benchmark_vector.py`: A1/B/A2 paired benchmark.\n- `README.md`: actual build/test/benchmark results and commands.\n- `.validation/PERFORMANCE_CACHE_VALIDATION.json`: exact commands, exit codes, hashes, paths, benchmark summary, limits and gaps.\n- `.validation/FINAL_VALIDATION.md` and `.validation/PERFORMANCE_CACHE_PREP.md` marked as historical baseline/prep evidence.\n\n## Remaining gaps\n\n- No Docker build/run or formal submission by this agent.\n- No official cgroup memory/I/O or formal E/rank/score.\n- No fresh ASAN/UBSAN run for this cache candidate.\n- No RLIMIT/cgroup memory-boundary run beyond the ~36 MB forced-eviction workload.\n- One local A1/B/A2 run only; no repeated trial.\n- Candidate is uncommitted; supervisor owns Git publication and formal evaluation.",
-    "attribution": "Actual DSH final report. Supervisor checks performed later are separate tool evidence. The report used MiB for decimal KiB conversions in its VmHWM prose; raw KiB values in evidence are authoritative."
+    "final_report": "## TopK v3 bounded correctness validation\n\nGate read: `.validation/SUPERVISOR_HOST_GATE.json` is open for `topk-v3-bounded-correctness-only`, with `allowBenchmark=false`, compile/normal-test virtual-memory limits of 512 MiB, `nice 19`, no Docker/Git/submission.\n\nProcess checks used only `comm` names. No observer, `perf`, or foreign `minivectordb` was active before build/test phases; foreign compilers were allowed. No other process was inspected or killed. Disk headroom stayed above 512 MiB (1,158,308 KiB before the release build; 957,636 KiB final).\n\n### Scope adjustment implemented\n\n- Exact and `ann` now share the same exact-result TopK fast path; `ann` still returns exact results.\n- `ORDER BY distance ASC` plus a redundant **primary-key ASC** second key is accepted when the PK is:\n  - selected directly,\n  - projected under an alias, or\n  - hidden from the projection.\n- The first order key must still resolve to a selected `L2_DISTANCE` output.\n- PK ties remain signed int64 ascending.\n- DESC, unrelated/non-PK secondary ordering, no LIMIT, no ordering and unsupported shapes keep the general fallback.\n- New direct regressions cover exact-vs-ann equivalence and schema/alias/hidden PK ordering.\n\n### Builds\n\n| Build | Exit | Binary SHA-256 | Evidence |\n|---|---:|---|---|\n| V3 release | 0 | `a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674` | `.validation/topk-v3-release-build.log` |\n| ASAN/UBSAN | 0 | `b3bd95a8d679d2d30f9497dc1c7048aed6d25e3277400824d2592be07e3885d0` | `.validation/topk-v3-asan-build.log` |\n\nCompiler: `g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0`, C++17, `-j1`.\n\nRelease build command used `nice -n 19` and child `ulimit -v 524288`; flags were `-O2 -Wall -Wextra -Wpedantic`. ASAN build used the same compile-time limit with `-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer`. ASAN test runs deliberately had no virtual-memory limit and used `ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1`. No compiler warnings or sanitizer errors.\n\nCurrent candidate source-tree SHA-256: `569fc1f6e2e3bcc20c5aaa705d575427e97a018c4aa3310b2fa8fa574d6bbb98`.\n\nPreserved unchanged:\n\n- `.validation/topk-v3-baseline/` (HEAD 54d source snapshot and hashes)\n- `.validation/performance-v2-baseline/`\n- prior cache54d binary `.validation/perf-build/candidate/minivectordb` (`06abccc...`)\n\n### Correctness results\n\nAll normal test runs used child `ulimit -v 524288` and `nice 19`.\n\n| Check | Result | Exit | Evidence |\n|---|---:|---:|---|\n| Frozen handshake | 1/1 PASS | 0 | `.validation/topk-v3-protocol-handshake/result.json` |\n| Frozen public cases | 20/20 PASS | 0 | `.validation/topk-v3-protocol-public/result.json` |\n| `tests/run_tests.py` | 19/19 PASS | 0 | `.validation/topk-v3-tests/summary.json` |\n| `tests/cache_tests.py --include-slow` | 5/5 PASS | 0 | `.validation/topk-v3-cache-tests/summary.json` |\n| `tests/topk_v3_tests.py --include-slow` | 3/3 PASS | 0 | `.validation/topk-v3-topk-tests/summary.json` |\n| ASAN/UBSAN TopK-v3 | 3/3 PASS | 0 | `.validation/topk-v3-asan-topk-tests/summary.json` |\n| ASAN/UBSAN cache | 4/4 PASS | 0 | `.validation/topk-v3-asan-cache-tests/summary.json` |\n\nThe ASAN cache run omitted the LD_PRELOAD poison test, as intended for sanitizer builds. No defects were demonstrated; no suite needed rerunning.\n\n### Evidence and documentation\n\n- `.validation/TOPK_V3_VALIDATION.json`: exact commands, exit codes, compiler/flags, hashes, paths, result counts, scope, official context and gaps.\n- `README.md`: updated v3 status, exact/ann and redundant PK scope, correctness results and limitations.\n- `.validation/TOPK_V3_PREP.json`: marked as historical prep; superseded by the validation JSON.\n- Frozen inputs and `agent/conversation.json` are unchanged.\n- No Git mutation, Docker run, formal submission, benchmark or timing run occurred.\n\nOfficial context recorded separately: cache54d submission record `47249749` reports MySQL admission PASS and E `1249.927979` versus baseline `789.297906`. Those are official cache54d metrics, not v3 results.\n\n### Not executed\n\n- V3 benchmark/timing — prohibited by this gate.\n- Docker build/run or formal v3 submission.\n- Full sanitizer coverage of every legacy suite.\n- cgroup `memory.peak`/`io.stat` measurement.\n\nNo v3 speedup is claimed. The candidate remains an uncommitted working-tree change; Git publication and formal evaluation remain with the supervisor.",
+    "attribution": "Actual DSH report before supervisor Docker and independent checks. Those later checks are separate actual tool evidence."
   },
   "experiments": [
     {
@@ -125,7 +140,7 @@
     {
       "name": "Cache candidate: DSH builds, functional regressions and A1/B/A2",
       "source": "actual_dsh_tool_results",
-      "version_scope": "current source hashes in version_binding",
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611); immutable version_bindings.cache_v2",
       "output": {
         "scope": "local native source/build/test/cache-validation/one paired A1-B-A2 benchmark inside the checkout; not Docker, not formal cgroup E/rank/score",
         "gate": {
@@ -411,7 +426,7 @@
     {
       "name": "Cache candidate Docker build/source proof",
       "source": "actual_supervisor_tool_result",
-      "version_scope": "current source hashes in version_binding",
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611); immutable version_bindings.cache_v2",
       "output": {
         "command": "docker build --force-rm --compress --cpu-shares 128 --memory 512m --memory-swap 512m --iidfile docker-v2.iid -t dbcomp-minivectordb:round2-dsh-v2 .",
         "exitCode": 0,
@@ -439,7 +454,7 @@
     {
       "name": "Cache candidate Docker handshake",
       "source": "actual_supervisor_tool_result",
-      "version_scope": "current source hashes in version_binding",
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611); immutable version_bindings.cache_v2",
       "output": {
         "command": "python3 protocol_check/run.py --image dbcomp-minivectordb:round2-dsh-v2 --handshake-only --output .validation/docker-v2-handshake",
         "exitCode": 0,
@@ -461,7 +476,7 @@
     {
       "name": "Cache candidate Docker 20 public cases",
       "source": "actual_supervisor_tool_result",
-      "version_scope": "current source hashes in version_binding",
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611); immutable version_bindings.cache_v2",
       "output": {
         "command": "python3 protocol_check/run.py --image dbcomp-minivectordb:round2-dsh-v2 --output .validation/docker-v2-public",
         "exitCode": 0,
@@ -597,7 +612,7 @@
     {
       "name": "Cache candidate independent random reference model",
       "source": "actual_supervisor_tool_result",
-      "version_scope": "current source hashes in version_binding",
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611); immutable version_bindings.cache_v2",
       "output": {
         "command": "python3 independent_validate.py --binary .validation/perf-build/candidate/minivectordb --output .validation/codex-independent-cache-v2",
         "exitCode": 0,
@@ -647,7 +662,7 @@
     {
       "name": "Cache candidate native 96MiB bounded-memory test",
       "source": "actual_supervisor_tool_result",
-      "version_scope": "current source hashes in version_binding",
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611); immutable version_bindings.cache_v2",
       "output": {
         "command": "python3 bounded_memory_validate.py --binary .validation/perf-build/candidate/minivectordb --output .validation/codex-memory-cache-v2",
         "exitCode": 0,
@@ -694,17 +709,664 @@
           "successfulDataCleanup": true
         }
       }
+    },
+    {
+      "name": "TopK v3 DSH bounded builds, regressions and sanitizers",
+      "source": "actual_dsh_tool_results",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "scope": "bounded source/build/correctness validation of TopK v3 only; no benchmark, timing, Docker, Git mutation, submission, or formal evaluation",
+        "gate": {
+          "path": ".validation/SUPERVISOR_HOST_GATE.json",
+          "allowBuildOrDatabase": true,
+          "allowBenchmark": false,
+          "phase": "topk-v3-bounded-correctness-only",
+          "updatedAt": "2026-11-11T02:56:00.679829+00:00",
+          "limits": "makeJobs=1, nice=19, compileVirtualMemoryKiB=524288, normalTestVirtualMemoryKiB=524288, minFreeDiskBytes=536870912, benchmarksAllowed=false, sanitizerRuntime=no virtual-memory limit, quarantine16MiB"
+        },
+        "workspace": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb",
+        "base": {
+          "published_commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+          "git_head_at_validation": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+          "working_tree_dirty_files": [
+            " M README.md",
+            " M src/db.cpp",
+            " M src/db.h",
+            "?? tests/topk_v3_tests.py"
+          ],
+          "fixed_baseline_snapshot": ".validation/topk-v3-baseline",
+          "fixed_baseline_source_proof": ".validation/topk-v3-baseline/source-proof.json",
+          "historical_cache_binary_preserved": ".validation/perf-build/candidate/minivectordb",
+          "historical_cache_binary_sha256": "06abcccfa15772f86d107330f5d4794c699e5459531db207cfdfeaab5371d699"
+        },
+        "source": {
+          "candidate_source_tree_sha256": "569fc1f6e2e3bcc20c5aaa705d575427e97a018c4aa3310b2fa8fa574d6bbb98",
+          "changed_files": [
+            "README.md",
+            "src/db.cpp",
+            "src/db.h",
+            "tests/topk_v3_tests.py"
+          ],
+          "changed_source_hashes": {
+            "README.md": "54626165fbe9ae5a16e9f8ec0a3cd8719f78fbab2133bcc7b40cc9e01a4fffe0",
+            "src/db.cpp": "5520de9ae22101c64f69f35155ec8291b6d7982b4a865cf93c14ec8d74ee5701",
+            "src/db.h": "c8e33cdfe40111ee183738ba21a0183eab963557a26334e77645a434ddf7951c",
+            "tests/topk_v3_tests.py": "92d97b42f3d62bc0feb00e33397c882f5211d09b7c0a7a9349db3bd87a7fd68d"
+          },
+          "frozen_inputs_unchanged": true
+        },
+        "compiler": {
+          "identity": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+          "path": "/usr/bin/g++",
+          "normal_flags": "-std=c++17 -O2 -Wall -Wextra -Wpedantic",
+          "asan_flags": "-std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic",
+          "jobs": 1,
+          "nice": 19
+        },
+        "build": {
+          "command": "nice -n 19 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O2 -Wall -Wextra -Wpedantic\" BUILD_DIR=.validation/topk-v3-release'",
+          "exit_code": 0,
+          "log": ".validation/topk-v3-release-build.log",
+          "binary": ".validation/topk-v3-release/minivectordb",
+          "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674"
+        },
+        "asan_build": {
+          "command": "nice -n 19 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic\" LDFLAGS=\"-fsanitize=address,undefined\" BUILD_DIR=.validation/topk-v3-asan'",
+          "exit_code": 0,
+          "log": ".validation/topk-v3-asan-build.log",
+          "binary": ".validation/topk-v3-asan/minivectordb",
+          "binary_sha256": "b3bd95a8d679d2d30f9497dc1c7048aed6d25e3277400824d2592be07e3885d0",
+          "runtime_ulimit": "none (ASAN shadow reservation)",
+          "runtime_env": "ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1"
+        },
+        "scope_adjustment": {
+          "exact_and_ann_share_fast_path": true,
+          "ann_results_remain_exact": true,
+          "fast_path": "selected L2_DISTANCE output ASC + LIMIT, optional redundant primary-key ASC second key",
+          "pk_second_key_forms": [
+            "selected PK column",
+            "PK projected under alias",
+            "hidden PK column"
+          ],
+          "fallbacks": "DESC, unrelated/non-PK secondary ordering, no LIMIT, no ordering, unsupported shapes",
+          "pk_tie_order": "signed int64 primary key ascending",
+          "memory": "existing 32MiB immutable-offset cache and LIMIT-bounded output; no vector snapshots"
+        },
+        "normal_tests": {
+          "handshake": {
+            "command": "nice -n 19 bash -c 'ulimit -v 524288; export TMPDIR=\"$1\"; exec python3 protocol_check/run.py --command \"$2\" --handshake-only --output \"$3\"' _ \"$TMP\" \"$CMD\" \"$PWD/.validation/topk-v3-protocol-handshake\"",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 1,
+            "total": 1,
+            "summary": ".validation/topk-v3-protocol-handshake/result.json",
+            "log": ".validation/topk-v3-protocol-handshake.log"
+          },
+          "public": {
+            "command": "nice -n 19 bash -c 'ulimit -v 524288; export TMPDIR=\"$1\"; exec python3 protocol_check/run.py --command \"$2\" --output \"$3\"' _ \"$TMP\" \"$CMD\" \"$PWD/.validation/topk-v3-protocol-public\"",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 20,
+            "total": 20,
+            "summary": ".validation/topk-v3-protocol-public/result.json",
+            "log": ".validation/topk-v3-protocol-public.log"
+          },
+          "run_tests": {
+            "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/run_tests.py --binary .validation/topk-v3-release/minivectordb --work-dir .validation/topk-v3-tests'",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 19,
+            "total": 19,
+            "summary": ".validation/topk-v3-tests/summary.json",
+            "log": ".validation/topk-v3-tests.log"
+          },
+          "cache_tests": {
+            "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/cache_tests.py --binary .validation/topk-v3-release/minivectordb --work-dir .validation/topk-v3-cache-tests --include-slow'",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 5,
+            "total": 5,
+            "summary": ".validation/topk-v3-cache-tests/summary.json",
+            "log": ".validation/topk-v3-cache-tests.log"
+          },
+          "topk_v3_tests": {
+            "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/topk_v3_tests.py --binary .validation/topk-v3-release/minivectordb --work-dir .validation/topk-v3-topk-tests --include-slow'",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 3,
+            "total": 3,
+            "summary": ".validation/topk-v3-topk-tests/summary.json",
+            "log": ".validation/topk-v3-topk-tests.log"
+          },
+          "shell_setup": "BIN=$PWD/.validation/topk-v3-release/minivectordb; CMD='[\"'\"$BIN\"'\",\"--data-dir\",\"{data_dir}\"]'; TMP=$PWD/.validation/topk-v3-tmp; mkdir -p .validation/topk-v3-tmp"
+        },
+        "asan_tests": {
+          "topk_v3": {
+            "command": "nice -n 19 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/topk_v3_tests.py --binary .validation/topk-v3-asan/minivectordb --work-dir .validation/topk-v3-asan-topk-tests --include-slow",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 3,
+            "total": 3,
+            "summary": ".validation/topk-v3-asan-topk-tests/summary.json",
+            "log": ".validation/topk-v3-asan-topk-tests.log",
+            "note": "no ulimit-v"
+          },
+          "cache": {
+            "command": "nice -n 19 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/cache_tests.py --binary .validation/topk-v3-asan/minivectordb --work-dir .validation/topk-v3-asan-cache-tests --include-slow",
+            "exit_code": 0,
+            "passed": true,
+            "passed_count": 4,
+            "total": 4,
+            "summary": ".validation/topk-v3-asan-cache-tests/summary.json",
+            "log": ".validation/topk-v3-asan-cache-tests.log",
+            "note": "no ulimit-v; LD_PRELOAD poison test skipped by Runner for asan path"
+          }
+        },
+        "host_checks": {
+          "process_comm_only": "No observer/perf/foreign minivectordb COMM names seen before build/test phases. Foreign compilers were allowed. No process args/env inspected; no foreign task killed.",
+          "disk_headroom_kib_before_build": 1158308,
+          "disk_headroom_kib_final": 957636,
+          "min_required_kib": 524288,
+          "benchmarks_run": false
+        },
+        "official_context": {
+          "submission": "cache54d formal record 47249749",
+          "admission": "PASS",
+          "E": 1249.927979,
+          "baseline_E": 789.297906,
+          "not_for_v3": true,
+          "note": "Official cache54d feedback only; no local v3 speedup is measured or claimed."
+        },
+        "unexecuted": [
+          "V3 performance benchmark/timing",
+          "Docker build/run",
+          "formal v3 submission/evaluation",
+          "full sanitizer coverage of all legacy suites",
+          "cgroup memory.peak/io.stat measurement"
+        ],
+        "gaps": [
+          "Correctness validation only; no v3 speedup measurement.",
+          "No official v3 E/rank/score; formal cache54d feedback is historical context.",
+          "No Docker image test for v3.",
+          "ASAN/UBSAN covered only topk_v3 and cache suites; cache poison fault injection is intentionally skipped for asan.",
+          "Working tree remains uncommitted; supervisor owns Git publication/submission."
+        ],
+        "performance_claim": "none"
+      }
+    },
+    {
+      "name": "TopK v3 sourceProof",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "verifiedAt": "2026-11-11T03:03:29.537691+00:00",
+        "runtimeImageId": "sha256:b09eceaf1fd4687895ac7dd5001d9caff13f0c7e3c5aae8f819a0085146fd625",
+        "builderImageId": "83a101853b18",
+        "allNineSourcesEqual": true,
+        "source_sha256": {
+          "src/db.cpp": "5520de9ae22101c64f69f35155ec8291b6d7982b4a865cf93c14ec8d74ee5701",
+          "src/db.h": "c8e33cdfe40111ee183738ba21a0183eab963557a26334e77645a434ddf7951c",
+          "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+          "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+          "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+          "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+          "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+          "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+          "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+        },
+        "binary_sha256": "b6cae4acc732a261e0fe6bd8db7976de40cb1af5348340a73d77a08729bd8a60",
+        "binary": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/artifacts/minivectordb-docker-v3"
+      }
+    },
+    {
+      "name": "TopK v3 dockerBuild",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "exitCode": 0,
+        "command": "docker build --force-rm --compress --cpu-shares 128 --memory 512m --memory-swap 512m --iidfile docker-v3.iid -t dbcomp-minivectordb:round2-dsh-v3 .validation/docker-v3-context"
+      }
+    },
+    {
+      "name": "TopK v3 dockerHandshake",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "exitCode": 0,
+        "result": {
+          "scope": "public-protocol-check",
+          "passed": true,
+          "cases": [
+            {
+              "id": "handshake",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 523
+            }
+          ],
+          "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+        }
+      }
+    },
+    {
+      "name": "TopK v3 dockerPublic",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "exitCode": 0,
+        "result": {
+          "scope": "public-protocol-check",
+          "passed": true,
+          "cases": [
+            {
+              "id": "sql_crud",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 527
+            },
+            {
+              "id": "sql_comparisons",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 510
+            },
+            {
+              "id": "sql_ordering",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 643
+            },
+            {
+              "id": "sql_empty",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 417
+            },
+            {
+              "id": "sql_primary_key",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 474
+            },
+            {
+              "id": "sql_unicode",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 347
+            },
+            {
+              "id": "sql_bigint",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 356
+            },
+            {
+              "id": "sql_unsupported",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 423
+            },
+            {
+              "id": "storage_restart",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 855
+            },
+            {
+              "id": "vector_euclidean",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 441
+            },
+            {
+              "id": "transaction_commit",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 455
+            },
+            {
+              "id": "transaction_rollback",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 432
+            },
+            {
+              "id": "storage_mutations",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 824
+            },
+            {
+              "id": "storage_multiple_tables",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 889
+            },
+            {
+              "id": "vector_ties_and_filter",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 468
+            },
+            {
+              "id": "vector_float32",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 479
+            },
+            {
+              "id": "vector_index_maintenance",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 903
+            },
+            {
+              "id": "transaction_failed_insert",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 858
+            },
+            {
+              "id": "transaction_autocommit_atomic",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 708
+            },
+            {
+              "id": "transaction_shutdown_rollback",
+              "status": "PASS",
+              "message": "",
+              "duration_ms": 799
+            }
+          ],
+          "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+        }
+      }
+    },
+    {
+      "name": "TopK v3 independentReferenceModel",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "exitCode": 0,
+        "result": {
+          "validator": "independent-minivectordb-v1",
+          "seed": 20261110,
+          "binaryName": "minivectordb-docker-v3",
+          "randomOperationTarget": 300,
+          "startedAtUnix": 1794366209,
+          "passed": true,
+          "failure": null,
+          "finishedAtUnix": 1794366210,
+          "counts": {
+            "requests": 368,
+            "successfulSql": 314,
+            "expectedErrors": 52,
+            "processStarts": 4,
+            "forcedKills": 2,
+            "randomOperations": 300,
+            "checks": {
+              "seeded_random_crud_reference_model": 1,
+              "request_id_type_preservation": 1,
+              "multirow_insert_failure_atomicity": 1,
+              "update_failure_atomicity": 1,
+              "failed_statement_transaction_continues": 1,
+              "explicit_rollback": 1,
+              "unicode_character_limit": 1,
+              "unicode_codepoint_order": 1,
+              "bigint_boundaries": 1,
+              "float32_filtered_topk_reference_model": 1,
+              "distance_tie_primary_key_order": 1,
+              "vector_index_transaction_rollback": 1,
+              "invalid_vectors_rejected": 1,
+              "sigkill_discards_uncommitted": 1,
+              "acknowledged_commit_survives_sigkill": 1,
+              "recovery_is_repeatable": 1
+            }
+          },
+          "artifacts": {
+            "logs": "logs",
+            "data": "data"
+          },
+          "scope": "independent black-box validation; not a formal or hidden-test result"
+        }
+      }
+    },
+    {
+      "name": "TopK v3 borrowedRowLifetimeNative",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "exitCode": 0,
+        "result": {
+          "scope": "Independent borrowed-row lifetime check; native child96MiB address-space cap except ASAN shadow; not formal scoring",
+          "rows": 1200,
+          "payloadChars": 90000,
+          "asan": false,
+          "passed": true,
+          "checks": [
+            {
+              "mode": "exact",
+              "clause": "ORDER BY d LIMIT 3",
+              "expectedIds": [
+                1,
+                2,
+                3
+              ],
+              "payloadSha256": [
+                "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+                "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+                "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+              ],
+              "passed": true
+            },
+            {
+              "mode": "ann",
+              "clause": "ORDER BY d, id LIMIT 3",
+              "expectedIds": [
+                1,
+                2,
+                3
+              ],
+              "payloadSha256": [
+                "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+                "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+                "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+              ],
+              "passed": true
+            },
+            {
+              "mode": "exact",
+              "clause": "WHERE id>=1198 ORDER BY d LIMIT 3",
+              "expectedIds": [
+                1198,
+                1199,
+                1200
+              ],
+              "payloadSha256": [
+                "7d232186bddd0dfffbbb03fef75c6555999173eb87c13672c43e71c4365c8b89",
+                "ad73ba9c98afcfb2d046fe12d677fea62024a319b21b7329cd2ef4c8452f0dbf",
+                "d4d3f9611382d9f26625f8c19a959743ed5df19860c7acb20f037dd00996c0e3"
+              ],
+              "passed": true
+            }
+          ],
+          "persistedLogicalBytes": 108065855,
+          "requests": 125,
+          "childExitCode": 0,
+          "finishedAt": 1794366338.9267514,
+          "successfulDataCleanup": true
+        }
+      }
+    },
+    {
+      "name": "TopK v3 borrowedRowLifetimeAsan",
+      "source": "actual_supervisor_tool_result",
+      "version_scope": "version_bindings.topk_v3",
+      "output": {
+        "exitCode": 0,
+        "result": {
+          "scope": "Independent borrowed-row lifetime check; native child96MiB address-space cap except ASAN shadow; not formal scoring",
+          "rows": 1200,
+          "payloadChars": 90000,
+          "asan": true,
+          "passed": true,
+          "checks": [
+            {
+              "mode": "exact",
+              "clause": "ORDER BY d LIMIT 3",
+              "expectedIds": [
+                1,
+                2,
+                3
+              ],
+              "payloadSha256": [
+                "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+                "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+                "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+              ],
+              "passed": true
+            },
+            {
+              "mode": "ann",
+              "clause": "ORDER BY d, id LIMIT 3",
+              "expectedIds": [
+                1,
+                2,
+                3
+              ],
+              "payloadSha256": [
+                "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+                "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+                "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+              ],
+              "passed": true
+            },
+            {
+              "mode": "exact",
+              "clause": "WHERE id>=1198 ORDER BY d LIMIT 3",
+              "expectedIds": [
+                1198,
+                1199,
+                1200
+              ],
+              "payloadSha256": [
+                "7d232186bddd0dfffbbb03fef75c6555999173eb87c13672c43e71c4365c8b89",
+                "ad73ba9c98afcfb2d046fe12d677fea62024a319b21b7329cd2ef4c8452f0dbf",
+                "d4d3f9611382d9f26625f8c19a959743ed5df19860c7acb20f037dd00996c0e3"
+              ],
+              "passed": true
+            }
+          ],
+          "persistedLogicalBytes": 108065855,
+          "requests": 125,
+          "childExitCode": 0,
+          "finishedAt": 1794366370.3912518,
+          "successfulDataCleanup": true
+        }
+      }
+    },
+    {
+      "name": "Published cache-v2 formal feedback",
+      "source": "actual_authenticated_platform_GET",
+      "version_scope": "cache_v2 54d4f812 and baseline_v1 b6675ae only",
+      "output": {
+        "fetchedAt": "2026-11-11T02:51:38.446Z",
+        "questionId": "600081",
+        "expectedCommit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+        "total": 2,
+        "candidate": {
+          "id": 47249749,
+          "commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+          "branch": "2026-competition-round2",
+          "status": 2,
+          "machineScore": null,
+          "strMachineScore": null,
+          "maxScoreFlag": 0,
+          "successCount": 1,
+          "failCount": 0,
+          "started": "2026-11-11T02:43:25.000+00:00",
+          "ended": "2026-11-11T02:50:16.000+00:00",
+          "cases": [
+            {
+              "name": "MySQL 正式用例",
+              "status": 1,
+              "score": "0",
+              "maxScore": "0",
+              "message": "此项为准入条件，不计排名分",
+              "feedback": {
+                "performance": "性能评测完成；原始指标 E = 1249.927979",
+                "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+              }
+            }
+          ]
+        },
+        "records": [
+          {
+            "id": 47249749,
+            "commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+            "branch": "2026-competition-round2",
+            "status": 2,
+            "machineScore": null,
+            "strMachineScore": null,
+            "maxScoreFlag": 0,
+            "successCount": 1,
+            "failCount": 0,
+            "started": "2026-11-11T02:43:25.000+00:00",
+            "ended": "2026-11-11T02:50:16.000+00:00",
+            "cases": [
+              {
+                "name": "MySQL 正式用例",
+                "status": 1,
+                "score": "0",
+                "maxScore": "0",
+                "message": "此项为准入条件，不计排名分",
+                "feedback": {
+                  "performance": "性能评测完成；原始指标 E = 1249.927979",
+                  "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+                }
+              }
+            ]
+          },
+          {
+            "id": 47249251,
+            "commit": "b6675ae982d614151b7972581df02877234ca75d",
+            "branch": "2026-competition-round2",
+            "status": 2,
+            "machineScore": null,
+            "strMachineScore": null,
+            "maxScoreFlag": 0,
+            "successCount": 1,
+            "failCount": 0,
+            "started": "2026-11-10T17:52:56.000+00:00",
+            "ended": "2026-11-10T17:59:07.000+00:00",
+            "cases": [
+              {
+                "name": "MySQL 正式用例",
+                "status": 1,
+                "score": "0",
+                "maxScore": "0",
+                "message": "此项为准入条件，不计排名分",
+                "feedback": {
+                  "performance": "性能评测完成；原始指标 E = 789.297906",
+                  "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "student_technical_responses": [],
   "limitations": [
-    "Public 20-case success does not prove all 29 hidden formal cases pass.",
-    "Baseline b6675ae was submitted as record47249251 and remains queued in the latest read; this cache source candidate has not been formally submitted. No formal score is claimed.",
-    "ann uses exact filtered scans; no approximate acceleration structure is implemented.",
-    "The 32MiB cache bound is conservative application accounting, not a cgroup memory cap; native RLIMIT_AS tests do not measure page cache.",
-    "The append-only log grows with updates; metadata and uncommitted write sets remain in memory. Very large transactions and unbounded result sets can require significant memory.",
-    "One local A1/B/A2 run was valid and faster; it does not establish official E, rank or score. No fresh cache-candidate sanitizer run was performed.",
-    "The human explicitly deferred their own subjective interpretation; none is inferred from agent output or fabricated."
+    "Current topk_v3 has no local timing benchmark or formal score in this commit; earlier formal E789.297906 and E1249.927979 belong to baseline_v1/cache_v2 respectively.",
+    "Frozen public20 cases pass; only the platform can establish formal hidden-test admission.",
+    "TopK-v3 keeps exact results in both exact/ann; no approximate index is implemented.",
+    "One legacy cache-v2 A/B/A run was faster, but its timings do not measure topk_v3.",
+    "Native96MiB borrowed-row test uses108065855B of persisted rows and checks owned projections during eviction; it does not measure cgroup page cache. ASAN uses no address-space cap for shadow memory.",
+    "Explicit transaction overlays and unbounded query outputs use memory; log is append-only.",
+    "The human reserved their subjective summary until the end; no technical answer, learning claim or student interpretation is fabricated."
   ],
   "baseline_version_binding": {
     "upstream_commit": "f4d4e26653af823a7601668802f80e374ad6643c",
@@ -731,5 +1393,75 @@
     "process_exit_code": 0,
     "final_reason": "completed",
     "final_report": "## 完成情况\n\n工作目录：\n\n`/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb`\n\n已从零实现 C++17 单机单进程数据库，编译、公开用例、独立测试、SIGKILL/截断恢复测试均已实际执行。冻结输入 `mysqltest/`、`protocol_check/`、`STDIO_PROTOCOL.md`、`.github/`、`agent/conversation.json` 未修改。\n\n### 修改/新增文件\n\n- `Dockerfile`：基于固定 digest 的 Ubuntu 24.04 构建阶段，固定 `g++-13` 版本，静态链接，`scratch` 运行；默认 `--data-dir /data`，无端口。\n- `.dockerignore`：排除构建输出和测试数据。\n- `.gitignore`：允许跟踪根目录 `Makefile`，忽略本地 `.validation/` 验证产物。该文件同时包含另一会话追加的同类规则，我未清理其内容。\n- `Makefile`：C++17，单编译作业构建。\n- `README.md`：构建、协议、SQL 范围、存储/事务设计、验证命令、限制。\n- `src/main.cpp`：JSONL 协议循环、ready、逐行响应、shutdown。\n- `src/json.{h,cpp}`：严格 JSON 解析；原样保留请求 `id` 的 JSON token/类型；JSON 输出转义。\n- `src/sql.{h,cpp}`：SQL tokenizer/parser/AST；拒绝限定符、尾逗号、JOIN、聚合、子查询、ALTER、主键更新、NULL、多语句等。\n- `src/db.{h,cpp}`：追加式事务日志、恢复、表/索引目录、DML、事务、向量 TopK、结果排序。\n- `src/util.{h,cpp}`：CRC32、UTF-8 码点解码/排序、float32 向量解析、二进制编码。\n- `tests/run_tests.py`：19 个独立黑盒 JSONL 测试。\n- `tests/fault_inject.c`：测试专用 `LD_PRELOAD` 故障注入 shim，用于验证 WAL 清理失败后的 fail-stop。\n- `.validation/FINAL_VALIDATION.md`：本次最终验证证据摘要（已被 `.gitignore` 忽略，但文件保留在工作区）。\n\n## 设计要点\n\n- **持久化**：单文件 `minivectordb.log`，每条记录含 magic/type/txid/payload 长度/CRC32；行记录存 `(table_id, PK, 非主键值)`，向量按 float32 原样落盘。未提交事务仅在内存 overlay；提交时把跨表修改写成一个 tx 的全部记录 + commit marker，`fsync` 成功后才更新内存索引并返回成功。\n- **恢复**：启动时顺序校验日志；尾部残缺记录、CRC 失败记录、以及最后一个 commit marker 之后的记录全部截断。截断是幂等的，恢复途中再次 SIGKILL 不会暴露未提交事务或破坏已提交前缀。恢复完成并重建索引目录后才输出 `{\"type\":\"ready\"}`。\n- **WAL 清理失败 fail-stop**：部分写失败后必须同时确认 `ftruncate` 和清理 `fsync` 成功；任一失败即永久 poison/关闭句柄，后续语句返回 `storage_error`，避免复用 txid 暴露旧尾部。\n- **内存边界**：不缓存全表行/向量。每表只保留紧凑的 `PK -> 文件偏移` 表、存活 `(PK, offset)` 目录；扫描时逐行读盘。更新/删除产生的陈旧 offset 在超过约 `2 × live + 1024` 后压缩。`ORDER BY ... LIMIT` 使用有界 top-K 堆；无 ORDER BY 的查询流式扫描或在 LIMIT 处停止。\n- **事务**：自动提交、单个显式事务、事务内读写自见；失败语句先完整校验再合并，保留此前成功修改；跨表 COMMIT 原子；shutdown 回滚未提交 overlay 并退出 0。\n- **向量**：存储和查询向量均为有限 float32；拒绝 NaN、Infinity、维度不符和 float32 溢出；距离按存储 float32 计算欧氏距离，double 计算并保证输出有限。过滤在 TopK 之前执行，距离并列按主键升序。\n- **索引**：`CREATE VECTOR INDEX` 持久化并随重启重放，增删改和回滚自动与当前记录一致。当前实现不建近似结构，`exact` 和 `ann` 都走精确过滤扫描；这保证召回率和正确性，但 ANN 查询没有近似加速。\n\n## 精确验证命令、退出码、日志\n\n以下命令均实际执行，退出码均为 `0`。\n\n### 1. 构建\n\n```bash\nmake -j1\n```\n\n- 退出码：0\n- 日志：`.validation/build-final.log`\n- 二进制 SHA-256：`a84ffda206c50b5fa80e779b841e6c50e28794248edcb3a4da41a13c3d768b8f`\n\n### 2. 原始驱动握手检查\n\n```bash\nmkdir -p .validation/tmp\nTMPDIR=\"$PWD/.validation/tmp\" python3 protocol_check/run.py \\\n  --command '[\"'\"$PWD\"'/build/minivectordb\",\"--data-dir\",\"{data_dir}\"]' \\\n  --handshake-only --output .validation/protocol-handshake-final\n```\n\n- 退出码：0，`handshake: PASS`\n- 结果：`.validation/protocol-handshake-final/result.json`\n- 日志：`.validation/protocol-handshake-final.log`\n\n### 3. 全部 20 个公开用例\n\n```bash\nTMPDIR=\"$PWD/.validation/tmp\" python3 protocol_check/run.py \\\n  --command '[\"'\"$PWD\"'/build/minivectordb\",\"--data-dir\",\"{data_dir}\"]' \\\n  --output .validation/protocol-public-final\n```\n\n- 退出码：0，20/20 `PASS`\n- 结果：`.validation/protocol-public-final/result.json`\n- 日志：`.validation/protocol-public-final.log`\n- 每个用例 stderr：`.validation/protocol-public-final/*.stderr.log`\n\n### 4. 静态二进制（Docker 运行阶段使用）公开用例\n\n```bash\nmake -j1 BUILD_DIR=build-static STATIC=1\nTMPDIR=\"$PWD/.validation/tmp\" python3 protocol_check/run.py \\\n  --command '[\"'\"$PWD\"'/build-static/minivectordb\",\"--data-dir\",\"{data_dir}\"]' \\\n  --output .validation/protocol-static-final\n```\n\n- 退出码：0，20/20 `PASS`\n- 结果：`.validation/protocol-static-final/result.json`\n- 日志：`.validation/protocol-static-final.log`\n\n验证后已删除 `build-static/`，避免把构建产物带入提交；Dockerfile 会重新构建。\n\n### 5. 独立黑盒测试\n\n```bash\npython3 tests/run_tests.py --binary build/minivectordb \\\n  --work-dir .validation/tests-final\n```\n\n- 退出码：0，19/19 `PASS`\n- 结果：`.validation/tests-final/summary.json`\n- 日志：`.validation/tests-final.log`\n- 覆盖：协议 ID 类型、主动 ready、BIGINT min/max/溢出、Unicode 长度/排序、float32/NaN/Infinity/维度、批量重复主键原子性、UPDATE 失败不改记录、事务失败后继续提交、事务提交/回滚、多表事务、shutdown 回滚、SIGKILL 已提交/未提交、提交中的 SIGKILL 全有或全无、日志尾部截断与重复恢复、过滤后 TopK/并列、索引维护与回滚、较大数据流式扫描、4096 列边界、WAL 清理故障注入。\n\n### 6. ASAN/UBSAN\n\n构建与运行命令记录于：\n\n- `.validation/build-asan-final.log`\n- `.validation/tests-asan-final/summary.json`\n- `.validation/tests-asan-final.log`\n\n退出码：0，18/18 `PASS`。故障注入测试在 sanitizer 构建中跳过，因为 `LD_PRELOAD` 会改变 ASAN runtime 加载顺序；普通构建下该测试实际通过。\n\n### 7. `make test`\n\n```bash\nmake test\n```\n\n- 退出码：0，19/19 `PASS`\n- 日志：`.validation/make-test-final.log`\n\n### 8. 监督审查问题回归\n\n- 任意表限定符（如 `other.id`、`docs.*`）现在返回 `unsupported_sql`，且 DELETE/UPDATE 不改变记录；测试 `test_unsupported_and_qualifiers` 覆盖。\n- 尾逗号 `CREATE TABLE ... ,);` 现在报错且不创建表；同一测试覆盖。\n- WAL 清理失败 poison 逻辑及故障注入测试 `test_wal_cleanup_fault` 覆盖。\n- 表列数上限统一为 4096；`test_table_column_bound` 验证 4096 列可创建并重启，4097 列失败且无残留表。\n- Docker 改为固定 Ubuntu 24.04 digest、固定 `g++-13` 版本、静态二进制 + `scratch` 运行时；`.dockerignore` 排除构建输出和测试数据。\n\n## 已知限制\n\n- `ann` 模式当前是精确流式扫描，没有近似索引结构；功能/召回正确，但没有 ANN 加速，未做性能 benchmark。\n- 日志为追加式，未做 checkpoint/压缩；反复更新会增长磁盘，恢复时间与日志长度成正比。\n- 显式事务的未提交写集（含向量）保存在内存；超大显式事务可能内存较高。\n- 显式事务中的 DDL 被拒绝；不支持 NULL、JOIN、聚合、子查询、ALTER、外键、嵌套事务、主键更新。\n- UPDATE 的 `affected_rows` 按匹配行数计（即使新值与旧值相同）。\n- `NOT NULL` 作为无额外语义的约束被接受；裸 `NULL` 被拒绝。\n\n## 未运行的检查\n\n- 未运行 Docker 构建或 Docker 容器（按要求留给监督者）；未实际验证只读根文件系统容器。\n- 未运行超过约 50 MiB 数据或 2 GiB 内存限制的正式资源测试；仅运行了远小于该规模的黑盒测试。\n- 未运行正式隐藏用例、ANN Recall benchmark、性能/资源排名或任何远端提测。\n- 未组装 `agent/conversation.json`，也未写入学生学习材料。\n\n公开用例 20/20 通过只代表本地公开功能验证通过，不代表正式准入或正式成绩。"
-  }
+  },
+  "version_bindings": {
+    "baseline_v1": {
+      "upstream_commit": "f4d4e26653af823a7601668802f80e374ad6643c",
+      "required_branch": "2026-competition-round2",
+      "source_sha256": {
+        "src/db.cpp": "db0e011928f56700d9f3de11446df13c1cfc287acfa2ef15753d87b7014e7933",
+        "src/db.h": "cbbb622e9869adc9d91b7f947ddfbe96db16a07697d4c46e245a57d4bc7ca860",
+        "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+        "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+        "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+        "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+        "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+        "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+        "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+      },
+      "docker_image_id": "sha256:e622aa8846897bdd35053a129b9af3000e5e4f733a6c4bbdcc276e1a56b3e17c",
+      "same_commit_requirement": "This file, source and Dockerfile are committed together; final student feedback will be added before formal evaluation."
+    },
+    "cache_v2": {
+      "upstream_commit": "f4d4e26653af823a7601668802f80e374ad6643c",
+      "required_branch": "2026-competition-round2",
+      "source_sha256": {
+        "src/db.cpp": "fea24b9fa99bb4ed515f746d6cde986acbf1757f7248f7412d695b97198ac2c7",
+        "src/db.h": "f18dc061345dda058be39947c78a9212aac3949d1f48b3d386d2213fe3015fda",
+        "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+        "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+        "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+        "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+        "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+        "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+        "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+      },
+      "docker_image_id": "sha256:11566718863d5a695d0d75c5737dd528adf5723a22d6d391dfe5c8dd13914a3c",
+      "same_commit_requirement": "This file, source and Dockerfile are committed together; final student feedback will be added before formal evaluation."
+    },
+    "topk_v3": {
+      "upstream_commit": "f4d4e26653af823a7601668802f80e374ad6643c",
+      "required_branch": "2026-competition-round2",
+      "source_sha256": {
+        "src/db.cpp": "5520de9ae22101c64f69f35155ec8291b6d7982b4a865cf93c14ec8d74ee5701",
+        "src/db.h": "c8e33cdfe40111ee183738ba21a0183eab963557a26334e77645a434ddf7951c",
+        "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+        "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+        "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+        "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+        "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+        "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+        "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+      },
+      "docker_image_id": "sha256:b09eceaf1fd4687895ac7dd5001d9caff13f0c7e3c5aae8f819a0085146fd625",
+      "same_commit_requirement": "This file, source and Dockerfile are committed together; final student feedback will be added before formal evaluation."
+    }
+  },
+  "prior_dsh_runs": [
+    {
+      "version_scope": "cache_v2 (54d4f812ea37b1c849b8ec1e2b21e8006de3f611)",
+      "run": {
+        "provider": "opencode-go",
+        "model": "deepseek-v4.1-flash",
+        "reasoning_effort": "max",
+        "session_id": "session-5a6f54b9-ef89-4fc4-bf92-a101ec667c18",
+        "process_exit_code": 0,
+        "final_reason": {
+          "kind": "completed"
+        },
+        "final_report": "## Validation window executed\n\nGate read: `.validation/SUPERVISOR_HOST_GATE.json` is `allowBuildOrDatabase=true`, phase `bounded-cache-validation`.\n\nProcess coexistence checks used only process `comm` names. No foreign `g++`, `gcc`, `cc1`, `cc1plus`, `clang`, `minivectordb`, `perf`, or `observer` process was seen before build, tests, or benchmark. No process was killed. Post-run check also clean.\n\nDisk headroom remained above the 512 MiB stop threshold: ~1.38 GiB before work, ~1.24 GiB after.\n\n## Builds\n\nSame host compiler and flags for both:\n\n- `g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0`\n- `/usr/bin/g++`\n- `-std=c++17 -O2 -Wall -Wextra -Wpedantic`, `-j1`\n\nBaseline was built from a fresh copy of the untouched `.validation/performance-v2-baseline/` source. All baseline source hashes matched `source-proof.json` both before and after copying.\n\n| Build | Exit | Binary SHA-256 | Log |\n|---|---:|---|---|\n| baseline | 0 | `a84ffda206c50b5fa80e779b841e6c50e28794248edcb3a4da41a13c3d768b8f` | `.validation/perf-logs/baseline-build.log` |\n| candidate | 0 | `06abcccfa15772f86d107330f5d4794c699e5459531db207cfdfeaab5371d699` | `.validation/perf-logs/candidate-build.log` |\n\nCandidate build-input tree SHA-256: `a8d5d875c8556afd49caa3afc9f37f0cfc0fe6c36595814f95cb62208075e278`. No compiler warnings appeared in either log.\n\n## Tests\n\n| Check | Result | Exit | Evidence |\n|---|---:|---:|---|\n| Frozen handshake, candidate | PASS | 0 | `.validation/protocol-handshake-cache-candidate/result.json` |\n| Frozen public cases, candidate | 20/20 PASS | 0 | `.validation/protocol-public-cache-candidate/result.json` |\n| Frozen public cases, baseline | 20/20 PASS | 0 | `.validation/protocol-public-cache-baseline/result.json` |\n| `tests/run_tests.py`, candidate | 19/19 PASS | 0 | `.validation/tests-cache-open/summary.json` |\n| `tests/cache_tests.py --include-slow`, candidate | 5/5 PASS | 0 | `.validation/cache-tests-open/summary.json` |\n\nThe cache suite included the true >32 MiB forced-eviction test using ~36 MB of VARCHAR data, plus update/delete/same-PK reinsert, transaction rollback/commit, SIGKILL/restart, and warm-cache WAL-cleanup poison coverage. Raw logs are in `.validation/tests-cache-open.log` and `.validation/cache-tests-open.log`.\n\nFrozen inputs remain unchanged; `git status` reports none modified.\n\n## Paired benchmark\n\nOne serial full default run, no retry loop:\n\n```bash\npython3 tests/benchmark_vector.py \\\n  .validation/perf-build/baseline-src/build/minivectordb \\\n  .validation/perf-build/candidate/minivectordb \\\n  --work-dir .validation/benchmark-vector-cache-open-001\n```\n\nConfig: 10,000 rows x 128 float32 dims, 100 rows per autocommit INSERT, 1,000 queries, half filtered, K=10, fixed seed `20260214`, exact mode.\n\n| Run | Query total | Median | p95 |\n|---|---:|---:|---:|\n| A1 baseline | 24.985035 s | 23.547 ms | 35.938 ms |\n| B candidate | 5.242204 s | 5.284 ms | 7.168 ms |\n| A2 baseline | 24.284548 s | 23.617 ms | 29.874 ms |\n\n- A1/A2 drift: **2.8036%**, below the 5% threshold. Local measurement valid.\n- Candidate vs A1: **79.02% lower query total**, 4.77x.\n- Candidate vs A2: **78.41% lower query total**, 4.63x.\n- All 1,000 result sets equal across A1/B/A2.\n- All 5 independent Python float32 brute-force TopK cross-checks passed.\n- Process-only `VmHWM`: A1 ~5.7 MiB, B ~13.4 MiB, A2 ~5.7 MiB.\n\nThis is a local native timing result only. Process RSS and `/proc` I/O are diagnostics, not cgroup `memory.peak`/`io.stat`, formal E, rank, or score. The candidate remains an uncommitted, unpromoted working-tree candidate.\n\n## Files/evidence updated\n\n- `src/db.h`, `src/db.cpp`: bounded 32 MiB LRU row cache, 1 MiB per-row bypass, visibility-before-cache, old-offset invalidation, cache clear on recovery/close/poison/truncation, disk fallback.\n- `tests/cache_tests.py`: cache regressions including forced eviction.\n- `tests/benchmark_vector.py`: A1/B/A2 paired benchmark.\n- `README.md`: actual build/test/benchmark results and commands.\n- `.validation/PERFORMANCE_CACHE_VALIDATION.json`: exact commands, exit codes, hashes, paths, benchmark summary, limits and gaps.\n- `.validation/FINAL_VALIDATION.md` and `.validation/PERFORMANCE_CACHE_PREP.md` marked as historical baseline/prep evidence.\n\n## Remaining gaps\n\n- No Docker build/run or formal submission by this agent.\n- No official cgroup memory/I/O or formal E/rank/score.\n- No fresh ASAN/UBSAN run for this cache candidate.\n- No RLIMIT/cgroup memory-boundary run beyond the ~36 MB forced-eviction workload.\n- One local A1/B/A2 run only; no repeated trial.\n- Candidate is uncommitted; supervisor owns Git publication and formal evaluation.",
+        "attribution": "Actual DSH final report. Supervisor checks performed later are separate tool evidence. The report used MiB for decimal KiB conversions in its VmHWM prose; raw KiB values in evidence are authoritative."
+      }
+    }
+  ]
 }
