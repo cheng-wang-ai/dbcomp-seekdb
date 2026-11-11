@@ -323,14 +323,18 @@ int ObArrayHashMap::find_with_hash(const ObFTSingleWord &word,
                                    ObFTWordCode &code) const
 {
   int ret = OB_ENTRY_NOT_EXIST;
-  uint64_t index = hash % header_.capacity_;
+  const uint64_t capacity = header_.capacity_;
+  uint64_t index = hash % capacity;
   while (header_.data[index].used) {
     if (header_.data[index].word == word) {
       code = header_.data[index].code;
       ret = OB_SUCCESS;
       break;
     } else {
-      index = (index + 3) % header_.capacity_;
+      const uint64_t next_index = index + 3;
+      index = capacity >= 3
+          ? (next_index >= capacity ? next_index - capacity : next_index)
+          : next_index % capacity;
     }
   }
   return ret;

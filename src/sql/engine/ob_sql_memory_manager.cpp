@@ -272,9 +272,11 @@ int ObSqlMemoryManager::ObSqlWorkAreaCalcInfo::calculate_global_bound_size(
   int64_t error_sim = std::abs(OB_E(EventTable::EN_SQL_MEMORY_MRG_OPTION) 0);
   int64_t max_wa_size = wa_max_memory_size;
   // int64_t max_wa_size = wa_max_memory_size;
-  // Historical maximum proportion baseline was 6.25%.
-  // Here changed to set according to 8 concurrent requests
-  int64_t max_bound_size = (0 == error_sim) ? (max_wa_size >> 3) : error_sim;
+  // Reserve room for at least two operators, and share the managed pool
+  // across all registered workareas as concurrency grows.  The interval
+  // calculation below still reduces grants under memory pressure.
+  const int64_t sharing_slots = max(static_cast<int64_t>(2), profile_cnt);
+  int64_t max_bound_size = (0 == error_sim) ? (max_wa_size / sharing_slots) : error_sim;
   profile_cnt_ = profile_cnt;
   int64_t avg_bound_size = (0 == profile_cnt_) ? max_bound_size : max_wa_size / profile_cnt_;
   int64_t best_interval_idx = -1;

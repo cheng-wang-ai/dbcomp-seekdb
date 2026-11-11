@@ -106,6 +106,14 @@ int ObFTParser::serialize_to_str(char *buf, const int64_t buf_len)
     ret = OB_INVALID_ARGUMENT;
   } else if (OB_UNLIKELY(!is_valid())) {
     ret = OB_NOT_SUPPORTED;
+  } else if (BUILTIN_VERSION == parser_version_
+             && 1 == BUILTIN_VERSION
+             && parser_name_.len() + 3 <= buf_len) {
+    const int64_t name_len = parser_name_.len();
+    MEMCPY(buf, parser_name_.str(), name_len);
+    buf[name_len] = '.';
+    buf[name_len + 1] = '1';
+    buf[name_len + 2] = '\0';
   } else if (OB_FAIL(common::databuff_printf(buf, buf_len, pos, "%.*s.%ld", parser_name_.len(), parser_name_.str(),
           parser_version_))) {
   }
