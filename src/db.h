@@ -5,6 +5,7 @@
 #include <exception>
 #include <list>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -67,6 +68,19 @@ public:
 
     ExecResult execute(const std::string &sql, const std::string &search_mode);
 
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    // Compiled only into the test-only counter harness.  The production
+    // binary has no accessors and no counter state.
+    size_t test_row_cache_bytes() const { return row_cache_bytes_; }
+    size_t test_row_cache_limit() const { return row_cache_dynamic_limit(); }
+    size_t test_compact_bytes() const { return compact_cache_.bytes; }
+    bool test_compact_valid() const { return compact_cache_.valid; }
+    size_t test_compact_scalars() const { return compact_cache_.scalars.size(); }
+    size_t test_compact_equality() const { return compact_cache_.equality.size(); }
+    size_t test_wal_buffer_capacity() const { return wal_buffer_capacity_; }
+    size_t test_wal_buffer_size() const { return wal_buffer_size_; }
+#endif
+
 private:
     struct IndexDef {
         std::string name;
@@ -109,6 +123,29 @@ private:
         std::vector<std::string> texts;
     };
 
+    // A flat scalar equality dictionary.  Buckets store group+1 (zero means
+    // empty); postings are row indices grouped by dictionary key.  The keys,
+    // buckets, offsets, postings and capacities are all charged to the
+    // compact budget by the builder.  Lookup is expected O(1) even when the
+    // value is absent.
+    struct CompactEqualityIndex {
+        uint32_t column = 0;
+        ColumnType type = ColumnType::BigInt;
+        std::vector<int64_t> integer_keys;
+        // VARCHAR dictionary groups store representative row indices in the
+        // authoritative raw scalar array, not duplicated key strings.
+        std::vector<uint32_t> text_key_rows;
+        std::vector<uint32_t> buckets;
+        std::vector<uint32_t> group_offsets;
+        std::vector<uint32_t> postings;
+
+        bool lookup_int(int64_t value, uint32_t &group) const;
+        bool lookup_text(const std::string &value,
+                         const CompactScalarColumn &scalar,
+                         uint32_t &group) const;
+        size_t group_size(uint32_t group) const;
+    };
+
     struct CompactCache {
         bool valid = false;
         uint32_t table_id = 0;
@@ -118,13 +155,16 @@ private:
         std::vector<uint64_t> offsets;
         std::vector<float> vectors;
         std::vector<CompactScalarColumn> scalars;
+        std::vector<CompactEqualityIndex> equality;
         size_t bytes = 0;
     };
 
     static constexpr size_t kRowCacheLimitBytes = 32U * 1024U * 1024U;
+    static constexpr size_t kRowCacheCompactLimitBytes = 2U * 1024U * 1024U;
     static constexpr size_t kCompactCacheLimitBytes = 16U * 1024U * 1024U;
     static constexpr size_t kRowCacheMaxEntryBytes = 1U * 1024U * 1024U;
     static constexpr size_t kCompactNegativeShapeMax = 4096U;
+    static constexpr size_t kWalBatchLimitBytes = 1U * 1024U * 1024U;
     mutable std::list<uint64_t> row_cache_lru_;
     mutable std::unordered_map<uint64_t, RowCacheEntry> row_cache_;
     mutable size_t row_cache_bytes_ = 0;
@@ -161,6 +201,22 @@ private:
     bool tx_active_ = false;
     bool poisoned_ = false;
     std::unordered_map<uint32_t, std::map<int64_t, Change>> tx_changes_;
+
+    // A transaction is assembled in a bounded contiguous buffer.  Records
+    // larger than the buffer are streamed in place; end_offset_ and
+    // next_txid_ stay unpublished until the commit marker is durable.
+    bool wal_active_ = false;
+    uint64_t wal_txid_ = 0;
+    uint64_t wal_start_offset_ = 0;
+    uint64_t wal_cursor_ = 0;
+    uint64_t wal_buffer_offset_ = 0;
+    uint64_t wal_item_count_ = 0;
+    // Fixed-capacity, uninitialized byte storage.  The capacity is chosen and
+    // allocated once before wal_active_ is published; record appends never
+    // grow the allocation.  A record larger than the cap streams directly.
+    std::unique_ptr<char[]> wal_buffer_;
+    size_t wal_buffer_capacity_ = 0;
+    size_t wal_buffer_size_ = 0;
 
     void recover();
     void load_metadata_and_rows(uint64_t valid_end,
@@ -282,8 +338,20 @@ private:
     IndexDef decode_index(const std::string &payload, uint32_t *table_id) const;
     std::string encode_put(const Table &table, const Row &row) const;
     std::string encode_delete(uint32_t table_id, int64_t key) const;
+    size_t encoded_put_payload_size(const Table &table, const Row &row) const;
 
     uint64_t append_transaction(std::vector<LogItem> &items);
+    void wal_begin(size_t reserve_hint);
+    void wal_flush();
+    uint64_t wal_append_record(uint32_t type, const std::string &payload);
+    uint64_t wal_append_record_impl(uint32_t type,
+                                    const std::string &payload,
+                                    bool count_item);
+    void wal_append_commit();
+    void wal_finish();
+    bool wal_abort() noexcept;
+    void fail_stop_after_durable() noexcept;
+    void apply_staged_put(Table &table, int64_t key, uint64_t offset);
     void truncate_tail(uint64_t offset);
 
     ExecResult execute_create_table(const CreateTableStmt &stmt);
@@ -341,6 +409,12 @@ private:
     bool compact_filter_match(const Table &table, const CompactCache &cache,
                               const ResolvedCondition &condition,
                               size_t row) const;
+    const CompactEqualityIndex *compact_equality(uint32_t column) const;
+    bool build_equality_index(const CompactScalarColumn &scalar, size_t count,
+                              CompactEqualityIndex &index, size_t max_bytes,
+                              size_t &bytes) const;
+    bool build_equality_indexes(CompactCache &cache, size_t max_bytes,
+                                size_t &bytes) const;
     bool compact_build(const Table &table, uint32_t vector_column,
                        const std::vector<uint32_t> &scalar_columns);
     bool compact_extend(const Table &table,
@@ -366,6 +440,8 @@ private:
     void commit_row_changes(Table &table,
                             const std::map<int64_t, Change> &changes,
                             size_t table_index);
+    void install_overlay_changes(uint32_t table_id,
+                                 std::map<int64_t, Change> &changes);
     void apply_row_put(Table &table, int64_t key, uint64_t offset);
     void apply_row_delete(Table &table, int64_t key);
     void compact_refs(Table &table);

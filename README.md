@@ -111,7 +111,7 @@ types  := table | vector-index | row-put | row-delete | commit
   marker, are truncated to the end of the last commit.  Truncation is
   idempotent, so killing recovery and restarting cannot expose a partial
   transaction or remove an earlier committed prefix.
-- After writing the commit marker, the process calls `fsync` on the log file
+- After writing the commit marker, the process calls `fdatasync` on the log file
   (and fsyncs the data directory when the file is created or truncated) before
   it applies the changes in memory and sends the success response.  Thus a
   response implies durability; an interrupted commit without a response may
@@ -178,10 +178,10 @@ only the scalar predicate columns currently needed by the query (plus any
 already-cached predicate columns retained for reuse).  Unused VARCHAR columns,
 including long payloads, consume no compact space unless a predicate actually
 requires them; eligibility is decided by actual string capacities and the
-shared budget, not by a fixed declared-length cutoff.  The compact cache and
-the existing row LRU share a 32 MiB total: compact can use at most 16 MiB and
-the row LRU is limited to the other 16 MiB while a compact view exists; the
-full 32 MiB row LRU is restored when no compact view exists.  New predicate
+shared budget, not by a fixed declared-length cutoff. Compact can use at most
+16 MiB; Stage1 limits the coexisting row LRU to 2 MiB while a compact view
+exists or is building. The full 32 MiB row LRU is restored when no compact
+view exists. New predicate
 columns extend the compact scalar set in place.  Extension reserves the full
 destination scalar-metadata capacity and accounts the actual destination
 capacity growth before installing any column; a no-throw move static assertion
@@ -475,6 +475,95 @@ exact executable passed the independent 368-request reference model, including
 300 random operations, 52 expected errors and two SIGKILLs. The actual outputs
 and DSH review/validation are in `agent/VALIDATION_COMPACT_V5.json`.
 
+### Stage1 bounded implementation (bounded correctness evidence)
+
+Stage1 is based on the immutable v5 sources in
+`.validation/kernel-next-baseline-v5` (commit
+`57cc16bd7d833d93ce295de8b8b25cb4409394d1`), not on the cancelled
+v6/v7/v8 screen experiments. The nine `src/*.cpp`/`src/*.h` files were
+restored from that snapshot and only `db.cpp`, `db.h`, `util.cpp` and
+`util.h` were changed for Stage1. The Makefile's exact FP flags, the
+Dockerfile, frozen inputs and materials were not edited; the four
+screen-only test files were removed after byte-identical verification
+against the v8 archive.
+
+The four Stage1 parts are implemented:
+
+- INSERT/WAL batching: one reserved `Row` vector is sorted by primary key
+  and all type/width/duplicate/visibility errors are raised before state
+  changes; autocommit streams records from the sorted rows; explicit
+  transactions build statement-local overlay nodes and install them with
+  no-throw moves/node transfers. Commits use a bounded contiguous WAL
+  buffer and `fdatasync`; txid/count/offset overflow is checked before
+  writing; failed appends truncate and `fsync` the tail; an unconfirmed
+  cleanup poisons the handle.
+- Memory coexistence: an active or building compact view caps the
+  full-row LRU at 2 MiB, trimmed before build and at publication/extension.
+  Compact accounting remains capped at 16 MiB. Pure row-cache eviction
+  does not free the compact view used by winner projection.
+- Scalar equality postings: cached BIGINT/VARCHAR predicate columns get a
+  budgeted flat dictionary (power-of-two open addressing) and uint32
+  posting lists. AND queries start from the shortest available EQ bucket,
+  recheck every remaining predicate before distance/heap admission, and
+  keep the exact double distance and signed-PK tie order. Sidecars follow
+  compact-cache lifecycle invalidation.
+- Vector parser: dimension-hinted capacity, a normal-finite
+  `from_chars<double>` fast path, and a `strtod` compatibility fallback for
+  signed zero, subnormals, overflow and plus-sign forms. Aliased
+  `L2_DISTANCE` labels are preserved and unaliased labels retain the v5
+  spelling.
+
+Executed local checks in this revision:
+
+- dynamic: Stage1 18/18, legacy 19/19, cache 5/5, TopK 3/3, compact 9/9;
+- static: handshake 1/1, public cases 20/20;
+- focused ASAN/UBSAN: Stage1 non-shim 14/14, compact 8/8 (fault case
+  skipped), TopK 3/3;
+- parser differential against the immutable v5 exact binary: 1,937
+  generated fuzz cases, 1,326 accepted, 0 accept/error/row mismatches, plus
+  exact binary32-midpoint (both signs), normal/subnormal/overflow, signed
+  zero, plus-exponent and malformed cases compared by final float32 bits;
+- logical I/O shim: one 100-row statement used 1 `pwrite` and 1
+  `fdatasync`; 100 statements of 100 rows used 100 and 100. A disposable
+  dynamic build of the exact v5 source used 101 and 10,100 `pwrite` calls
+  with 0 `fdatasync` calls for the same two shapes;
+- WAL test-only capacity evidence: a ten-statement small-batch run used
+  at most 4,429 bytes; an explicit transaction crossing the 1 MiB buffer
+  and a single 1.5 MiB record both used exactly 1,048,576 bytes, with no
+  string growth or concatenated transaction payload.
+- test-only allocation evidence: a near-cap equality build admitted a
+  40,000-byte order array but rejected the 251,268-byte complete sidecar
+  against 56,376 remaining bytes; a 500-scalar compact view near the
+  16 MiB cap rejected extension when predicted old+new peak was
+  16,857,760 > 16,777,216 and preserved the old valid view. Both queries
+  returned v5-exact results after fallback.
+
+The two supervisor allocation findings were repaired in this revision:
+the WAL uses one fixed `new char[]` allocation (uninitialized, <=1 MiB)
+published before active, with checked `memcpy`/flush and direct streaming
+for oversized records; equality construction preflights order/groups,
+uses representative UTF-8 row keys and moves order into postings, and
+extension budgets the full old+new destination buffers plus scalar and
+equality temporary metadata through the VARCHAR fill, sidecar build and
+destination reserves. The independent source review of the current
+sources reported no remaining Major/Blocker in these reviewed slices.
+The supervisor also verified the actual Docker builder's nine sources and
+runtime ELF, actual-image handshake/public 20 cases, independent 368 requests
+(300 generated operations, 52 expected errors, two SIGKILLs), 167 parser
+bit-compatibility cases against the v5 Docker ELF, and 14 non-shim focused
+checks. Counter-helper checks use the separately source-bound native helper.
+
+Two predeclared 1,000-query v5 A/B/A comparisons were retained. The exact-mode
+timing was UNUSABLE (6.557% A/A drift). The ann-mode timing was valid (0.0724%
+drift); ann still computes exact results in Stage1. Candidate query total was
+1.72088 s versus 1.86238/1.86373 s, and load was 0.77735 s versus
+0.90389/0.89125 s. All 1,000 outputs and five independent TopK truths matched.
+Actual database cgroup memory peaks were approximately unchanged and measured
+physical I/O was identical in this warm comparison. A separate exact-mode
+first-baseline cold-code read is not a candidate I/O saving. These are local
+diagnostics, not official E or rank. See `agent/VALIDATION_STAGE1.json`.
+ANN Stage2 remains unimplemented in this version.
+
 ## Source layout
 
 | Path | Purpose |
@@ -488,8 +577,11 @@ and DSH review/validation are in `agent/VALIDATION_COMPACT_V5.json`.
 | `tests/cache_tests.py` | targeted cache visibility/eviction/SIGKILL regressions |
 | `tests/topk_v3_tests.py` | exact-TopK ties/fallbacks/overlay/eviction regressions |
 | `tests/compact_v4_tests.py` | compact cache predicates/extension/writes/wide-row/fallback/poison regressions |
+| `tests/stage1_tests.py` | Stage1 batching/transaction, fault, posting, cache-cap, parser and alias regressions |
+| `tests/stage1_counter_helper.cpp` | test-only compiled counter harness for posting/candidate and cache-budget checks |
+| `tests/stage1_io_shim.c` | test-only LD_PRELOAD logical `pwrite`/`fdatasync` counter |
 | `tests/benchmark_vector.py` | local paired A1/B/A2 TopK timing harness (stdlib only) |
-| `tests/fault_inject.c` | test-only LD_PRELOAD fault shim for WAL cleanup |
+| `tests/fault_inject.c` | test-only LD_PRELOAD `fsync`/`fdatasync`/`ftruncate`/`pwrite` WAL fault shim |
 | `Makefile`, `Dockerfile` | local build and container build |
 
 ## Known limitations
@@ -501,18 +593,21 @@ and DSH review/validation are in `agent/VALIDATION_COMPACT_V5.json`.
 - The log is append-only and is not compacted.  Repeated rewrites grow disk
   usage; recovery time is proportional to the committed log length.  The
   primary-key/offset directory is compact but lives in memory.
-- The 32 MiB cache budget is per process, starts cold and is not persisted.
-  When a compact scan view exists it is split as at most 16 MiB compact plus
-  16 MiB full-row LRU; otherwise the full-row LRU may use all 32 MiB.  One
-  local A1/B/A2 run measured a ~79% lower query total for cache-v2, with
-  process-only `VmHWM` rising from 5,704 KiB to 13,416 KiB.  This is a single
-  local timing diagnostic for cache-v2, not a compact-v4 or official
-  performance result, and it does not establish hidden-case behavior or a
-  formal E/rank/score.
-- A fresh ASAN/UBSAN run covered the atomic compact-v4 suite (8/8; the
-  LD_PRELOAD fault case is skipped for sanitizer binaries) and TopK-v3 (3/3).
-  It did not cover every legacy suite. No compact-v4 benchmark, cgroup
-  accounting or formal v4 evaluation exists in this commit.
+- The process cache budget is 32 MiB. When a compact scan view exists or is
+  building, compact accounting is capped at 16 MiB and the coexisting
+  full-row LRU is capped at 2 MiB; otherwise the full-row LRU may use all
+  32 MiB. One local A1/B/A2 run of the older cache-v2 candidate measured a
+  ~79% lower query total, with process-only `VmHWM` rising from 5,704 KiB to
+  13,416 KiB. That is a single local timing diagnostic for cache-v2, not a
+  Stage1, compact-v4 or official performance result.
+- ASAN/UBSAN covered Stage1 non-shim 14/14, compact 8/8 (the LD_PRELOAD
+  poison case is skipped) and TopK 3/3. It did not cover every legacy suite.
+- Supervisor source review reports the WAL fixed-capacity slice and the
+  reported compact/equality construction allocation findings addressed on
+  the pinned GNU target. This is source and bounded native correctness
+  evidence only. Supervisor actual-image/ELF validation and the declared
+  Stage1 timing/resource results are recorded above. ANN Stage2 remains
+  UNRUN; this candidate has no official submission or score.
 - Official feedback for the earlier cache submission record `47249749` reports
   MySQL admission PASS and E `1249.927979` versus baseline `789.297906`.
   The TopK-v3 record `47249789` also passed admission with E `1447.336424`.

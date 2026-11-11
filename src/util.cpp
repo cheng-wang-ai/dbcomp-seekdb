@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -73,12 +74,69 @@ bool validate_number_token(std::string_view token) {
     return i == token.size();
 }
 
+bool is_nonfinite_vector_token(std::string_view token) {
+    return iequals(token, "nan") || iequals(token, "+nan") ||
+           iequals(token, "-nan") || iequals(token, "inf") ||
+           iequals(token, "+inf") || iequals(token, "-inf") ||
+           iequals(token, "infinity") || iequals(token, "+infinity") ||
+           iequals(token, "-infinity");
+}
+
+enum class CompatibleDoubleResult { Ok, Invalid, OutOfRange };
+
+// The v5 grammar converts a decimal token to double first and only then to
+// float32.  The fast path also targets a double (never strtof), and it is used
+// only for finite normal doubles without a plus sign.  Zero, subnormal and
+// out-of-range results fall back to strtod so the historical ERANGE/underflow
+// rejection and signed-zero behavior are preserved exactly.
+CompatibleDoubleResult parse_compatible_double(std::string_view token,
+                                               double &value) {
+    const std::lconv *locale = std::localeconv();
+    const bool dot_decimal =
+        locale == nullptr || locale->decimal_point == nullptr ||
+        std::string_view(locale->decimal_point) == ".";
+    if (dot_decimal && !token.empty() &&
+        (token[0] == '-' || (token[0] >= '0' && token[0] <= '9')) &&
+        token.find('+') == std::string_view::npos) {
+        double parsed = 0.0;
+        const auto result =
+            std::from_chars(token.data(), token.data() + token.size(), parsed,
+                            std::chars_format::general);
+        if (result.ec == std::errc() &&
+            result.ptr == token.data() + token.size() &&
+            std::isfinite(parsed) && parsed != 0.0 &&
+            std::fabs(parsed) >= std::numeric_limits<double>::min()) {
+            value = parsed;
+            return CompatibleDoubleResult::Ok;
+        }
+    }
+    std::string copy(token);
+    errno = 0;
+    char *end_ptr = nullptr;
+    const double parsed = std::strtod(copy.c_str(), &end_ptr);
+    if (end_ptr == nullptr ||
+        static_cast<size_t>(end_ptr - copy.c_str()) != copy.size()) {
+        return CompatibleDoubleResult::Invalid;
+    }
+    value = parsed;
+    if (errno == ERANGE || !std::isfinite(parsed)) {
+        return CompatibleDoubleResult::OutOfRange;
+    }
+    return CompatibleDoubleResult::Ok;
+}
+
 }  // namespace
 
 bool parse_vector_literal(std::string_view text, std::vector<float> &out,
-                          std::string &error) {
+                          std::string &error, size_t dimension_hint) {
     out.clear();
     error.clear();
+    // A component needs at least one non-delimiter character, so this bound
+    // cannot reserve more slots than the textual vector can possibly hold.
+    const size_t possible_components = text.size() / 2 + 1;
+    const size_t reserve_hint =
+        std::min(dimension_hint, possible_components);
+    if (reserve_hint > 0) out.reserve(reserve_hint);
     size_t i = 0;
     auto skip_ws = [&]() {
         while (i < text.size() &&
@@ -111,11 +169,7 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
             error = "empty vector component";
             return false;
         }
-        std::string lowered = lower_ascii(token);
-        if (lowered == "nan" || lowered == "+nan" || lowered == "-nan" ||
-            lowered == "inf" || lowered == "+inf" || lowered == "-inf" ||
-            lowered == "infinity" || lowered == "+infinity" ||
-            lowered == "-infinity") {
+        if (is_nonfinite_vector_token(token)) {
             error = "non-finite vector component";
             return false;
         }
@@ -123,20 +177,16 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
             error = "invalid vector component";
             return false;
         }
-        std::string copy(token);
-        errno = 0;
-        char *end_ptr = nullptr;
-        double value = std::strtod(copy.c_str(), &end_ptr);
-        if (end_ptr == nullptr ||
-            static_cast<size_t>(end_ptr - copy.c_str()) != copy.size()) {
+        double value = 0.0;
+        const CompatibleDoubleResult parsed =
+            parse_compatible_double(token, value);
+        if (parsed == CompatibleDoubleResult::Invalid) {
             error = "invalid vector component";
             return false;
         }
-        if (errno == ERANGE || !std::isfinite(value)) {
-            error = "vector component out of float32 range";
-            return false;
-        }
-        if (std::fabs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
+        if (parsed == CompatibleDoubleResult::OutOfRange ||
+            std::fabs(value) >
+                static_cast<double>(std::numeric_limits<float>::max())) {
             error = "vector component out of float32 range";
             return false;
         }

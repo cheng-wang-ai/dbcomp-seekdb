@@ -24,9 +24,10 @@ bool iequals(std::string_view a, std::string_view b);
 
 // Parse a vector literal such as "[1.0, -2e3]".  The parser is deliberately
 // strict: NaN, Infinity, JSON-invalid numbers and float32 overflow are
-// rejected.  Dimension checking is left to the caller.
+// rejected.  The optional dimension hint only reserves bounded capacity and
+// never skips validation.  Dimension checking is left to the caller.
 bool parse_vector_literal(std::string_view text, std::vector<float> &out,
-                          std::string &error);
+                          std::string &error, size_t dimension_hint = 0);
 
 bool utf8_validate(std::string_view text);
 bool utf8_decode(std::string_view text, std::vector<char32_t> &out);

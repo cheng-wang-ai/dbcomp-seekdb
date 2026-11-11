@@ -1,0 +1,1355 @@
+{
+  "scope": "v5-based Stage1; actual target/source-bound local validation; no formal score",
+  "createdAt": "2026-11-11T12:34:57.251327+00:00",
+  "source_sha256": {
+    "src/db.cpp": "22e5b1b9fc202ebe53bee3002f8087cec6c5426bb9331308e329b7890d436518",
+    "src/db.h": "51eac08efa46752ba50a91aadb68d73270dcc49babeb924d32cbb1e127c3f2e0",
+    "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+    "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+    "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+    "src/util.cpp": "0567c76e825aae14512cc803a05752a2b86b8f9b2115907eac566209b3191da9",
+    "src/util.h": "b6cc4e7d054c088af8883d92d770a6aefbfe3ff0057a6e9b43e1d669318db7ae"
+  },
+  "runtimeImageId": "sha256:bfc3273994c28cfee816645f10944053f82ffb2741926836ff57010c3972d797",
+  "binary_sha256": "dc2dc2b1dd7ee432d650dc2664c04f86ad2ea9f4e9e624467fdfe1f6a3388a51",
+  "dsh19": {
+    "run": 19,
+    "execSessionId": 93772,
+    "session": "session-ad9bdf48-53ea-4850-ba95-c8fe2c164b25",
+    "exitCode": 0,
+    "finalReason": "completed",
+    "observedAt": "2026-11-11T12:25:30.112302+00:00",
+    "evidence": "actual unified exec write_stdin completion plus DSH final event",
+    "logSHA256": "697826416411e6153e7ff3823cb6f63fc7b22aac0bce65a525fe36d1a38f5639"
+  },
+  "dshNativeEvidence": ".validation/STAGE1_BUDGET_FIX_VALIDATION.json",
+  "nativeTestCounts": {
+    "dynamic_stage1": {
+      "passed": 18,
+      "total": 18,
+      "status": "PASS"
+    },
+    "legacy19": {
+      "passed": 19,
+      "total": 19,
+      "status": "PASS"
+    },
+    "cache5": {
+      "passed": 5,
+      "total": 5,
+      "status": "PASS"
+    },
+    "topk3": {
+      "passed": 3,
+      "total": 3,
+      "status": "PASS"
+    },
+    "compact9": {
+      "passed": 9,
+      "total": 9,
+      "status": "PASS"
+    },
+    "static_handshake": {
+      "passed": 1,
+      "total": 1,
+      "status": "PASS"
+    },
+    "static_public20": {
+      "passed": 20,
+      "total": 20,
+      "status": "PASS"
+    },
+    "asan_stage1_nonshim": {
+      "passed": 14,
+      "total": 14,
+      "status": "PASS"
+    },
+    "asan_compact": {
+      "passed": 8,
+      "total": 8,
+      "status": "PASS"
+    },
+    "asan_topk3": {
+      "passed": 3,
+      "total": 3,
+      "status": "PASS"
+    },
+    "parser_fuzz": {
+      "cases": 1937,
+      "accepted": 1326,
+      "mismatches": 0
+    }
+  },
+  "nativeCommands": [
+    {
+      "phase": "gate-precheck",
+      "command": "python3 .validation/check_stage1_gate.py",
+      "exit": 0,
+      "note": "fresh precheck before every heavy build/DB test; exact phase v5-stage1-budget-fix-bounded, allowBuildOrDatabase=true, allowBenchmark=false"
+    },
+    {
+      "phase": "build-dynamic",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 ionice -c3 make -j1 BUILD_DIR=.validation/stage1-budgetfix-dynamic",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-dynamic-build5.log"
+    },
+    {
+      "phase": "build-helper",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 ionice -c3 g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -ffp-contract=off -fno-fast-math -fexcess-precision=standard -DMVDB_STAGE1_TEST_COUNTERS -Isrc -o .validation/stage1-budgetfix-counter/stage1_counter_helper src/db.cpp src/json.cpp src/sql.cpp src/util.cpp tests/stage1_counter_helper.cpp",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-counter-build5.log"
+    },
+    {
+      "phase": "build-static",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 ionice -c3 make -j1 BUILD_DIR=.validation/stage1-budgetfix-static STATIC=1",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-static-build.log"
+    },
+    {
+      "phase": "build-asan",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 ionice -c3 make -j1 BUILD_DIR=.validation/stage1-budgetfix-asan CXXFLAGS='-std=c++17 -O1 -g -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer' LDFLAGS='-fsanitize=address,undefined'",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-asan-build.log"
+    },
+    {
+      "phase": "dynamic-stage1",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 tests/stage1_tests.py --binary .validation/stage1-budgetfix-dynamic/minivectordb --work-dir .validation/stage1-budgetfix-stage1-full-1 --counter-helper .validation/stage1-budgetfix-counter/stage1_counter_helper --v5-reference .validation/kernel-next-baseline-v5/minivectordb-docker-v5",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-stage1-full-1.log",
+      "result": ".validation/stage1-budgetfix-stage1-full-1/summary.json"
+    },
+    {
+      "phase": "dynamic-legacy19",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 tests/run_tests.py --binary .validation/stage1-budgetfix-dynamic/minivectordb --work-dir .validation/stage1-budgetfix-legacy19-1",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-legacy19-1.log"
+    },
+    {
+      "phase": "dynamic-cache5",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 tests/cache_tests.py --binary .validation/stage1-budgetfix-dynamic/minivectordb --work-dir .validation/stage1-budgetfix-cache5-1 --include-slow",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-cache5-1.log"
+    },
+    {
+      "phase": "dynamic-topk3",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 tests/topk_v3_tests.py --binary .validation/stage1-budgetfix-dynamic/minivectordb --work-dir .validation/stage1-budgetfix-topk3-1 --include-slow",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-topk3-1.log"
+    },
+    {
+      "phase": "dynamic-compact9",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 tests/compact_v4_tests.py --binary .validation/stage1-budgetfix-dynamic/minivectordb --work-dir .validation/stage1-budgetfix-compact9-1 --include-slow",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-compact9-1.log"
+    },
+    {
+      "phase": "static-handshake-public20",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 protocol_check/run.py --command '[\".validation/stage1-budgetfix-static/minivectordb\",\"--data-dir\",\"{data_dir}\"]' --handshake-only --output .validation/stage1-budgetfix-static-handshake; nice -n 19 python3 protocol_check/run.py --command '[\".validation/stage1-budgetfix-static/minivectordb\",\"--data-dir\",\"{data_dir}\"]' --output .validation/stage1-budgetfix-static-public20",
+      "exit": 0,
+      "log": [
+        ".validation/stage1-budgetfix-static-handshake.log",
+        ".validation/stage1-budgetfix-static-public20.log"
+      ],
+      "result": [
+        ".validation/stage1-budgetfix-static-handshake/result.json",
+        ".validation/stage1-budgetfix-static-public20/result.json"
+      ]
+    },
+    {
+      "phase": "asan-stage1-nonshim",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; ASAN_OPTIONS='detect_leaks=1:quarantine_size_mb=16:halt_on_error=1:abort_on_error=1' UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1' nice -n 19 python3 tests/stage1_tests.py --binary .validation/stage1-budgetfix-asan/minivectordb --work-dir .validation/stage1-budgetfix-asan-stage1-1 --counter-helper .validation/stage1-budgetfix-counter/stage1_counter_helper --v5-reference .validation/kernel-next-baseline-v5/minivectordb-docker-v5 --skip-shims",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-asan-stage1-1.log"
+    },
+    {
+      "phase": "asan-compact",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; ASAN_OPTIONS='detect_leaks=1:quarantine_size_mb=16:halt_on_error=1:abort_on_error=1' UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1' nice -n 19 python3 tests/compact_v4_tests.py --binary .validation/stage1-budgetfix-asan/minivectordb --work-dir .validation/stage1-budgetfix-asan-compact-1 --include-slow",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-asan-compact-1.log"
+    },
+    {
+      "phase": "asan-topk",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; ASAN_OPTIONS='detect_leaks=1:quarantine_size_mb=16:halt_on_error=1:abort_on_error=1' UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1' nice -n 19 python3 tests/topk_v3_tests.py --binary .validation/stage1-budgetfix-asan/minivectordb --work-dir .validation/stage1-budgetfix-asan-topk-1 --include-slow",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-asan-topk-1.log"
+    },
+    {
+      "phase": "wal-small-evidence",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 .validation/stage1-budgetfix-counter/stage1_counter_helper .validation/stage1-budgetfix-evidence/wal-small/db < .validation/stage1-budgetfix-evidence/wal-small/input.sql",
+      "exit": 0,
+      "artifact": ".validation/stage1-budgetfix-evidence/wal-small/output.txt"
+    },
+    {
+      "phase": "wal-crossing-evidence",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 .validation/stage1-budgetfix-counter/stage1_counter_helper .validation/stage1-budgetfix-evidence/wal-crossing/db < .validation/stage1-budgetfix-evidence/wal-crossing/input.sql",
+      "exit": 0,
+      "artifact": ".validation/stage1-budgetfix-evidence/wal-crossing/output.txt"
+    },
+    {
+      "phase": "wal-large-evidence",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 .validation/stage1-budgetfix-counter/stage1_counter_helper .validation/stage1-budgetfix-evidence/wal-large/db < .validation/stage1-budgetfix-evidence/wal-large/input.sql",
+      "exit": 0,
+      "artifact": ".validation/stage1-budgetfix-evidence/wal-large/output.txt"
+    },
+    {
+      "phase": "parser-exact-bits",
+      "command": "set -euo pipefail; python3 .validation/check_stage1_gate.py; nice -n 19 python3 tests/stage1_tests.py --binary .validation/stage1-budgetfix-dynamic/minivectordb --work-dir .validation/stage1-budgetfix-parser-test-3 --counter-helper .validation/stage1-budgetfix-counter/stage1_counter_helper --v5-reference .validation/kernel-next-baseline-v5/minivectordb-docker-v5 --filter test_parser_bit_compatibility_vs_v5",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-parser-test-3.log"
+    },
+    {
+      "phase": "near-budget-evidence",
+      "command": "python3 .validation/stage1-budgetfix-evidence/near_budget_evidence.py",
+      "exit": 0,
+      "artifact": ".validation/stage1-budgetfix-evidence/near-budget-summary.txt"
+    },
+    {
+      "phase": "io-proof",
+      "command": "python3 .validation/stage1-budgetfix-evidence/io_probe.py",
+      "exit": 0,
+      "artifact": ".validation/stage1-budgetfix-evidence/io-counts.json"
+    },
+    {
+      "phase": "parser-fuzz",
+      "command": "python3 .validation/stage1-budgetfix-evidence/parser_fuzz.py",
+      "exit": 0,
+      "artifact": ".validation/stage1-budgetfix-evidence/parser-fuzz.txt"
+    },
+    {
+      "phase": "parser-exact-bits",
+      "command": "python3 tests/stage1_tests.py --filter test_parser_bit_compatibility_vs_v5 ... (included in full Stage1)",
+      "exit": 0,
+      "log": ".validation/stage1-budgetfix-parser-test-3.log"
+    }
+  ],
+  "nativeErrorsAndRetests": [
+    {
+      "issue": "WAL capacity test initially raised KeyError('walcap_max')",
+      "cause": "test-only counter helper final CANDIDATES line omitted the newly added capacity fields",
+      "fix": "added fields to the helper final line and rebuilt helper; reran test PASS",
+      "logs": [
+        ".validation/stage1-budgetfix-waltest-1.log",
+        ".validation/stage1-budgetfix-waltest-2.log"
+      ]
+    },
+    {
+      "issue": "exact parser corpus initially raised ValueError for non-power-of-two perturbation denominator",
+      "cause": "test used 10^-20 perturbation",
+      "fix": "switched to exact binary perturbation 2^-50; reran PASS",
+      "logs": [
+        ".validation/stage1-budgetfix-parser-test-1.log",
+        ".validation/stage1-budgetfix-parser-test-3.log"
+      ]
+    },
+    {
+      "issue": "parser bit extraction initially treated the VECTOR(1) response as a scalar",
+      "cause": "test extracted row[1] instead of row[1][0]",
+      "fix": "fixed test extraction; reran PASS",
+      "logs": [
+        ".validation/stage1-budgetfix-parser-test-2.log",
+        ".validation/stage1-budgetfix-parser-test-3.log"
+      ]
+    },
+    {
+      "issue": "near-cap extension parameter exploration at D=65500/65490/65020/64970",
+      "cause": "test fixture tuning, not product failures",
+      "fix": "preserved failed experiment outputs under .validation/stage1-budgetfix-near-ext-exp1..5; final regression uses exp5-equivalent fixture (D=64970, 500 scalars)",
+      "logs": [
+        ".validation/stage1-budgetfix-near-ext-exp1/output.txt",
+        ".validation/stage1-budgetfix-near-ext-exp2/output.txt",
+        ".validation/stage1-budgetfix-near-ext-exp3/output.txt",
+        ".validation/stage1-budgetfix-near-ext-exp4/output.txt",
+        ".validation/stage1-budgetfix-near-ext-exp5/output.txt"
+      ]
+    },
+    {
+      "issue": "eq near-budget exploration at D=382 same-category and D=383",
+      "cause": "first used one repeated category; second left too little room for order",
+      "fix": "unique 32-byte categories at D=382 produced the intended order-fits/sidecar-does-not rejection; preserved exploration outputs",
+      "logs": [
+        ".validation/stage1-budgetfix-near-eq-exp1/output.txt",
+        ".validation/stage1-budgetfix-near-eq-exp2/output.txt",
+        ".validation/stage1-budgetfix-near-eq-exp3/output.txt"
+      ]
+    }
+  ],
+  "capacityEvidence": {
+    "wal_fixed_capacity": {
+      "small_multi_batch_max_bytes": 4429,
+      "buffer_crossing_max_bytes": 1048576,
+      "large_single_record_max_bytes": 1048576,
+      "limit_bytes": 1048576,
+      "note": "requested/usable fixed byte-array capacities; new char[] is not zero-initialized; no whole-transaction concatenation"
+    },
+    "equality_preflight_reject": {
+      "rejects": 1,
+      "order_requested": 40000,
+      "remaining_budget": 56376,
+      "predicted_complete_sidecar": 251268,
+      "compact_valid_after_failure": 0,
+      "fallback_result": "exact v5 output verified by Stage1 test"
+    },
+    "extension_peak_reject": {
+      "old_view_scalars": 500,
+      "old_view_valid": 1,
+      "compact_bytes": 16762336,
+      "predicted_old_plus_full_new_peak": 16857760,
+      "budget": 16777216,
+      "rejects": 1,
+      "fallback_result": "old view preserved; both queries returned exact v5 output in Stage1 test"
+    },
+    "cache": {
+      "row_cache_compact_limit_bytes": 2097152,
+      "compact_limit_bytes": 16777216,
+      "note": "Stage1 cache coexistence test passed; no memory.peak measurement by DSH"
+    },
+    "logical_io": {
+      "new_one_100row_statement": {
+        "pwrite": 1,
+        "fdatasync": 1,
+        "fsync": 2
+      },
+      "new_100_statements_of_100_rows": {
+        "pwrite": 100,
+        "fdatasync": 100,
+        "fsync": 2
+      },
+      "v5_exact_one_100row_statement": {
+        "pwrite": 101,
+        "fdatasync": 0,
+        "fsync": 3
+      },
+      "v5_exact_100_statements_of_100_rows": {
+        "pwrite": 10100,
+        "fdatasync": 0,
+        "fsync": 102
+      },
+      "note": "test-only logical call counts, not physical I/O or performance"
+    },
+    "postings_metric_note": "candidate counters count row visits/scalar checks before predicates, not L2 distance evaluations; v5 already filters before L2"
+  },
+  "sourceReview": {
+    "wal": ".validation/stage1-native-wal-budgetfix-review.json",
+    "compact": ".validation/stage1-native-equality-final-budget-review.json",
+    "allReportedFindingsAddressed": true,
+    "scope": "Pinned GNU; read-only review, no allocation fault injection",
+    "insertTransactionRowCache": ".validation/stage1-native-insert-final-review.json"
+  },
+  "actualTarget": {
+    "scope": "Actual source-verified Stage1 Docker image/ELF correctness; no performance or formal score",
+    "createdAt": "2026-11-11T12:26:45.357061+00:00",
+    "sourceProof": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/docker-source-proof-9.json",
+    "source_sha256": {
+      "src/db.cpp": "22e5b1b9fc202ebe53bee3002f8087cec6c5426bb9331308e329b7890d436518",
+      "src/db.h": "51eac08efa46752ba50a91aadb68d73270dcc49babeb924d32cbb1e127c3f2e0",
+      "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+      "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+      "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+      "src/util.cpp": "0567c76e825aae14512cc803a05752a2b86b8f9b2115907eac566209b3191da9",
+      "src/util.h": "b6cc4e7d054c088af8883d92d770a6aefbfe3ff0057a6e9b43e1d669318db7ae"
+    },
+    "runtimeImageId": "sha256:bfc3273994c28cfee816645f10944053f82ffb2741926836ff57010c3972d797",
+    "binary_sha256": "dc2dc2b1dd7ee432d650dc2664c04f86ad2ea9f4e9e624467fdfe1f6a3388a51",
+    "commands": [
+      {
+        "label": "handshake",
+        "argv": [
+          "nice",
+          "-n",
+          "19",
+          "ionice",
+          "-c3",
+          "python3",
+          ".validation/run_frozen_public_in_checkout.py",
+          "--image",
+          "sha256:bfc3273994c28cfee816645f10944053f82ffb2741926836ff57010c3972d797",
+          "--config",
+          ".validation/v6-docker-local-config.json",
+          "--handshake-only",
+          "--output",
+          ".validation/root-stage1-docker-handshake"
+        ],
+        "log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/root-stage1-actual-handshake.log",
+        "nativeChildASBytes": null,
+        "exitCode": 0
+      },
+      {
+        "label": "public20",
+        "argv": [
+          "nice",
+          "-n",
+          "19",
+          "ionice",
+          "-c3",
+          "python3",
+          ".validation/run_frozen_public_in_checkout.py",
+          "--image",
+          "sha256:bfc3273994c28cfee816645f10944053f82ffb2741926836ff57010c3972d797",
+          "--config",
+          ".validation/v6-docker-local-config.json",
+          "--output",
+          ".validation/root-stage1-docker-public20"
+        ],
+        "log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/root-stage1-actual-public20.log",
+        "nativeChildASBytes": null,
+        "exitCode": 0
+      },
+      {
+        "label": "independent",
+        "argv": [
+          "nice",
+          "-n",
+          "19",
+          "ionice",
+          "-c3",
+          "python3",
+          "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/independent_validate.py",
+          "--binary",
+          "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/docker-v9-actual-builder/minivectordb-runtime-verified",
+          "--output",
+          ".validation/root-stage1-independent-actual"
+        ],
+        "log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/root-stage1-actual-independent.log",
+        "nativeChildASBytes": 536870912,
+        "exitCode": 0
+      },
+      {
+        "label": "parser167",
+        "argv": [
+          "nice",
+          "-n",
+          "19",
+          "ionice",
+          "-c3",
+          "python3",
+          ".validation/parser_bit_compat_oracle.py",
+          "--reference",
+          "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/kernel-next-baseline-v5/minivectordb-docker-v5",
+          "--reference-sha256",
+          "aa258b0e6208f2c2ee809daa8c5fedf2ea958881e6fbb81687d867fcef75308d",
+          "--candidate",
+          "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/docker-v9-actual-builder/minivectordb-runtime-verified",
+          "--candidate-sha256",
+          "dc2dc2b1dd7ee432d650dc2664c04f86ad2ea9f4e9e624467fdfe1f6a3388a51",
+          "--output",
+          ".validation/root-stage1-parser-actual.json"
+        ],
+        "log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/root-stage1-actual-parser167.log",
+        "nativeChildASBytes": 536870912,
+        "exitCode": 0
+      },
+      {
+        "label": "focused14",
+        "argv": [
+          "nice",
+          "-n",
+          "19",
+          "ionice",
+          "-c3",
+          "python3",
+          "tests/stage1_tests.py",
+          "--binary",
+          "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/docker-v9-actual-builder/minivectordb-runtime-verified",
+          "--work-dir",
+          ".validation/root-stage1-focused-actual",
+          "--skip-shims",
+          "--counter-helper",
+          ".validation/stage1-budgetfix-counter/stage1_counter_helper",
+          "--v5-reference",
+          "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/kernel-next-baseline-v5/minivectordb-docker-v5"
+        ],
+        "log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/root-stage1-actual-focused14.log",
+        "nativeChildASBytes": 536870912,
+        "exitCode": 0
+      }
+    ],
+    "nativeActualRuntimeCopy": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/docker-v9-actual-builder/minivectordb-runtime-verified",
+    "status": "PASS",
+    "sourceAndBinariesUnchanged": true,
+    "note": "Focused SQL uses actual Docker ELF; counter-helper-only checks use the separately source-bound native instrumented helper. No allocator fault injection claimed.",
+    "finishedAt": "2026-11-11T12:26:59.057114+00:00"
+  },
+  "actualParser": {
+    "status": "pass",
+    "caseCount": 167,
+    "analysis": {
+      "all_exit_codes_zero": true,
+      "case_mismatch_count": 0,
+      "case_mismatches": [],
+      "optional_query_mismatch_count": 0,
+      "optional_query_mismatches": [],
+      "reference_accepted_count": 140,
+      "reference_error_count": 27
+    }
+  },
+  "independentResult": {
+    "validator": "independent-minivectordb-v1",
+    "seed": 20261110,
+    "binaryName": "minivectordb-runtime-verified",
+    "randomOperationTarget": 300,
+    "startedAtUnix": 1794400013,
+    "passed": true,
+    "failure": null,
+    "finishedAtUnix": 1794400013,
+    "counts": {
+      "requests": 368,
+      "successfulSql": 314,
+      "expectedErrors": 52,
+      "processStarts": 4,
+      "forcedKills": 2,
+      "randomOperations": 300,
+      "checks": {
+        "seeded_random_crud_reference_model": 1,
+        "request_id_type_preservation": 1,
+        "multirow_insert_failure_atomicity": 1,
+        "update_failure_atomicity": 1,
+        "failed_statement_transaction_continues": 1,
+        "explicit_rollback": 1,
+        "unicode_character_limit": 1,
+        "unicode_codepoint_order": 1,
+        "bigint_boundaries": 1,
+        "float32_filtered_topk_reference_model": 1,
+        "distance_tie_primary_key_order": 1,
+        "vector_index_transaction_rollback": 1,
+        "invalid_vectors_rejected": 1,
+        "sigkill_discards_uncommitted": 1,
+        "acknowledged_commit_survives_sigkill": 1,
+        "recovery_is_repeatable": 1
+      }
+    },
+    "artifacts": {
+      "logs": "logs",
+      "data": "data"
+    },
+    "scope": "independent black-box validation; not a formal or hidden-test result"
+  },
+  "localComparisons": {
+    "exact": {
+      "path": ".validation/docker-v5-stage1-exact-aba-1-control/summary.json",
+      "status": "UNUSABLE",
+      "exitCode": 1,
+      "analysis": {
+        "scope": "Local query-wall A/B/A with drift normalized by the smaller baseline; actual own-container cgroup counters are separate pre-shutdown diagnostics, not official E/rank/score or dedicated cold-cache accounting",
+        "usable_for_local_comparison": false,
+        "reasons": [
+          "A1/A2 query-time drift 6.5571% exceeds 5.00%"
+        ],
+        "a1_a2_drift": {
+          "a1_query_total_s": 1.805889287032187,
+          "a2_query_total_s": 1.9243036871775985,
+          "absolute_s": 0.11841440014541149,
+          "relative": 0.06557124016169046,
+          "threshold": 0.05,
+          "within_threshold": false
+        },
+        "candidate_vs_a1": {
+          "query_total_s": 1.6573602641001344,
+          "absolute_gain_s": 0.1485290229320526,
+          "relative_gain": 0.08224702588282495,
+          "speedup": 1.0896178254959532,
+          "median_query_gain": 0.06290959588608491
+        },
+        "candidate_vs_a2": {
+          "query_total_s": 1.6573602641001344,
+          "absolute_gain_s": 0.2669434230774641,
+          "relative_gain": 0.13872208677674647,
+          "speedup": 1.1610654176160071,
+          "median_query_gain": 0.1142168622954487
+        },
+        "result_equality": {
+          "A1_vs_B": {
+            "equal": true,
+            "mismatch_count_first_page": 0,
+            "mismatches": [],
+            "a": "A1",
+            "b": "B"
+          },
+          "A2_vs_B": {
+            "equal": true,
+            "mismatch_count_first_page": 0,
+            "mismatches": [],
+            "a": "A2",
+            "b": "B"
+          },
+          "A1_vs_A2": {
+            "equal": true,
+            "mismatch_count_first_page": 0,
+            "mismatches": [],
+            "a": "A1",
+            "b": "A2"
+          }
+        },
+        "python_cross_check": {
+          "checked": 5,
+          "ok": true,
+          "checks": [
+            {
+              "query": 0,
+              "filtered": true,
+              "expected_ids": [
+                2492,
+                4566,
+                9748,
+                7692,
+                9808,
+                4776,
+                980,
+                2560,
+                8950,
+                4020
+              ],
+              "actual_ids": [
+                2492,
+                4566,
+                9748,
+                7692,
+                9808,
+                4776,
+                980,
+                2560,
+                8950,
+                4020
+              ],
+              "ok": true
+            },
+            {
+              "query": 1,
+              "filtered": false,
+              "expected_ids": [
+                3394,
+                1575,
+                891,
+                7246,
+                3145,
+                411,
+                8079,
+                1688,
+                9281,
+                6584
+              ],
+              "actual_ids": [
+                3394,
+                1575,
+                891,
+                7246,
+                3145,
+                411,
+                8079,
+                1688,
+                9281,
+                6584
+              ],
+              "ok": true
+            },
+            {
+              "query": 250,
+              "filtered": true,
+              "expected_ids": [
+                3492,
+                1736,
+                2732,
+                5098,
+                5632,
+                8796,
+                4020,
+                8024,
+                778,
+                9274
+              ],
+              "actual_ids": [
+                3492,
+                1736,
+                2732,
+                5098,
+                5632,
+                8796,
+                4020,
+                8024,
+                778,
+                9274
+              ],
+              "ok": true
+            },
+            {
+              "query": 500,
+              "filtered": true,
+              "expected_ids": [
+                6742,
+                9374,
+                8922,
+                8748,
+                500,
+                5826,
+                1154,
+                3784,
+                174,
+                7604
+              ],
+              "actual_ids": [
+                6742,
+                9374,
+                8922,
+                8748,
+                500,
+                5826,
+                1154,
+                3784,
+                174,
+                7604
+              ],
+              "ok": true
+            },
+            {
+              "query": 750,
+              "filtered": true,
+              "expected_ids": [
+                3562,
+                6376,
+                2476,
+                3664,
+                5098,
+                248,
+                3586,
+                8434,
+                6312,
+                2026
+              ],
+              "actual_ids": [
+                3562,
+                6376,
+                2476,
+                3664,
+                5098,
+                248,
+                3586,
+                8434,
+                6312,
+                2026
+              ],
+              "ok": true
+            }
+          ]
+        }
+      },
+      "runs": {
+        "A1": {
+          "query_timing": {
+            "count": 1000,
+            "mean_ms": 1.805889287032187,
+            "median_ms": 1.762803178280592,
+            "p95_ms": 2.0693959668278694,
+            "min_ms": 1.5505095943808556,
+            "max_ms": 8.610672317445278,
+            "total_s": 1.805889287032187
+          },
+          "load_s": 0.8612809833139181,
+          "prepare_s": 0.0021619023755192757,
+          "warmup_s": 0.4155677556991577,
+          "loadDatabaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:28:28.183337+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 611687,
+              "owner": "dbcomp-mini-docker-v5-stage1-exact-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 578060\nuser_usec 533749\nsystem_usec 44311\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "10518528\n",
+              "memory.current": "9998336\n",
+              "memory.stat": "anon 1572864\nfile 7950336\nkernel 475136\nkernel_stack 16384\npagetables 53248\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 1953792\nfile_dirty 8192\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 1572864\ninactive_file 5611520\nactive_file 2338816\nunevictable 0\nslab_reclaimable 240760\nslab_unreclaimable 135472\nslab 376232\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 3253\npgmajfault 19\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=2367488 wbytes=5980160 rios=33 wios=207 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 10518528
+          },
+          "databaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:28:30.426728+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 611687,
+              "owner": "dbcomp-mini-docker-v5-stage1-exact-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 2395939\nuser_usec 2286807\nsystem_usec 109131\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "15798272\n",
+              "memory.current": "15556608\n",
+              "memory.stat": "anon 7049216\nfile 8019968\nkernel 487424\nkernel_stack 16384\npagetables 65536\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 2056192\nfile_dirty 8192\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 7049216\ninactive_file 5611520\nactive_file 2408448\nunevictable 0\nslab_reclaimable 240760\nslab_unreclaimable 135472\nslab 376232\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 4593\npgmajfault 20\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=2437120 wbytes=5984256 rios=35 wios=208 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 15798272
+          }
+        },
+        "B": {
+          "query_timing": {
+            "count": 1000,
+            "mean_ms": 1.6573602641001344,
+            "median_ms": 1.6519059427082539,
+            "p95_ms": 1.8735295161604881,
+            "min_ms": 1.2826863676309586,
+            "max_ms": 4.119121469557285,
+            "total_s": 1.6573602641001344
+          },
+          "load_s": 0.7989055281504989,
+          "prepare_s": 0.002127152867615223,
+          "warmup_s": 0.3758218828588724,
+          "loadDatabaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:28:31.753085+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 611786,
+              "owner": "dbcomp-mini-docker-v5-stage1-exact-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 481214\nuser_usec 441029\nsystem_usec 40184\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "8183808\n",
+              "memory.current": "7667712\n",
+              "memory.stat": "anon 1622016\nfile 5586944\nkernel 458752\nkernel_stack 16384\npagetables 49152\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 8192\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 1622016\ninactive_file 5586944\nactive_file 0\nunevictable 0\nslab_reclaimable 231240\nslab_unreclaimable 135472\nslab 366712\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 3321\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=4096 wbytes=5980160 rios=1 wios=207 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 8183808
+          },
+          "databaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:28:33.805231+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 611786,
+              "owner": "dbcomp-mini-docker-v5-stage1-exact-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 2140951\nuser_usec 2069288\nsystem_usec 71663\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "13217792\n",
+              "memory.current": "13131776\n",
+              "memory.stat": "anon 7073792\nfile 5586944\nkernel 471040\nkernel_stack 16384\npagetables 61440\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 8192\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 7073792\ninactive_file 5586944\nactive_file 0\nunevictable 0\nslab_reclaimable 231240\nslab_unreclaimable 135472\nslab 366712\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 4653\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=4096 wbytes=5984256 rios=1 wios=208 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 13217792
+          }
+        },
+        "A2": {
+          "query_timing": {
+            "count": 1000,
+            "mean_ms": 1.9243036871775985,
+            "median_ms": 1.8649101257324219,
+            "p95_ms": 2.3579085245728493,
+            "min_ms": 1.6148965805768967,
+            "max_ms": 5.45155443251133,
+            "total_s": 1.9243036871775985
+          },
+          "load_s": 0.9007309982553124,
+          "prepare_s": 0.002244190312922001,
+          "warmup_s": 0.42776755429804325,
+          "loadDatabaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:28:35.235722+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 611894,
+              "owner": "dbcomp-mini-docker-v5-stage1-exact-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 592153\nuser_usec 541885\nsystem_usec 50267\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "8138752\n",
+              "memory.current": "7614464\n",
+              "memory.stat": "anon 1568768\nfile 5586944\nkernel 458752\nkernel_stack 16384\npagetables 49152\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 8192\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 1568768\ninactive_file 5586944\nactive_file 0\nunevictable 0\nslab_reclaimable 231240\nslab_unreclaimable 135472\nslab 366712\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 3252\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=4096 wbytes=5980160 rios=1 wios=207 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 8138752
+          },
+          "databaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:28:37.608978+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 611894,
+              "owner": "dbcomp-mini-docker-v5-stage1-exact-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 2484360\nuser_usec 2372648\nsystem_usec 111712\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "13103104\n",
+              "memory.current": "13103104\n",
+              "memory.stat": "anon 7045120\nfile 5586944\nkernel 471040\nkernel_stack 16384\npagetables 61440\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 8192\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 7045120\ninactive_file 5586944\nactive_file 0\nunevictable 0\nslab_reclaimable 231240\nslab_unreclaimable 135472\nslab 366712\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 4591\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=4096 wbytes=5984256 rios=1 wios=208 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 13103104
+          }
+        }
+      },
+      "interference": []
+    },
+    "ann": {
+      "path": ".validation/docker-v5-stage1-ann-aba-1-control/summary.json",
+      "status": "LOCAL_MEASUREMENT_VALID",
+      "exitCode": 0,
+      "analysis": {
+        "scope": "Local query-wall A/B/A with drift normalized by the smaller baseline; actual own-container cgroup counters are separate pre-shutdown diagnostics, not official E/rank/score or dedicated cold-cache accounting",
+        "usable_for_local_comparison": true,
+        "reasons": [],
+        "a1_a2_drift": {
+          "a1_query_total_s": 1.8623801721259952,
+          "a2_query_total_s": 1.8637280846014619,
+          "absolute_s": 0.0013479124754667282,
+          "relative": 0.0007237579607218554,
+          "threshold": 0.05,
+          "within_threshold": true
+        },
+        "candidate_vs_a1": {
+          "query_total_s": 1.7208835585042834,
+          "absolute_gain_s": 0.14149661362171173,
+          "relative_gain": 0.07597622426369943,
+          "speedup": 1.0822232352226635,
+          "median_query_gain": 0.07759107830981204
+        },
+        "candidate_vs_a2": {
+          "query_total_s": 1.7208835585042834,
+          "absolute_gain_s": 0.14284452609717846,
+          "relative_gain": 0.07664451015005458,
+          "speedup": 1.083006502904434,
+          "median_query_gain": 0.07809885310803644
+        },
+        "result_equality": {
+          "A1_vs_B": {
+            "equal": true,
+            "mismatch_count_first_page": 0,
+            "mismatches": [],
+            "a": "A1",
+            "b": "B"
+          },
+          "A2_vs_B": {
+            "equal": true,
+            "mismatch_count_first_page": 0,
+            "mismatches": [],
+            "a": "A2",
+            "b": "B"
+          },
+          "A1_vs_A2": {
+            "equal": true,
+            "mismatch_count_first_page": 0,
+            "mismatches": [],
+            "a": "A1",
+            "b": "A2"
+          }
+        },
+        "python_cross_check": {
+          "checked": 5,
+          "ok": true,
+          "checks": [
+            {
+              "query": 0,
+              "filtered": true,
+              "expected_ids": [
+                2492,
+                4566,
+                9748,
+                7692,
+                9808,
+                4776,
+                980,
+                2560,
+                8950,
+                4020
+              ],
+              "actual_ids": [
+                2492,
+                4566,
+                9748,
+                7692,
+                9808,
+                4776,
+                980,
+                2560,
+                8950,
+                4020
+              ],
+              "ok": true
+            },
+            {
+              "query": 1,
+              "filtered": false,
+              "expected_ids": [
+                3394,
+                1575,
+                891,
+                7246,
+                3145,
+                411,
+                8079,
+                1688,
+                9281,
+                6584
+              ],
+              "actual_ids": [
+                3394,
+                1575,
+                891,
+                7246,
+                3145,
+                411,
+                8079,
+                1688,
+                9281,
+                6584
+              ],
+              "ok": true
+            },
+            {
+              "query": 250,
+              "filtered": true,
+              "expected_ids": [
+                3492,
+                1736,
+                2732,
+                5098,
+                5632,
+                8796,
+                4020,
+                8024,
+                778,
+                9274
+              ],
+              "actual_ids": [
+                3492,
+                1736,
+                2732,
+                5098,
+                5632,
+                8796,
+                4020,
+                8024,
+                778,
+                9274
+              ],
+              "ok": true
+            },
+            {
+              "query": 500,
+              "filtered": true,
+              "expected_ids": [
+                6742,
+                9374,
+                8922,
+                8748,
+                500,
+                5826,
+                1154,
+                3784,
+                174,
+                7604
+              ],
+              "actual_ids": [
+                6742,
+                9374,
+                8922,
+                8748,
+                500,
+                5826,
+                1154,
+                3784,
+                174,
+                7604
+              ],
+              "ok": true
+            },
+            {
+              "query": 750,
+              "filtered": true,
+              "expected_ids": [
+                3562,
+                6376,
+                2476,
+                3664,
+                5098,
+                248,
+                3586,
+                8434,
+                6312,
+                2026
+              ],
+              "actual_ids": [
+                3562,
+                6376,
+                2476,
+                3664,
+                5098,
+                248,
+                3586,
+                8434,
+                6312,
+                2026
+              ],
+              "ok": true
+            }
+          ]
+        }
+      },
+      "runs": {
+        "A1": {
+          "query_timing": {
+            "count": 1000,
+            "mean_ms": 1.8623801721259952,
+            "median_ms": 1.824461854994297,
+            "p95_ms": 2.151843160390854,
+            "min_ms": 1.6164081171154976,
+            "max_ms": 8.16690269857645,
+            "total_s": 1.8623801721259952
+          },
+          "load_s": 0.903894922696054,
+          "prepare_s": 0.0038004890084266663,
+          "warmup_s": 0.40524845104664564,
+          "loadDatabaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:29:14.632456+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 612289,
+              "owner": "dbcomp-mini-docker-v5-stage1-ann-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 584490\nuser_usec 528308\nsystem_usec 56182\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "8130560\n",
+              "memory.current": "7606272\n",
+              "memory.stat": "anon 1572864\nfile 5574656\nkernel 458752\nkernel_stack 16384\npagetables 49152\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 4096\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 1572864\ninactive_file 5574656\nactive_file 0\nunevictable 0\nslab_reclaimable 231128\nslab_unreclaimable 135472\nslab 366600\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 3247\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=0 wbytes=5980160 rios=0 wios=207 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 8130560
+          },
+          "databaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:29:16.931745+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 612289,
+              "owner": "dbcomp-mini-docker-v5-stage1-ann-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 2432675\nuser_usec 2328346\nsystem_usec 104329\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "13135872\n",
+              "memory.current": "13090816\n",
+              "memory.stat": "anon 7049216\nfile 5574656\nkernel 466944\nkernel_stack 16384\npagetables 57344\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 4096\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 7049216\ninactive_file 5574656\nactive_file 0\nunevictable 0\nslab_reclaimable 231128\nslab_unreclaimable 135472\nslab 366600\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 4586\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=0 wbytes=5984256 rios=0 wios=208 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 13135872
+          }
+        },
+        "B": {
+          "query_timing": {
+            "count": 1000,
+            "mean_ms": 1.7208835585042834,
+            "median_ms": 1.6828998923301697,
+            "p95_ms": 1.9319690763950348,
+            "min_ms": 1.4312518760561943,
+            "max_ms": 6.467447616159916,
+            "total_s": 1.7208835585042834
+          },
+          "load_s": 0.7773470906540751,
+          "prepare_s": 0.0019985977560281754,
+          "warmup_s": 0.3763207094743848,
+          "loadDatabaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:29:18.185617+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 612399,
+              "owner": "dbcomp-mini-docker-v5-stage1-ann-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 482767\nuser_usec 446484\nsystem_usec 36283\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "8171520\n",
+              "memory.current": "7655424\n",
+              "memory.stat": "anon 1622016\nfile 5574656\nkernel 458752\nkernel_stack 16384\npagetables 49152\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 4096\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 1622016\ninactive_file 5574656\nactive_file 0\nunevictable 0\nslab_reclaimable 231128\nslab_unreclaimable 135472\nslab 366600\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 3341\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=0 wbytes=5980160 rios=0 wios=207 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 8171520
+          },
+          "databaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:29:20.302750+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 612399,
+              "owner": "dbcomp-mini-docker-v5-stage1-ann-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 2170819\nuser_usec 2110942\nsystem_usec 59877\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "13271040\n",
+              "memory.current": "13115392\n",
+              "memory.stat": "anon 7073792\nfile 5574656\nkernel 466944\nkernel_stack 16384\npagetables 57344\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 4096\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 7073792\ninactive_file 5574656\nactive_file 0\nunevictable 0\nslab_reclaimable 231128\nslab_unreclaimable 135472\nslab 366600\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 4674\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=0 wbytes=5984256 rios=0 wios=208 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 13271040
+          }
+        },
+        "A2": {
+          "query_timing": {
+            "count": 1000,
+            "mean_ms": 1.8637280846014619,
+            "median_ms": 1.8254667520523071,
+            "p95_ms": 2.0849835127592087,
+            "min_ms": 1.6218973323702812,
+            "max_ms": 5.689458921551704,
+            "total_s": 1.8637280846014619
+          },
+          "load_s": 0.8912514885887504,
+          "prepare_s": 0.0024079764261841774,
+          "warmup_s": 0.4036966823041439,
+          "loadDatabaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:29:21.733521+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 612501,
+              "owner": "dbcomp-mini-docker-v5-stage1-ann-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 584351\nuser_usec 534913\nsystem_usec 49437\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "8134656\n",
+              "memory.current": "7610368\n",
+              "memory.stat": "anon 1572864\nfile 5574656\nkernel 462848\nkernel_stack 16384\npagetables 53248\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 4096\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 1572864\ninactive_file 5574656\nactive_file 0\nunevictable 0\nslab_reclaimable 231128\nslab_unreclaimable 135472\nslab 366600\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 3174\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=0 wbytes=5980160 rios=0 wios=207 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 8134656
+          },
+          "databaseCgroup": {
+            "scope": "Own live database container counters before shutdown; local diagnostic, not official dedicated-device/cold-cache scoring.",
+            "observedAt": "2026-11-11T12:29:24.023481+00:00",
+            "status": "OBSERVED",
+            "runtimeConfig": {
+              "pid": 612501,
+              "owner": "dbcomp-mini-docker-v5-stage1-ann-aba-1",
+              "cpuset": "1",
+              "quota": -1,
+              "period": 100000,
+              "memory": 134217728,
+              "memorySwap": 134217728
+            },
+            "cgroupFiles": {
+              "cpu.max": "max 100000\n",
+              "cpu.stat": "usage_usec 2420850\nuser_usec 2335996\nsystem_usec 84854\ncore_sched.force_idle_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\nnr_bursts 0\nburst_usec 0\n",
+              "cpuset.cpus.effective": "1\n",
+              "memory.peak": "13320192\n",
+              "memory.current": "13094912\n",
+              "memory.stat": "anon 7049216\nfile 5574656\nkernel 471040\nkernel_stack 16384\npagetables 61440\nsec_pagetables 0\npercpu 1216\nsock 0\nvmalloc 12288\nshmem 0\nzswap 0\nzswapped 0\nfile_mapped 0\nfile_dirty 4096\nfile_writeback 0\nswapcached 0\nanon_thp 0\nfile_thp 0\nshmem_thp 0\ninactive_anon 0\nactive_anon 7049216\ninactive_file 5574656\nactive_file 0\nunevictable 0\nslab_reclaimable 231128\nslab_unreclaimable 135472\nslab 366600\nworkingset_refault_anon 0\nworkingset_refault_file 0\nworkingset_activate_anon 0\nworkingset_activate_file 0\nworkingset_restore_anon 0\nworkingset_restore_file 0\nworkingset_nodereclaim 0\npgscan 0\npgsteal 0\npgscan_kswapd 0\npgscan_direct 0\npgscan_khugepaged 0\npgsteal_kswapd 0\npgsteal_direct 0\npgsteal_khugepaged 0\npgfault 4513\npgmajfault 0\npgrefill 0\npgactivate 0\npgdeactivate 0\npglazyfree 0\npglazyfreed 0\nzswpin 0\nzswpout 0\nzswpwb 0\nthp_fault_alloc 0\nthp_collapse_alloc 0\nthp_swpout 0\nthp_swpout_fallback 0\n",
+              "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+              "io.stat": "253:0 rbytes=0 wbytes=5984256 rios=0 wios=208 dbytes=0 dios=0\n"
+            },
+            "memoryPeakBytes": 13320192
+          }
+        }
+      },
+      "interference": []
+    }
+  },
+  "selection": {
+    "localNetBenefit": true,
+    "exactSpeedupEstablished": false,
+    "annModeStillExact": true,
+    "annQueryGainAboveBothBaselinesAndDrift": true,
+    "writeGainPercentVsA1": 14.000281323024112,
+    "writeGainPercentVsA2": 12.780275757523485,
+    "memory": "No demonstrated reduction; approximately unchanged",
+    "physicalIO": "Identical warm ann comparison. Cold-code reads in first exactA1 are not candidate savings.",
+    "publication": "Worth preserving as Stage1 baseline; Stage2 authorized next",
+    "formalSubmission": "None; Nov11 allowance already used; no rank/fullscore claim"
+  },
+  "limits": [
+    "Own synthetic workload, not hidden or official benchmark",
+    "Counters captured afterload and before shutdown; no dedicated-device/cold-cache/postshutdown writeback equivalence",
+    "Logical pwrite counts do not imply physical-I/O byte reduction",
+    "Full-row LRU unchanged32MiB when no compact view; 2MiB only active/buildingcompact",
+    "ANN Stage2 not implemented; student responses not fabricated"
+  ]
+}
