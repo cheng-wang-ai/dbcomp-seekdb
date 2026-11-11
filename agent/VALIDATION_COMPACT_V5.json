@@ -1,0 +1,525 @@
+{
+  "scope": "Compact-v5 minimal synchronous-scan lookup removal; local correctness only, no formal score or timing result.",
+  "createdAt": "2026-11-11T05:03:28.836241+00:00",
+  "sourceProof": {
+    "verifiedAt": "2026-11-11T05:01:49.365848+00:00",
+    "runtimeImageId": "sha256:dbb417d16c9f5f84cfd98536b44130070355757b5dfdb838cfe392e4aa5972ff",
+    "builderImageId": "077b7ab04fd6",
+    "source_sha256": {
+      "src/db.cpp": "7d2194b6a7342a3910cef0d19432d0dd4c94b99e99cdd3b81d8c371d4ab3e91c",
+      "src/db.h": "9c22223ed66c98f8eaca2ec138a3e4025d79fa4ab844905cb64b64295dbcc4cb",
+      "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+      "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+      "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+      "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+      "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+    },
+    "allNineSourcesEqual": true,
+    "binary_sha256": "aa258b0e6208f2c2ee809daa8c5fedf2ea958881e6fbb81687d867fcef75308d",
+    "binary": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/artifacts/minivectordb-docker-v5"
+  },
+  "dshReview": {
+    "review": "COMPACT_GENERATION_REVIEW",
+    "commit": "be88256f002f32a8c1c6ae1c291ba2a09bb41b69",
+    "scope": "Bounded read-only design review of compact_try_topk per-row live lookups versus a table/view generation token. No implementation, compiler, DB, benchmark, network, service, credential, environment, other-project or Git mutation. No speedup claim.",
+    "main_question": "Can an explicit table/view generation token safely replace compact_try_topk's per-row table.live.find(PK)/offset comparison, or are the lookups already redundant under the single-thread, non-reentrant invariants?",
+    "conclusion": {
+      "per_row_lookups": "redundant in current source",
+      "generation_token_needed": false,
+      "monotonic_epoch_needed": false,
+      "safe_to_remove_in_current_source": true,
+      "counterexample_found": false,
+      "stronger_alternative": "retain central whole-view invalidation; no epoch substitutes for it",
+      "no_student_claims": true
+    },
+    "invariants": [
+      "The compact view is built only when !tx_active_, from current table.live PK/offset pairs; build stores these offsets (db.cpp:1706-1878, offsets at 1845-1849).",
+      "An explicit transaction bypasses compact use/build entirely: compact_try_topk rejects tx_active_ (db.cpp:2215-2217), and execute_select calls it only when !tx_active_ (db.cpp:2528-2536).",
+      "Every committed visibility mutation reaches append_transaction before writing and compact_invalidate() at its first line; append_transaction also invalidates before any pwrite/fsync (db.cpp:818-881).",
+      "Every subsequent table.live map write occurs in apply_row_put/apply_row_delete, both of which call compact_invalidate() before modifying the map (db.cpp:935-948).",
+      "Recovery begins with compact_invalidate() (db.cpp:314-315); its direct table.live writes (db.cpp:358-404) happen before ready and cannot coexist with a live compact view.",
+      "close() and truncate_tail() invalidate compact (db.cpp:286-289, 883-885).",
+      "DDL (commit_table, commit_index) calls append_transaction, which invalidates before tables_.push_back or index installation (db.cpp:910-933); any tables_ reallocation therefore cannot leave a compact pointer or validation active.",
+      "compact_refs changes only table.refs, never table.live or offsets (db.cpp:950-967).",
+      "A compact view is used only inside one synchronous SELECT call; no writes, callbacks, reentrancy or concurrency can interleave during its scan or winner materialization."
+    ],
+    "trace": {
+      "compact_data_writes_uses": "Build stores pks/offsets/vectors/scalars (db.cpp:1845-1868); extension reads by cached offsets and installs metadata/data (db.cpp:1888-2118); compact_try_topk reads the view (db.cpp:2215-2360); materialization copies values or reads a full winner (db.cpp:2121-2211).",
+      "statement_and_autocommit": "execute_insert/update/delete call commit_row_changes; it calls append_transaction, then apply_row_put/delete, then compact_refs (db.cpp:968-997). append_transaction invalidates at 819 before the durable write, and apply also invalidates at 936/944 before map mutation.",
+      "explicit_transaction": "BEGIN sets tx_active_ and bypasses compact (db.cpp:1444-1452; 2216; 2534). ROLLBACK clears only tx_changes_, leaving committed table.live unchanged (db.cpp:1453-1457). COMMIT builds items, calls append_transaction before any apply (db.cpp:1458-1499); empty commits write and change nothing.",
+      "ddl": "CREATE TABLE/INDEX commits through append_transaction (db.cpp:910-933). tables_ growth/add_table occurs after invalidation (db.cpp:899-907). No Table* is stored in CompactCache, only table_id.",
+      "visibility_paths": "Only table.live writes are lines 396, 403, 939, 947. Lines 396/403 are recovery (invalidated before ready); 939/947 are apply_row_put/delete (invalidated before mutation). load_visible_row/read_row only read (db.cpp:764-801).",
+      "row_cache": "row_cache_clear can occur on eviction/allocation failure (db.cpp:672-674, 721+) but never invalidates compact; it cannot change table.live.",
+      "query_materialization": "Full-row winner fallback calls load_visible_row (db.cpp:2203), which is read-only; storage failure invalidates compact and propagates (db.cpp:2204-2210). No live offset can change during this synchronous call.",
+      "append_failure_poison": "append_transaction invalidates before writing; failed ftruncate/fsync cleanup poisons the handle (db.cpp:855-874); execute rejects poisoned handles (db.cpp:1006-1010). No stale view is usable afterward.",
+      "close_recovery_truncation": "close/recover/truncate_tail invalidate before lifecycle work (db.cpp:286-289, 314-315, 883-885); recovery direct writes occur only before ready."
+    },
+    "counterexample_analysis": {
+      "current_source": "None. Removal is unsafe only if some path mutates table.live or offsets while leaving a compact view valid. All current non-recovery writes are apply_row_* under append invalidation; recovery is invalidated and pre-ready.",
+      "hypothetical": "A future direct table.live write in query materialization, or an apply that loses its compact_invalidate call, would make the removed checks the only detector for same-size offset replacement. No such path exists at be88256.",
+      "same_size_case": "UPDATE/drop+reinsert can change offsets without changing size; compact_invalidate in append_transaction/apply prevents that state. The current O(1) size check alone would not detect it if invalidation were removed."
+    },
+    "smallest_patch_if_implemented": {
+      "change": "Delete only the per-row live lookup/offset block at db.cpp:2330-2336; retain table/vector/shape checks and the O(1) cache.pks.size()==table.live.size() check at db.cpp:2290-2295. Do not add a token or epoch.",
+      "why": "The view was built from current live offsets under the same invalidation regime; no mutation can interleave with the synchronous scan.",
+      "not_in_scope": "Builder/extension one-time live-offset validations (db.cpp:2023-2029 and build reads) may remain as defensive checks; they are not per-query hot-loop costs.",
+      "implementation_status": "not implemented; review only"
+    },
+    "focused_black_box_regressions": [
+      "Warm compact, then UPDATE same PK/delete/same-PK reinsert; query after each and compare with an independent model (offset replacement and invalidation).",
+      "Warm compact, BEGIN+UPDATE/DELETE, query overlay, ROLLBACK, query committed; BEGIN+UPDATE, COMMIT, query committed.",
+      "Warm compact, CREATE TABLE and CREATE INDEX (tables_/catalog growth), query old and new tables; verify no dangling table view.",
+      "Warm compact, SIGKILL and repeated recovery; query after each restart.",
+      "Warm compact, WAL cleanup failure/poison (normal binary only); next query must fail, restart must recover committed rows.",
+      "Warm compact on wide rows, force row-LRU eviction, then project a full winner; compact scan results remain exact."
+    ],
+    "epoch_analysis": {
+      "token_with_current_clear": "Redundant. Every invalidation clears the view; a token increment on the same events would only compare against a view that no longer exists.",
+      "token_as_substitute_for_clear": "Unsafe. A token cannot validate cached scalar/filter/vector values after an offset or row update; it would need per-row revalidation or complete rebuild.",
+      "monotonic_epoch": "Adds no protection in a single-thread, non-reentrant query. It cannot detect a mutation that forgets to bump/invalidate, and there is no interleaving to detect. It would add a second state machine and a new bug surface.",
+      "conclusion": "No token or epoch; retain central invalidation."
+    },
+    "residual_risks": [
+      "Removal reduces a defensive runtime check against future direct table.live mutation paths or a lost invalidation call; central invalidation must remain a reviewed invariant.",
+      "No test can prove no future forgot-invalidation path; source review and the listed mutation/recovery regressions are the guard.",
+      "No timing was performed, so no speedup is claimed."
+    ],
+    "read_only": true,
+    "file_written": ".validation/COMPACT_GENERATION_REVIEW.json"
+  },
+  "dshValidation": {
+    "label": "COMPACT_V5_NEXT_CANDIDATE_CORRECTNESS",
+    "status": "bounded native correctness checks PASS; next candidate only; no formal result or timing",
+    "base": {
+      "parent": "be88256f002f32a8c1c6ae1c291ba2a09bb41b69",
+      "sourceProof": ".validation/compact-v5-baseline/SOURCE-PROOF.json",
+      "sourceProofSha256": "f69e9f676e9911400b999f245171dc55aaecdaf1220beada29eab280535cda44"
+    },
+    "source_delta": {
+      "scope": "src/db.cpp only",
+      "baselineDbCpp": ".validation/compact-v5-baseline/src/db.cpp",
+      "baselineDbCppSha256": "52387c1b83e6ab7303165653f241b411d243bb8777633cf4191214303ceaf55e",
+      "currentDbCpp": "src/db.cpp",
+      "currentDbCppSha256": "7d2194b6a7342a3910cef0d19432d0dd4c94b99e99cdd3b81d8c371d4ab3e91c",
+      "patch": ".validation/compact-v5-source-delta.patch",
+      "patchSha256": "a1fd3816c039a5ae57b6fe774af576c97cd6879b57a643387c024318ef2eb1fd",
+      "change": "Removed only the per-row table.live.find(PK)/offset block in compact_try_topk and added the invariant comment. No token/epoch/algorithm/refactor.",
+      "retained": [
+        "O(1) table/vector/dimension/live-cardinality/shape checks",
+        "central compact invalidation on mutation, lifecycle, recovery, truncation and append failure",
+        "builder and extension one-time live-offset checks",
+        "row-LRU/winner disk visibility checks",
+        "exact filter and double-order L2 arithmetic",
+        "explicit transaction bypass",
+        "heap admission and scalar const-reference comparison"
+      ]
+    },
+    "hashes": {
+      "src/db.cpp": "7d2194b6a7342a3910cef0d19432d0dd4c94b99e99cdd3b81d8c371d4ab3e91c",
+      "src/db.h": "9c22223ed66c98f8eaca2ec138a3e4025d79fa4ab844905cb64b64295dbcc4cb",
+      "tests/compact_v4_tests.py": "6e326542a563fbbf02f98adad109db61898b60245aa4e088c6348994cefa729b",
+      "README.md": "83d15285907882edae2d8e8b558977f8b714a7c6097c51cc3d847551c632eb38",
+      "release_binary": "41f13fbfe441d910fbc8210e90c9b757fa5ef9e71ece27169574331b5b86d8c2",
+      "asan_binary": "1229fc89a4027803f4353b70a65c41a66675708240206c6a4c06498be8e50caa",
+      "source_delta_patch": "a1fd3816c039a5ae57b6fe774af576c97cd6879b57a643387c024318ef2eb1fd",
+      "handshake_result": "b3bb85e8928d3c521cd2562daa0e463c82965c7200e6a9d279db904263b4a93a",
+      "public_result": "c2f737a2afe994dd86c1a44415b4c9db3541777e7d71875956fb7946f6de5ae0",
+      "compact_release_summary": "09a5a22a28184efb9efebfb09e7bbb4169ccc85cf4154ae9b26bf43a207ec609",
+      "topk_release_summary": "4c4ef39e9426bbde96468210f887ba60484c7f2e40ff2235b2fc21c9e27ab160",
+      "compact_asan_summary": "26f1262efe941076d0b99053f125a01f08036637336d2075ad547a33275b9754",
+      "topk_asan_summary": "77afafc0de217bfa9524dc911b0ca1c732490a42993063d5bac2711693c69435"
+    },
+    "compiler": {
+      "gxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "release_flags": "-std=c++17 -O2 -Wall -Wextra -Wpedantic",
+      "asan_flags": "-std=c++17 -O1 -g -fno-var-tracking -fno-var-tracking-assignments -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic",
+      "jobs": 1,
+      "priority": "nice 19; ionice class idle",
+      "compile_child_vm_kib": 524288,
+      "normal_test_child_vm_kib": 524288,
+      "asan_runtime_vm_limit": null,
+      "asan_options": "quarantine_size_mb=16:detect_leaks=1"
+    },
+    "gates": [
+      {
+        "phase": "release-build",
+        "log": ".validation/compact-v5-gates-release.log",
+        "foreign": [],
+        "disk_free_kib": 1122288,
+        "mem_available_kib": 1500112,
+        "pass": true
+      },
+      {
+        "phase": "asan-build",
+        "log": ".validation/compact-v5-gates-asan-build.log",
+        "foreign": [],
+        "disk_free_kib": 1121260,
+        "mem_available_kib": 1395860,
+        "pass": true
+      },
+      {
+        "phase": "frozen-handshake",
+        "log": ".validation/compact-v5-gates-handshake.log",
+        "foreign": [],
+        "disk_free_kib": 1086832,
+        "mem_available_kib": 1978320,
+        "pass": true
+      },
+      {
+        "phase": "frozen-public",
+        "log": ".validation/compact-v5-gates-public.log",
+        "foreign": [],
+        "disk_free_kib": 1086808,
+        "mem_available_kib": 1975140,
+        "pass": true
+      },
+      {
+        "phase": "compact-release",
+        "log": ".validation/compact-v5-gates-compact.log",
+        "foreign": [],
+        "disk_free_kib": 1086752,
+        "mem_available_kib": 1741108,
+        "pass": true
+      },
+      {
+        "phase": "topk-release",
+        "log": ".validation/compact-v5-gates-topk.log",
+        "foreign": [],
+        "disk_free_kib": 1031568,
+        "mem_available_kib": 1273076,
+        "pass": true
+      },
+      {
+        "phase": "compact-asan",
+        "log": ".validation/compact-v5-gates-compact-asan.log",
+        "foreign": [],
+        "disk_free_kib": 996264,
+        "mem_available_kib": 1486960,
+        "pass": true
+      },
+      {
+        "phase": "topk-asan",
+        "log": ".validation/compact-v5-gates-topk-asan.log",
+        "foreign": [],
+        "disk_free_kib": 940948,
+        "mem_available_kib": 1891184,
+        "pass": true
+      }
+    ],
+    "commands": [
+      {
+        "name": "release build",
+        "command": "nice -n 19 ionice -c 3 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O2 -Wall -Wextra -Wpedantic\" BUILD_DIR=.validation/compact-v5-release'",
+        "exit": 0,
+        "log": ".validation/compact-v5-release-build.log"
+      },
+      {
+        "name": "asan build",
+        "command": "nice -n 19 ionice -c 3 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O1 -g -fno-var-tracking -fno-var-tracking-assignments -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic\" LDFLAGS=\"-fsanitize=address,undefined\" BUILD_DIR=.validation/compact-v5-asan'",
+        "exit": 0,
+        "log": ".validation/compact-v5-asan-build.log"
+      },
+      {
+        "name": "frozen handshake",
+        "command": "nice -n 19 ionice -c 3 bash -c 'ulimit -v 524288; export TMPDIR=...; exec python3 protocol_check/run.py --command '[release_binary,--data-dir,{data_dir}]' --handshake-only --output .validation/compact-v5-handshake'",
+        "exit": 0,
+        "result": ".validation/compact-v5-handshake/result.json"
+      },
+      {
+        "name": "frozen public",
+        "command": "nice -n 19 ionice -c 3 bash -c 'ulimit -v 524288; export TMPDIR=...; exec python3 protocol_check/run.py --command '[release_binary,--data-dir,{data_dir}]' --output .validation/compact-v5-public'",
+        "exit": 0,
+        "result": ".validation/compact-v5-public/result.json",
+        "passed": 20
+      },
+      {
+        "name": "compact release",
+        "command": "nice -n 19 ionice -c 3 bash -c 'ulimit -v 524288; exec python3 tests/compact_v4_tests.py --binary .validation/compact-v5-release/minivectordb --work-dir .validation/compact-v5-compact-tests --include-slow'",
+        "exit": 0,
+        "summary": ".validation/compact-v5-compact-tests/summary.json",
+        "passed": 9
+      },
+      {
+        "name": "TopK-v3 release",
+        "command": "nice -n 19 ionice -c 3 bash -c 'ulimit -v 524288; exec python3 tests/topk_v3_tests.py --binary .validation/compact-v5-release/minivectordb --work-dir .validation/compact-v5-topk-tests --include-slow'",
+        "exit": 0,
+        "summary": ".validation/compact-v5-topk-tests/summary.json",
+        "passed": 3
+      },
+      {
+        "name": "compact ASAN",
+        "command": "nice -n 19 ionice -c 3 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/compact_v4_tests.py --binary .validation/compact-v5-asan/minivectordb --work-dir .validation/compact-v5-asan-compact-tests --include-slow",
+        "exit": 0,
+        "summary": ".validation/compact-v5-asan-compact-tests/summary.json",
+        "passed": 8,
+        "skipped": "test_compact_poison_after_warm (LD_PRELOAD skipped for sanitizer)"
+      },
+      {
+        "name": "TopK-v3 ASAN",
+        "command": "nice -n 19 ionice -c 3 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/topk_v3_tests.py --binary .validation/compact-v5-asan/minivectordb --work-dir .validation/compact-v5-asan-topk-tests --include-slow",
+        "exit": 0,
+        "summary": ".validation/compact-v5-asan-topk-tests/summary.json",
+        "passed": 3
+      }
+    ],
+    "results": {
+      "frozen_handshake": "PASS",
+      "frozen_public": "20/20 PASS",
+      "compact_release": "9/9 PASS (--include-slow)",
+      "topk_v3_release": "3/3 PASS (--include-slow)",
+      "compact_asan": "8/8 PASS (--include-slow; poison skipped)",
+      "topk_v3_asan": "3/3 PASS (--include-slow)",
+      "all_commands_exit_zero": true
+    },
+    "test_coverage_inspected": {
+      "compact_suite": [
+        "warm mutation/update/delete/same-PK reinsert",
+        "explicit transaction BEGIN/ROLLBACK/COMMIT and failed-statement continuation",
+        "new-table/DDL/table-vector growth",
+        "large declared VARCHAR short filter and unused columns",
+        "WAL poison after warm view",
+        "wide-row winner full projection with row-LRU eviction",
+        "oversized vector fallback",
+        "multi-column extension metadata growth and oversized-predicate budget fallback"
+      ],
+      "topk_suite": [
+        "signed-extreme ties and multiple distances",
+        "transaction overlay/rollback/recovery",
+        "eviction and bound"
+      ],
+      "tests_changed": false,
+      "rationale": "Existing black-box suite covers the deletion's exact-result risk; no new test merely mirrors removal."
+    },
+    "limitations": [
+      "No timing, cgroup-I/O, E, rank, score or speedup was measured.",
+      "No legacy/cache suites were rerun in this focused phase; only requested handshake/public, compact, TopK and ASAN compact/TopK.",
+      "ASAN compact suite omits the LD_PRELOAD WAL-poison test.",
+      "The deletion is a source-invariant optimization; black-box tests cannot prove the absence of future forgot-invalidation paths.",
+      "Compact-v4 be88256 is published but has no formal submission result; compact-v5 also has no formal result.",
+      "No generation token/epoch was added; no new algorithm or test changes.",
+      "Supervisor owns further review, Docker/material/publication/formal evaluation."
+    ],
+    "formal": {
+      "submitted": false,
+      "score_claimed": false,
+      "v4_published_formal_result": false
+    },
+    "read_only_scope_respected": {
+      "modified_files": [
+        "src/db.cpp",
+        "README.md"
+      ],
+      "test_changes": false,
+      "frozen_changes": false,
+      "git_operations": false,
+      "docker": false,
+      "network": false,
+      "prototype_touched": false
+    }
+  },
+  "dshRun13Final": {
+    "type": "final",
+    "sessionId": "session-5a6f54b9-ef89-4fc4-bf92-a101ec667c18",
+    "reason": {
+      "kind": "completed"
+    },
+    "text": "## Compact-v5 implemented and bounded-validated\n\n### Source delta\n\nOnly the reviewed deletion was made in `src/db.cpp`:\n\n- removed the per-row `table.live.find(PK)`/offset comparison in `compact_try_topk`;\n- added a short invariant comment explaining that central invalidation, explicit-transaction bypass and synchronous execution make per-row revalidation redundant.\n\nRetained:\n- O(1) table/vector/dimension/cardinality/shape checks;\n- central invalidation on every visibility/lifecycle path;\n- builder/extension one-time live-offset checks;\n- explicit transaction bypass;\n- row-LRU and winner disk-visibility checks;\n- exact filtering, double-order L2 arithmetic, heap admission and const-reference Unicode comparison.\n\nNo token, epoch, algorithm, refactor or test change was made.\n\n### Builds\n\n| Item | Result |\n| --- | ---: |\n| Release build | exit 0 |\n| Release binary | `.validation/compact-v5-release/minivectordb` |\n| Release SHA-256 | `41f13fbfe441d910fbc8210e90c9b757fa5ef9e71ece27169574331b5b86d8c2` |\n| ASAN/UBSAN build | exit 0 |\n| ASAN binary SHA-256 | `1229fc89a4027803f4353b70a65c41a66675708240206c6a4c06498be8e50caa` |\n\nCompiler: `g++ 13.3.0`; release `-O2 -Wall -Wextra -Wpedantic`; ASAN `-O1 -g -fno-var-tracking -fno-var-tracking-assignments -fsanitize=address,undefined -fno-omit-frame-pointer`. Both built with `nice 19`, `ionice -c 3`, `-j1`, child `ulimit -v 524288`. ASAN runtime had no VM cap and used `quarantine_size_mb=16:detect_leaks=1`.\n\n### Results\n\n| Check | Result |\n| --- | ---: |\n| Frozen handshake | PASS |\n| Frozen public | 20/20 PASS |\n| Compact suite (`--include-slow`) | 9/9 PASS |\n| TopK-v3 (`--include-slow`) | 3/3 PASS |\n| ASAN compact (`--include-slow`) | 8/8 PASS; poison test skipped |\n| ASAN TopK-v3 | 3/3 PASS |\n\nEvery command exited `0`. All eight phase gates passed: no `observer`/`perf`/foreign `minivectordb`; disk free 940–1,122 MiB; MemAvailable 1.27–1.98 GiB.\n\nExisting compact coverage was inspected and no tests were added: it already covers warm mutation, update/delete/same-PK reinsert, commit/rollback/failed statements, new tables/DDL, poison, wide-winner projection/eviction, oversized vectors, and multi-column extension/budget fallback. No legacy/cache reruns were performed.\n\n### Evidence\n\n- `.validation/COMPACT_V5_VALIDATION.json`\n- `.validation/compact-v5-source-delta.patch`\n- `.validation/compact-v5-baseline/SOURCE-PROOF.json`\n- `.validation/compact-v5-release-build.log`\n- `.validation/compact-v5-asan-build.log`\n- `.validation/compact-v5-{handshake,public}/result.json`\n- `.validation/compact-v5-{compact,topk}-tests/summary.json`\n- `.validation/compact-v5-asan-{compact,topk}-tests/summary.json`\n- `.validation/compact-v5-gates-*.log`\n\nModified files: `src/db.cpp`, `README.md` only. No tests, frozen files, v5 baseline, v4 binaries/evidence, prototype directory, Git, Docker, network, submission or credentials were touched.\n\nLimitations: no timing, cgroup-I/O, E, rank, score or speedup was measured; ASAN poison test skipped; no broad legacy/cache rerun. Compact-v4 `be88256` is published but has **no formal result**, and compact-v5 likewise has no formal result. Supervisor owns further review, Docker/materialization, publication and formal evaluation."
+  },
+  "dockerBuild": {
+    "exitCode": 0,
+    "command": "nice -n 19 ionice -c 3 docker build --force-rm --compress --cpu-shares 128 --memory 512m --memory-swap 512m --iidfile /home/ubuntu/dbcomp/solutions/round2-2026-11-10/docker-v5.iid -t dbcomp-minivectordb:round2-dsh-v5 .validation/docker-v5-context",
+    "log": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/docker-build-v5.log"
+  },
+  "frozenInputsUnchanged": 72,
+  "supervisorReview": "Supervisor independently traced every live-map mutation, transaction bypass, append/apply invalidation, pre-ready recovery and read-only winner materialization; no synchronous mutation can interleave with a valid compact scan. The one-file source delta retains all these invariants and exact arithmetic.",
+  "limits": [
+    "No v5 timing/cgroup/E/rank/score result.",
+    "Formal two-submit allowance on Nov11 already consumed by cache-v2 and TopK-v3; v4/v5 not submitted.",
+    "Only focused ASAN suites; LD_PRELOAD poison skipped in sanitizer, passed normally.",
+    "No new large lifetime/memory rerun of the unchanged projection code; previous v4 evidence remains version-bound separately.",
+    "Human subjective answers remain deferred and empty."
+  ],
+  "dockerHandshake": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "handshake",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 535
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "dockerPublic": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "sql_crud",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 484
+      },
+      {
+        "id": "sql_comparisons",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 371
+      },
+      {
+        "id": "sql_ordering",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 478
+      },
+      {
+        "id": "sql_empty",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 457
+      },
+      {
+        "id": "sql_primary_key",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 442
+      },
+      {
+        "id": "sql_unicode",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 448
+      },
+      {
+        "id": "sql_bigint",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 386
+      },
+      {
+        "id": "sql_unsupported",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 443
+      },
+      {
+        "id": "storage_restart",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 800
+      },
+      {
+        "id": "vector_euclidean",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 442
+      },
+      {
+        "id": "transaction_commit",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 382
+      },
+      {
+        "id": "transaction_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 392
+      },
+      {
+        "id": "storage_mutations",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 884
+      },
+      {
+        "id": "storage_multiple_tables",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 830
+      },
+      {
+        "id": "vector_ties_and_filter",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 387
+      },
+      {
+        "id": "vector_float32",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 373
+      },
+      {
+        "id": "vector_index_maintenance",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 926
+      },
+      {
+        "id": "transaction_failed_insert",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 793
+      },
+      {
+        "id": "transaction_autocommit_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 810
+      },
+      {
+        "id": "transaction_shutdown_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 735
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "independentReferenceModel": {
+    "validator": "independent-minivectordb-v1",
+    "seed": 20261110,
+    "binaryName": "minivectordb-docker-v5",
+    "randomOperationTarget": 300,
+    "startedAtUnix": 1794373331,
+    "passed": true,
+    "failure": null,
+    "finishedAtUnix": 1794373332,
+    "counts": {
+      "requests": 368,
+      "successfulSql": 314,
+      "expectedErrors": 52,
+      "processStarts": 4,
+      "forcedKills": 2,
+      "randomOperations": 300,
+      "checks": {
+        "seeded_random_crud_reference_model": 1,
+        "request_id_type_preservation": 1,
+        "multirow_insert_failure_atomicity": 1,
+        "update_failure_atomicity": 1,
+        "failed_statement_transaction_continues": 1,
+        "explicit_rollback": 1,
+        "unicode_character_limit": 1,
+        "unicode_codepoint_order": 1,
+        "bigint_boundaries": 1,
+        "float32_filtered_topk_reference_model": 1,
+        "distance_tie_primary_key_order": 1,
+        "vector_index_transaction_rollback": 1,
+        "invalid_vectors_rejected": 1,
+        "sigkill_discards_uncommitted": 1,
+        "acknowledged_commit_survives_sigkill": 1,
+        "recovery_is_repeatable": 1
+      }
+    },
+    "artifacts": {
+      "logs": "logs",
+      "data": "data"
+    },
+    "scope": "independent black-box validation; not a formal or hidden-test result"
+  }
+}

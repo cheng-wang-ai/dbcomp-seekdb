@@ -2326,14 +2326,12 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
         return true;
     }
     std::priority_queue<Winner, std::vector<Winner>, WinnerLess> heap;
+    // The O(1) cardinality checks above bind this built view to the current
+    // table state. Every visibility mutation/lifecycle invalidates the view
+    // before changing table.live, explicit transactions bypass it, and this
+    // synchronous scan cannot interleave with a write. Per-row offset
+    // revalidation would therefore be redundant.
     for (size_t row = 0; row < cache.pks.size(); ++row) {
-        auto live = table.live.find(cache.pks[row]);
-        if (live == table.live.end() || live->second != cache.offsets[row]) {
-            compact_clear_data();
-            compact_negative_valid_ = false;
-            compact_negative_scalar_count_ = 0;
-            return false;
-        }
         bool matches = true;
         for (const ResolvedCondition &condition : plan.condition) {
             if (!compact_filter_match(table, cache, condition, row)) {

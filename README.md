@@ -438,6 +438,43 @@ the preserved earlier fixture failure are in `agent/VALIDATION_COMPACT_V4.json`.
 No allocation-fault injection was performed; extension failure atomicity is
 supported by the focused budget/capacity regression and structural review.
 
+### Compact v5 next candidate
+
+The compact-v5 next candidate makes one narrow source change relative to the
+immutable v4 baseline `be88256f002f32a8c1c6ae1c291ba2a09bb41b69`: it removes
+only the per-row `table.live.find(PK)`/offset revalidation from the synchronous
+`compact_try_topk` scan and documents the existing invariant. It does not add a
+generation token, epoch, new algorithm or test changes. The O(1) table, vector,
+shape, scalar-size and live-cardinality checks remain, as do central mutation
+invalidation, explicit-transaction bypass, builder/extension one-time
+live-offset checks, row-LRU/winner disk visibility checks, and exact arithmetic.
+
+Fresh native checks, compiled with `g++ 13.3.0` under the bounded gate:
+
+- release `.validation/compact-v5-release/minivectordb`, SHA-256
+  `41f13fbfe441d910fbc8210e90c9b757fa5ef9e71ece27169574331b5b86d8c2`;
+- ASAN/UBSAN `.validation/compact-v5-asan/minivectordb`, SHA-256
+  `1229fc89a4027803f4353b70a65c41a66675708240206c6a4c06498be8e50caa`;
+- frozen handshake PASS and public cases 20/20 PASS;
+- compact suite (9/9, including slow) and TopK-v3 suite (3/3, including slow)
+  PASS;
+- ASAN compact suite 8/8 PASS (the `LD_PRELOAD` WAL-poison case is skipped for
+  sanitizer binaries) and ASAN TopK-v3 3/3 PASS.
+
+Exact commands, gate logs, result paths and the one-file source delta are in
+`.validation/COMPACT_V5_VALIDATION.json`. No timing, cgroup-I/O, E, rank or
+speedup was measured. The earlier published compact-v4 `be88256` has **no
+formal submission result**; compact-v5 likewise has no formal result. This is
+correctness evidence for the next candidate only.
+
+The supervisor also built image
+`sha256:dbb417d16c9f5f84cfd98536b44130070355757b5dfdb838cfe392e4aa5972ff`
+from the pinned Dockerfile and verified all nine builder sources match this
+candidate. The image passed the original handshake and 20 public cases. Its
+exact executable passed the independent 368-request reference model, including
+300 random operations, 52 expected errors and two SIGKILLs. The actual outputs
+and DSH review/validation are in `agent/VALIDATION_COMPACT_V5.json`.
+
 ## Source layout
 
 | Path | Purpose |
