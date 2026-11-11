@@ -1016,12 +1016,20 @@ int ObFTParserJsonProps::show_parser_properties(const ObFTParserJsonProps &prope
 int ObFTParserProperty::parse_for_parser_helper(const ObFTParser &parser, const ObString &json_str)
 {
   int ret = OB_SUCCESS;
-  ObFTParserJsonProps props;
-  if (OB_FAIL(props.init())) {
-  } else if (OB_FAIL(props.parse_from_valid_str(json_str))) {
+  if (parser.is_ik() && json_str.empty()) {
+    // Match parse_from_properties(..., use_defaults=true) without constructing JSON props.
+    dict_table_ = ObString(ObFTSLiteral::CONFIG_NAME_DICT_TABLE);
+    stopword_table_ = ObString(ObFTSLiteral::CONFIG_NAME_STOPWORD_TABLE);
+    quantifier_table_ = ObString(ObFTSLiteral::CONFIG_NAME_QUANTIFIER_TABLE);
+    ik_mode_smart_ = true;
   } else {
-    // Preserve the string API distinction between an empty string and "{}".
-    ret = parse_from_properties(parser, props, json_str.empty());
+    ObFTParserJsonProps props;
+    if (OB_FAIL(props.init())) {
+    } else if (OB_FAIL(props.parse_from_valid_str(json_str))) {
+    } else {
+      // Preserve the string API distinction between an empty string and "{}".
+      ret = parse_from_properties(parser, props, json_str.empty());
+    }
   }
   return ret;
 }
@@ -1045,15 +1053,19 @@ int ObFTParserProperty::parse_from_properties(
       dict_table_ = ObString(ObFTSLiteral::CONFIG_NAME_DICT_TABLE);
       stopword_table_ = ObString(ObFTSLiteral::CONFIG_NAME_STOPWORD_TABLE);
       quantifier_table_ = ObString(ObFTSLiteral::CONFIG_NAME_QUANTIFIER_TABLE);
-      ObString ik_smart;
-      if (OB_FAIL(props.config_get_ik_mode(ik_smart))) {
+      if (use_defaults) {
+        ik_mode_smart_ = true;
       } else {
-        if (0 == ik_smart.case_compare(ObString(ObFTSLiteral::FT_IK_MODE_SMART))) {
-          ik_mode_smart_ = true;
-        } else if (0 == ik_smart.case_compare(ObString(ObFTSLiteral::FT_IK_MODE_MAX_WORD))) {
-          ik_mode_smart_ = false;
+        ObString ik_smart;
+        if (OB_FAIL(props.config_get_ik_mode(ik_smart))) {
         } else {
-          ret = OB_INVALID_ARGUMENT;
+          if (0 == ik_smart.case_compare(ObString(ObFTSLiteral::FT_IK_MODE_SMART))) {
+            ik_mode_smart_ = true;
+          } else if (0 == ik_smart.case_compare(ObString(ObFTSLiteral::FT_IK_MODE_MAX_WORD))) {
+            ik_mode_smart_ = false;
+          } else {
+            ret = OB_INVALID_ARGUMENT;
+          }
         }
       }
     } else if (parser.is_space()) {

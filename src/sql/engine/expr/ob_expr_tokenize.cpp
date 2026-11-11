@@ -396,7 +396,8 @@ int ObExprTokenize::TokenizeParam::reform_parser_properties(const ObString &prop
              && (parser.is_space()
                  || parser.is_beng()
                  || parser.is_ngram()
-                 || parser.is_ngram2())) {
+                 || parser.is_ngram2()
+                 || parser.is_ik())) {
     use_default_properties_ = true;
   } else if (OB_FAIL(parser_properties.init())) {
   } else if (OB_FAIL(parser_properties.parse_from_valid_str(properties))) {
