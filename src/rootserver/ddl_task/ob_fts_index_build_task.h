@@ -272,6 +272,7 @@ private:
   uint64_t doc_id_source_col_id_;
   int64_t rowkey_doc_schema_version_;
   ObCharsetType charset_type_;
+  int64_t last_pending_status_probe_ts_; // transient; persistent recovery probe cadence
 };
 
 } // end namespace rootserver

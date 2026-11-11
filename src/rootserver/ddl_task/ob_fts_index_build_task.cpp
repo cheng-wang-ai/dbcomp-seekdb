@@ -73,7 +73,8 @@ ObFtsIndexBuildTask::ObFtsIndexBuildTask()
     doc_id_type_(ObDocIDType::INVALID),
     doc_id_source_col_id_(OB_INVALID_ID),
     rowkey_doc_schema_version_(0),
-    charset_type_(CHARSET_INVALID)
+    charset_type_(CHARSET_INVALID),
+    last_pending_status_probe_ts_(0)
 {
 }
 
@@ -1363,6 +1364,14 @@ int ObFtsIndexBuildTask::wait_aux_table_complement()
              ObDDLTaskStatus::WAIT_AUX_TABLE_COMPLEMENT != task_status_) {
     ret = OB_STATE_NOT_MATCH;
   } else {
+    const int64_t now = ObTimeUtility::current_time();
+    const bool probe_persisted_status = !is_fts_task()
+        || 0 == last_pending_status_probe_ts_
+        || now < last_pending_status_probe_ts_
+        || now - last_pending_status_probe_ts_ >= 100 * 1000;
+    if (is_fts_task() && probe_persisted_status) {
+      last_pending_status_probe_ts_ = now;
+    }
     int64_t finished_task_cnt = 0;
     for (task_iter iter = dependent_task_result_map_.begin();
         OB_SUCC(ret) && iter != dependent_task_result_map_.end(); ++iter) {
@@ -1370,6 +1379,9 @@ int ObFtsIndexBuildTask::wait_aux_table_complement()
       const int64_t target_object_id = -1;
       const int64_t child_task_id = iter->second.task_id_;
       if (iter->second.ret_code_ == INT64_MAX) {
+        if (!probe_persisted_status) {
+          continue;
+        }
         // maybe ddl already finish when switching rs
         HEAP_VAR(ObDDLErrorMessageTableOperator::ObBuildDDLErrorMessage, error_message) {
           int64_t unused_user_msg_len = 0;
