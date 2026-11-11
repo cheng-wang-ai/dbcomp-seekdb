@@ -1334,6 +1334,68 @@
     }
   },
   "selection": {
+    "localNetBenefit": false,
+    "exactSpeedupEstablished": false,
+    "annModeStillExact": true,
+    "annQueryGainAboveBothBaselinesAndDrift": true,
+    "writeGainPercentVsA1": 14.000281323024112,
+    "writeGainPercentVsA2": 12.780275757523485,
+    "memory": "No demonstrated reduction; approximately unchanged",
+    "physicalIO": "Identical warm ann comparison. Cold-code reads in first exactA1 are not candidate savings.",
+    "publication": "Historicalpublicationretained; exclusivehostconditionUNVERIFIED. Notformalperformanceevidenceuntilfreshlockedpair.",
+    "formalSubmission": "None; Nov11 allowance already used; no rank/fullscore claim"
+  },
+  "limits": [
+    "Own synthetic workload, not hidden or official benchmark",
+    "Counters captured afterload and before shutdown; no dedicated-device/cold-cache/postshutdown writeback equivalence",
+    "Logical pwrite counts do not imply physical-I/O byte reduction",
+    "Full-row LRU unchanged32MiB when no compact view; 2MiB only active/buildingcompact",
+    "ANN Stage2 not implemented; student responses not fabricated"
+  ],
+  "cpuCoordinationAudit": {
+    "observedAt": "2026-11-11T13:44:02.814318+00:00",
+    "source": "User CPU-coordination correction plus actual supervisor observations",
+    "scope": "Historical Stage1 unlocked timing audit; no raw results rewritten",
+    "oldControllerOmitted": [
+      "seekdb",
+      "c++",
+      "lld",
+      "rustc",
+      "cargo"
+    ],
+    "oldTimingHadExclusiveLock": false,
+    "conclusion": "Historical numeric timings retained; NOT sufficient for formal readiness. Fresh own-locked comparisons required. Functional tests/publication remain version-scoped correctness evidence.",
+    "currentGuards": [
+      "sharedcanonicalprocessblacklist",
+      "ownliveancestorCPUlockrequiredforheavycommands",
+      "atomiccreation/foreignlockrefusal/expiredANDdeadonlyrecovery",
+      "controllerinterferencemonitorandlease-lossabort"
+    ],
+    "foreignSignalsSent": false,
+    "actualRefusal": {
+      "observedAt": "2026-11-11T13:34:05.606790+00:00",
+      "exitCode": 3,
+      "childCommandLaunched": false,
+      "markerAbsent": true,
+      "reason": "CPU_BUSY: [{\"pid\": 651372, \"comm\": \"cmake\"}, {\"pid\": 651408, \"comm\": \"gmake\"}, {\"pid\": 651413, \"comm\": \"gmake\"}, {\"pid\": 651419, \"comm\": \"gmake\"}, {\"pid\": 651568, \"comm\": \"gmake\"}, {\"pid\": 651572, \"comm\": \"clang++-18\"}]",
+      "foreignLockUntouched": true,
+      "foreignSignalsSent": false
+    },
+    "cleanup": {
+      "receipt": ".validation/disk-backups/obsolete-screen-v6-v7-attempt2/final-cleanup-receipt.json",
+      "stoppedOwnContainersRemoved": 11,
+      "obsoleteOwnImagesRemoved": 11,
+      "backupContentBlobsVerified": 41,
+      "preservedRuntimeVersions": [
+        "v3",
+        "v5",
+        "Stage1bfc3273994c2"
+      ],
+      "noPruneOrForce": true
+    },
+    "newANNRecallAndTimings": "UNRUNunderCPUcoordinationhold"
+  },
+  "selectionBeforeCpuCoordinationAudit": {
     "localNetBenefit": true,
     "exactSpeedupEstablished": false,
     "annModeStillExact": true,
@@ -1344,12 +1406,5 @@
     "physicalIO": "Identical warm ann comparison. Cold-code reads in first exactA1 are not candidate savings.",
     "publication": "Worth preserving as Stage1 baseline; Stage2 authorized next",
     "formalSubmission": "None; Nov11 allowance already used; no rank/fullscore claim"
-  },
-  "limits": [
-    "Own synthetic workload, not hidden or official benchmark",
-    "Counters captured afterload and before shutdown; no dedicated-device/cold-cache/postshutdown writeback equivalence",
-    "Logical pwrite counts do not imply physical-I/O byte reduction",
-    "Full-row LRU unchanged32MiB when no compact view; 2MiB only active/buildingcompact",
-    "ANN Stage2 not implemented; student responses not fabricated"
-  ]
+  }
 }

@@ -1,0 +1,707 @@
+{
+  "status": "LOCAL_QUALIFICATION_PASS_PUBLICATION_PENDING",
+  "updatedAt": "2026-11-11T17:06:51.286549+00:00",
+  "scope": "DSH23/24 implementation plus DSH25 harness repair; current-source native/actual-production correctness, independent recall and all four predeclared timings passed. No current formal score.",
+  "source_sha256": {
+    "src/db.cpp": "074a3bb1237a1bb3954e1449a0a20dfb7ac517fb4bf9f52923fc2e2d5db6d51f",
+    "src/db.h": "1e1a90f3b9ac25e7429e5abd428e45eddde570ce178553c350f6a72a2d55f975",
+    "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+    "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+    "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+    "src/util.cpp": "0567c76e825aae14512cc803a05752a2b86b8f9b2115907eac566209b3191da9",
+    "src/util.h": "b6cc4e7d054c088af8883d92d770a6aefbfe3ff0057a6e9b43e1d669318db7ae"
+  },
+  "nativeBuild": ".validation/stage2-locked-helpers-r3/build-receipt.json",
+  "normalSuites": {
+    "ann": {
+      "tests": 18,
+      "summary": ".validation/conv-normal-ann-r2/summary.json"
+    },
+    "legacy": {
+      "tests": 19,
+      "summary": ".validation/conv-normal-legacy-r2/summary.json"
+    },
+    "stage1": {
+      "tests": 18,
+      "summary": ".validation/conv-normal-stage1-r2/summary.json"
+    },
+    "cache": {
+      "tests": 5,
+      "summary": ".validation/conv-normal-cache-r2/summary.json"
+    },
+    "compact": {
+      "tests": 9,
+      "summary": ".validation/conv-normal-compact-r2/summary.json"
+    },
+    "topk": {
+      "tests": 3,
+      "summary": ".validation/conv-normal-topk-r2/summary.json"
+    }
+  },
+  "exactNumeric": {
+    "checks": 131,
+    "activationVerified": true,
+    "receipt": ".validation/native-checks/conv-normal-exact-numeric-r1.json"
+  },
+  "disabledSIMD": ".validation/native-checks/conv-normal-exact-nosimd-r1.json",
+  "nativeBatch": ".validation/STAGE2_CONVERGENCE_NATIVE_NORMAL_R2.json",
+  "preservedHarnessFailure": {
+    "report": ".validation/conv-normal-ann-r1/summary.json",
+    "passed": 15,
+    "failed": 2,
+    "repair": "DSH25 preserves thresholds and adds actual positivecap/nonmutatingreuse coverage; product source unchanged"
+  },
+  "ASAN": {
+    "status": "PASS",
+    "build": ".validation/stage2-locked-asan-r3/build-receipt.json",
+    "numericChecks": 131,
+    "numericActivationVerified": true,
+    "nativeBatch": ".validation/STAGE2_CONVERGENCE_NATIVE_ASAN.json",
+    "suites": {
+      "ann": {
+        "tests": 17,
+        "summary": ".validation/conv-asan-ann-r1/summary.json"
+      },
+      "stage1": {
+        "tests": 14,
+        "summary": ".validation/conv-asan-stage1-r1/summary.json"
+      },
+      "cache": {
+        "tests": 4,
+        "summary": ".validation/conv-asan-cache-r1/summary.json"
+      },
+      "compact": {
+        "tests": 8,
+        "summary": ".validation/conv-asan-compact-r1/summary.json"
+      },
+      "topk": {
+        "tests": 3,
+        "summary": ".validation/conv-asan-topk-r1/summary.json"
+      }
+    }
+  },
+  "actualDocker11": {
+    "status": "PASS",
+    "report": ".validation/ROOT_STAGE2_CONVERGENCE_ACTUAL_VALIDATION.json",
+    "image": "sha256:ffc84a137d7d645d7f9f4477919b1d02ead52f69221be4adb330b3370a66c15b",
+    "ELFSHA256": "4f0e9c8c9e3b3a919c7598acb1518e699eaf36e2485c11ea9376db7a3b216e27",
+    "sourceAndRuntimeEquality": true,
+    "publicTests": 20,
+    "independentRequests": 368,
+    "randomRequests": 300,
+    "expectedErrors": 52,
+    "SIGKILLChecks": 2,
+    "parserVsV5": 167,
+    "actualANNFocused": 18,
+    "note": "ANN focused helper instrumentation is source-bound native evidence; public/protocol/random/parser/oracle checks use actual production ELF."
+  },
+  "independentExactBitCorpus": {
+    "status": "PASS",
+    "report": ".validation/root-stage2-conv-exact-bit-oracle/report.json",
+    "queriesPerBinary": 64,
+    "datasets": 8,
+    "strictOutputBits": true,
+    "scope": "Actual production vs immutable v5 and independent Python ordered binary64 truth; activation separately verified by instrumented helper."
+  },
+  "independentANNRecall985": {
+    "status": "PASS",
+    "threshold": 0.985,
+    "distributions": [
+      "uniform",
+      "clustered",
+      "near_tie"
+    ],
+    "selectivities": [
+      "unfiltered",
+      "empty",
+      "1%",
+      "10%",
+      "50%"
+    ],
+    "seeds": [
+      {
+        "report": ".validation/stage2-conv-production-recall-seed1.json",
+        "status": "PASS",
+        "ANNQueries": 300,
+        "nonemptyRecallQueries": 240,
+        "emptyChecks": 60,
+        "groupCount": 12,
+        "minimumGroupMean": 1.0,
+        "minimumQueryRecall": 1.0,
+        "exactStrictAndPythonTruth": true
+      },
+      {
+        "report": ".validation/stage2-conv-production-recall-seed2.json",
+        "status": "PASS",
+        "ANNQueries": 300,
+        "nonemptyRecallQueries": 240,
+        "emptyChecks": 60,
+        "groupCount": 12,
+        "minimumGroupMean": 1.0,
+        "minimumQueryRecall": 1.0,
+        "exactStrictAndPythonTruth": true
+      }
+    ],
+    "limitation": "Measured data only; not a universal or hidden-test recall guarantee."
+  },
+  "fourDeclaredTimingPairs": {
+    "status": "ALL_FOUR_VALID",
+    "plan": ".validation/stage2-convergence-predeclared-plan.json",
+    "attemptsPerComparison": 1,
+    "allOutcomesPreserved": true,
+    "threshold": 0.05,
+    "comparisons": [
+      {
+        "name": "stage2-conv-formalv3-exact-random-aba-1",
+        "status": "LOCAL_MEASUREMENT_VALID",
+        "summary": ".validation/stage2-conv-formalv3-exact-random-aba-1-control/summary.json",
+        "summarySHA256": "447878f77d465bffdc99d585de265e66e5eeae3398b0a79fb9f111d68e320fae",
+        "baselineDrift": 0.04004076712880222,
+        "candidateQueryGains": [
+          0.70157184594549,
+          0.713061099635192
+        ],
+        "resultEquality": {
+          "A1_vs_B": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          },
+          "A2_vs_B": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          },
+          "A1_vs_A2": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          }
+        },
+        "pythonTruthPassed": true,
+        "ANNRecall": null,
+        "cpuLeaseHeldThroughEnd": true,
+        "interference": [],
+        "runs": {
+          "A1": {
+            "load_s": 0.8574179876595736,
+            "prepare_s": 0.0017687128856778145,
+            "warmup_s": 0.6212105695158243,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.028392385691404343
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.002864183858036995
+              }
+            ],
+            "query_total_s": 9.503364904783666,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 10526720,
+              "rbytes": 2396160,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 18350080,
+              "rbytes": 2465792,
+              "wbytes": 5984256
+            }
+          },
+          "B": {
+            "load_s": 0.802668490447104,
+            "prepare_s": 0.0024771057069301605,
+            "warmup_s": 0.21615259069949389,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.03956180065870285
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.00080080796033144
+              }
+            ],
+            "query_total_s": 2.8360716458410025,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8171520,
+              "rbytes": 4096,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13266944,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          },
+          "A2": {
+            "load_s": 0.8949569994583726,
+            "prepare_s": 0.0022639399394392967,
+            "warmup_s": 0.6788065722212195,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.028950132429599762
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0032493537291884422
+              }
+            ],
+            "query_total_s": 9.88388692587614,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8151040,
+              "rbytes": 12288,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 15904768,
+              "rbytes": 12288,
+              "wbytes": 5984256
+            }
+          }
+        }
+      },
+      {
+        "name": "stage2-conv-stage1-ann-clustered-aba-1",
+        "status": "LOCAL_MEASUREMENT_VALID",
+        "summary": ".validation/stage2-conv-stage1-ann-clustered-aba-1-control/summary.json",
+        "summarySHA256": "a86bfcfb1b78c278b285676606e581866250d0bfd5469e0f58b3f9f86039a72b",
+        "baselineDrift": 0.028976028409631805,
+        "candidateQueryGains": [
+          0.520772689774986,
+          0.5342677603814545
+        ],
+        "resultEquality": {
+          "A1_vs_B": {
+            "equal": true,
+            "distancePolicy": "protocol-tolerance"
+          },
+          "A2_vs_B": {
+            "equal": true,
+            "distancePolicy": "protocol-tolerance"
+          },
+          "A1_vs_A2": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          }
+        },
+        "pythonTruthPassed": true,
+        "ANNRecall": {
+          "A1": {
+            "threshold": 0.985,
+            "groups": {
+              "filtered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              },
+              "unfiltered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              }
+            },
+            "passed": true
+          },
+          "A2": {
+            "threshold": 0.985,
+            "groups": {
+              "filtered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              },
+              "unfiltered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              }
+            },
+            "passed": true
+          }
+        },
+        "cpuLeaseHeldThroughEnd": true,
+        "interference": [],
+        "runs": {
+          "A1": {
+            "load_s": 0.7731657959520817,
+            "prepare_s": 0.002150203101336956,
+            "warmup_s": 0.3657017769291997,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.03973012417554855
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0018176017329096794
+              }
+            ],
+            "query_total_s": 5.055166698992252,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8089600,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13451264,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          },
+          "B": {
+            "load_s": 0.7818204145878553,
+            "prepare_s": 0.0021657729521393776,
+            "warmup_s": 0.22939517628401518,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.0654181931167841
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0006025834009051323
+              }
+            ],
+            "query_total_s": 2.42257393989712,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8105984,
+              "rbytes": 4096,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13434880,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          },
+          "A2": {
+            "load_s": 0.9527754038572311,
+            "prepare_s": 0.003295264206826687,
+            "warmup_s": 0.47406685817986727,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.05731304828077555
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0027116667479276657
+              }
+            ],
+            "query_total_s": 5.2016453528776765,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8171520,
+              "rbytes": 20480,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13443072,
+              "rbytes": 20480,
+              "wbytes": 5984256
+            }
+          }
+        }
+      },
+      {
+        "name": "stage2-conv-stage1-ann-random-aba-1",
+        "status": "LOCAL_MEASUREMENT_VALID",
+        "summary": ".validation/stage2-conv-stage1-ann-random-aba-1-control/summary.json",
+        "summarySHA256": "6fd0bac9fd9e31fc2567b9ae9d6e010e6d4a4610ee3c59d6c84b00b41fa9ea06",
+        "baselineDrift": 0.007075796194920515,
+        "candidateQueryGains": [
+          0.4227653654779856,
+          0.42682106282068755
+        ],
+        "resultEquality": {
+          "A1_vs_B": {
+            "equal": true,
+            "distancePolicy": "protocol-tolerance"
+          },
+          "A2_vs_B": {
+            "equal": true,
+            "distancePolicy": "protocol-tolerance"
+          },
+          "A1_vs_A2": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          }
+        },
+        "pythonTruthPassed": true,
+        "ANNRecall": {
+          "A1": {
+            "threshold": 0.985,
+            "groups": {
+              "filtered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              },
+              "unfiltered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              }
+            },
+            "passed": true
+          },
+          "A2": {
+            "threshold": 0.985,
+            "groups": {
+              "filtered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              },
+              "unfiltered": {
+                "queries": 1500,
+                "mean": 1.0,
+                "minimum": 1.0
+              }
+            },
+            "passed": true
+          }
+        },
+        "cpuLeaseHeldThroughEnd": true,
+        "interference": [],
+        "runs": {
+          "A1": {
+            "load_s": 0.7814946444705129,
+            "prepare_s": 0.00251020397990942,
+            "warmup_s": 0.3635154152289033,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.040124913677573204
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0018614502623677254
+              }
+            ],
+            "query_total_s": 5.1445809956640005,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 10735616,
+              "rbytes": 2551808,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 15749120,
+              "rbytes": 2560000,
+              "wbytes": 5984256
+            }
+          },
+          "B": {
+            "load_s": 0.7617912255227566,
+            "prepare_s": 0.002232310362160206,
+            "warmup_s": 0.2719595655798912,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.05582039803266525
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0009349146857857704
+              }
+            ],
+            "query_total_s": 2.96963033080101,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 10772480,
+              "rbytes": 2584576,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 15978496,
+              "rbytes": 2588672,
+              "wbytes": 5984256
+            }
+          },
+          "A2": {
+            "load_s": 0.7711594579741359,
+            "prepare_s": 0.0019072489812970161,
+            "warmup_s": 0.3644889295101166,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.03977792430669069
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0018985001370310783
+              }
+            ],
+            "query_total_s": 5.18098300229758,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8187904,
+              "rbytes": 8192,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13324288,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          }
+        }
+      },
+      {
+        "name": "stage2-conv-stage1-exact-random-aba-1",
+        "status": "LOCAL_MEASUREMENT_VALID",
+        "summary": ".validation/stage2-conv-stage1-exact-random-aba-1-control/summary.json",
+        "summarySHA256": "1b378162d4c96fc55667fdf9d4dd70120ecf7cc2adce4e2af0ec4ce5f662ae99",
+        "baselineDrift": 0.0008262777323509968,
+        "candidateQueryGains": [
+          0.42149623340576947,
+          0.4219738435475626
+        ],
+        "resultEquality": {
+          "A1_vs_B": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          },
+          "A2_vs_B": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          },
+          "A1_vs_A2": {
+            "equal": true,
+            "distancePolicy": "binary64-bits"
+          }
+        },
+        "pythonTruthPassed": true,
+        "ANNRecall": null,
+        "cpuLeaseHeldThroughEnd": true,
+        "interference": [],
+        "runs": {
+          "A1": {
+            "load_s": 0.790608461946249,
+            "prepare_s": 0.0021766917780041695,
+            "warmup_s": 0.37426466029137373,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.0398275014013052
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0018121032044291496
+              }
+            ],
+            "query_total_s": 5.094188862480223,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8187904,
+              "rbytes": 4096,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13197312,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          },
+          "B": {
+            "load_s": 0.7768501974642277,
+            "prepare_s": 0.0023756474256515503,
+            "warmup_s": 0.22273098398000002,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.03937891311943531
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.0007783202454447746
+              }
+            ],
+            "query_total_s": 2.9470074446871877,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8187904,
+              "rbytes": 8192,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13176832,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          },
+          "A2": {
+            "load_s": 0.8727941988036036,
+            "prepare_s": 0.0020644348114728928,
+            "warmup_s": 0.5059947306290269,
+            "warmup_initial_queries": [
+              {
+                "index": 0,
+                "filtered": true,
+                "duration_s": 0.04262964800000191
+              },
+              {
+                "index": 1,
+                "filtered": false,
+                "duration_s": 0.001919328235089779
+              }
+            ],
+            "query_total_s": 5.098398077301681,
+            "queries": 3000,
+            "afterLoad": {
+              "memoryPeakBytes": 8167424,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "beforeShutdown": {
+              "memoryPeakBytes": 13238272,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        }
+      }
+    ],
+    "resourceReview": "Same-pair counters retained at load and query end. Candidate formal-v3 comparison improves load and query time against both A runs, memory peak falls from 18,350,080/15,904,768 to 13,266,944 bytes; all three write 5,984,256 bytes. Stage1 ANN random candidate peak 15,978,496 vs 15,749,120/13,324,288 and rbytes 2,588,672 vs 2,560,000/8,192: retain this regression/cold-page asymmetry, do not claim ANN memory/I/O win. T gains outweigh this local memory risk; no calculated official E claim.",
+    "resourceLimitations": "Own cgroup includes OS page cache; image/code cold pages differ across A/B/A. Physical rbytes are observations, not cold-device normalization. End counters are pre-shutdown, not all eventual writeback. First two warmup requests include lazy cache/index and protocol work, not isolated ANN training."
+  },
+  "formalSubmission": null,
+  "formalScore": null,
+  "limitations": [
+    "Local/public/ASAN/recall success does not prove hidden-test or formal full score.",
+    "Current-source exact SIMD is a certified screen; authoritative ordered-double results and ties preserved; no unguarded reassociated FMA exact output.",
+    "Normal disabled-SIMD helpers are functional evidence, not sanitized.",
+    "Historical unlocked timings and predecessor drift-invalid ANN comparisons remain disqualified; no unchanged-candidate retry.",
+    "Human subjective responses remain empty and user-owned."
+  ]
+}

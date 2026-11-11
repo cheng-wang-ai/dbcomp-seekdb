@@ -1,5 +1,7 @@
 # MiniVectorDB (OceanBase additional round)
 
+> Current candidate: DSH23/24 implementation and DSH25 test-harness repair passed native, sanitizer and actual-production checks. Two independent recall seeds and all four predeclared A/B/A comparisons passed. Publication/formal results are tracked separately; no new formal score is claimed. Historical records below apply only to their named snapshots.
+
 A from-scratch, single-process vector database in C++17 for the
 `2026-competition-round2` SQL subset.  It uses only the C++ standard library
 and POSIX file system calls; there is no SQLite/RocksDB/Faiss/HNSWlib
@@ -69,10 +71,13 @@ inline or a table constraint.
   dimension mismatches and float32 overflow are rejected.  Distances are
   computed from the stored float32 values in double precision and serialized
   only when finite.
-- `ann` and `exact` are both accepted.  Queries always have exact semantics in
-  this implementation; after a vector index is created, `ann` mode uses the
-  same filtered streaming scan, which trivially satisfies recall but does not
-  provide an approximate-access speedup.
+- `exact` keeps the ordered double-precision distance path. `ann` may use a
+  budgeted in-memory IVF-Flat candidate index for an indexed vector column,
+  outside explicit transactions, when a compact view has at least 1,024 rows.
+  Selective equality-filter buckets (at most `max(1500, N/4)` rows), unsupported shapes and
+  resource/quality failures use exact scanning. ANN candidates are reranked
+  with the exact distance and signed primary-key tie order. See Stage2 below
+  for validation status; approximate recall is measured separately.
 
 Unsupported features return an error rather than being ignored or silently
 reinterpreted: `NULL`, `JOIN`, aggregates, subqueries, `ALTER`, `DROP`,
@@ -215,11 +220,10 @@ E, rank or score measurement.
 
 On startup the process locks the log, validates/replays the committed prefix,
 rebuilds every table directory and vector-index catalog entry, and only then
-prints the ready handshake.  There is no separate vector index structure in
-this version: index metadata is persisted and replayed, while TopK queries
-scan the current visible records exactly.  Consequently index insert/update/
-delete maintenance and transaction rollback are automatically consistent with
-the record log.
+prints the ready handshake. Vector-index metadata is persisted and replayed.
+The derived ANN index is rebuilt lazily in memory and follows compact-cache
+invalidation on committed writes, schema/catalog changes, recovery and close.
+Explicit transactions use the exact visible-record path.
 
 ## Tests and validation
 
@@ -235,7 +239,7 @@ the record log.
 > commands, hashes, result equality checks and raw timings.  These are local
 > native measurements, not Docker/formal/cgroup results.
 >
-> **Current TopK-v3 status.** The published baseline is `54d4f812...`; the
+> **Historical TopK-v3 status.** The published baseline is `54d4f812...`; the
 > working tree adds the exact-result ORDER BY/LIMIT specialization for both
 > `exact` and `ann`, including the redundant PK ASC secondary key.  It was
 > compiled under `nice 19` with a 512 MiB child virtual-memory limit and passed
@@ -554,79 +558,93 @@ bit-compatibility cases against the v5 Docker ELF, and 14 non-shim focused
 checks. Counter-helper checks use the separately source-bound native helper.
 
 Two predeclared 1,000-query v5 A/B/A comparisons were retained. The exact-mode
-timing was UNUSABLE (6.557% A/A drift). The ann-mode timing was valid (0.0724%
-drift); ann still computes exact results in Stage1. Candidate query total was
+timing was UNUSABLE (6.557% A/A drift). The old ann-mode analyzer reported
+valid drift (0.0724%); ann still computes exact results in Stage1. Candidate query total was
 1.72088 s versus 1.86238/1.86373 s, and load was 0.77735 s versus
 0.90389/0.89125 s. All 1,000 outputs and five independent TopK truths matched.
 Actual database cgroup memory peaks were approximately unchanged and measured
 physical I/O was identical in this warm comparison. A separate exact-mode
 first-baseline cold-code read is not a candidate I/O saving. These are local
 diagnostics, not official E or rank. See `agent/VALIDATION_STAGE1.json`.
-ANN Stage2 remains unimplemented in this version.
+The CPU-coordination audit subsequently found that the old process blacklist
+omitted `seekdb` and those timings held no shared exclusive CPU lease. The raw
+numbers are retained for provenance, but cannot establish performance readiness
+or justify a formal submission. See `.validation/CPU_COORDINATION_AUDIT.json`.
 
-## Source layout
+### Stage2 converged candidate — local qualification passed
 
-| Path | Purpose |
-| --- | --- |
-| `src/main.cpp` | JSONL request loop, ready/shutdown, response serialization |
-| `src/json.{h,cpp}` | strict JSON parser (preserves raw request IDs), JSON writer |
-| `src/sql.{h,cpp}` | SQL tokenizer/parser and AST |
-| `src/db.{h,cpp}` | log format, recovery, tables, transactions, query execution |
-| `src/util.{h,cpp}` | CRC32, UTF-8 helpers, float32/vector parsing, binary encoding |
-| `tests/run_tests.py` | independent black-box regression suite |
-| `tests/cache_tests.py` | targeted cache visibility/eviction/SIGKILL regressions |
-| `tests/topk_v3_tests.py` | exact-TopK ties/fallbacks/overlay/eviction regressions |
-| `tests/compact_v4_tests.py` | compact cache predicates/extension/writes/wide-row/fallback/poison regressions |
-| `tests/stage1_tests.py` | Stage1 batching/transaction, fault, posting, cache-cap, parser and alias regressions |
-| `tests/stage1_counter_helper.cpp` | test-only compiled counter harness for posting/candidate and cache-budget checks |
-| `tests/stage1_io_shim.c` | test-only LD_PRELOAD logical `pwrite`/`fdatasync` counter |
-| `tests/benchmark_vector.py` | local paired A1/B/A2 TopK timing harness (stdlib only) |
-| `tests/fault_inject.c` | test-only LD_PRELOAD `fsync`/`fdatasync`/`ftruncate`/`pwrite` WAL fault shim |
-| `Makefile`, `Dockerfile` | local build and container build |
+DSH23/24 implemented explicit Empty, FlatOnly and Clustered derived-index
+states, bound to the current table, vector column, row count and cache/catalog
+epochs. Training admits only bounded sample scratch first. Poor or imbalanced
+samples publish a lightweight FlatOnly state without N-sized assignments or
+postings. Cluster-qualified data enters a second admitted allocation phase;
+permanent capacities and all still-live training scratch remain within the
+16 MiB compact allowance. Query shortlist/rerank scratch is separately bounded
+(at most 65,536 entries); 16 MiB is not a whole-process or cgroup memory limit.
 
-## Known limitations
+Selective equality buckets go directly to the existing exact posting scan
+before lazy training. Larger equality buckets reuse their existing posting span
+in either derived mode. Every remaining predicate is checked. FlatOnly scans
+the raw row-major vectors; Clustered queries may use geometric exclusions or
+proactively stop after 12–16 actual probes once a full shortlist exists. Geometric
+exclusions can finish with fewer probes. Explicit coverage flags distinguish
+complete scans from truncated scans: complete underfull results, including
+empty results, are reranked directly; incomplete underfull scans fall back.
+Approximate candidates always receive original ordered-double reranking.
 
-- The implementation is intentionally single-process/single-client; there is
-  no concurrency control or network server.
-- There is no approximate vector index.  `ann` mode is exact scanning with the
-  correct filter/visibility semantics, not a performance-optimized ANN.
-- The log is append-only and is not compacted.  Repeated rewrites grow disk
-  usage; recovery time is proportional to the committed log length.  The
-  primary-key/offset directory is compact but lives in memory.
-- The process cache budget is 32 MiB. When a compact scan view exists or is
-  building, compact accounting is capped at 16 MiB and the coexisting
-  full-row LRU is capped at 2 MiB; otherwise the full-row LRU may use all
-  32 MiB. One local A1/B/A2 run of the older cache-v2 candidate measured a
-  ~79% lower query total, with process-only `VmHWM` rising from 5,704 KiB to
-  13,416 KiB. That is a single local timing diagnostic for cache-v2, not a
-  Stage1, compact-v4 or official performance result.
-- ASAN/UBSAN covered Stage1 non-shim 14/14, compact 8/8 (the LD_PRELOAD
-  poison case is skipped) and TopK 3/3. It did not cover every legacy suite.
-- Supervisor source review reports the WAL fixed-capacity slice and the
-  reported compact/equality construction allocation findings addressed on
-  the pinned GNU target. This is source and bounded native correctness
-  evidence only. Supervisor actual-image/ELF validation and the declared
-  Stage1 timing/resource results are recorded above. ANN Stage2 remains
-  UNRUN; this candidate has no official submission or score.
-- Official feedback for the earlier cache submission record `47249749` reports
-  MySQL admission PASS and E `1249.927979` versus baseline `789.297906`.
-  The TopK-v3 record `47249789` also passed admission with E `1447.336424`.
-  These metrics belong to their exact submitted versions. Compact-v4 has no
-  formal result, and no local v3/v4 speedup is claimed.
-- `tests/benchmark_vector.py` is a local non-official A1/B/A2 timing harness.
-  It records process RSS/`/proc` diagnostics only, not cgroup
-  `memory.peak`/`io.stat`; it does not produce official E, rank or scores.
-- An explicit transaction's uncommitted write set (including vector values)
-  is held in memory.  Very large explicit transactions can therefore be
-  memory-heavy even though committed tables are streamed from disk.
-- DDL inside an explicit transaction, primary-key updates, `NULL`, joins,
-  aggregates, subqueries and `ALTER` are rejected as unsupported.
-- Tables are limited to 4096 columns, consistently enforced before commit and
-  during recovery.
-- Public tests passing is local functional evidence only; it does not
-  establish formal admission, hidden-case coverage, or a performance score.
+Exact TopK uses a function-scoped AVX2/FMA f32-to-f64 reduction only as a
+certified lower-bound screen after the original exact heap is full. Two
+independent accumulators cover eight coordinates per iteration. Outward bounds,
+a conservative error margin, strict rejection and runtime CPU/floating-point
+state guards ensure ambiguous rows still use the original ordered scalar
+products, additions, square root and signed-PK comparison. SIMD sums never
+enter exact output or heap keys. Global floating-point/ISA build options are
+unchanged. Sticky floating-point status flags are not promised unchanged.
 
-## Design/verification note
+Executed checks on cpp `074a3bb1237a1bb3954e1449a0a20dfb7ac517fb4bf9f52923fc2e2d5db6d51f`:
 
-This file is the implementation and validation record.  The supervisor owns
-Git commits, remote publication, Docker execution, and formal submissions.
+- Normal: ANN 18/18, base 19/19, Stage1 18/18, cache 5/5, compact 9/9,
+  TopK 3/3, including the existing extended memory/eviction cases.
+- ASAN/UBSAN: ANN 17/17, non-shim Stage1 14/14, cache 4/4, compact 8/8,
+  TopK 3/3. The ANN budget stress case and preload fault cases run normally;
+  disabled-CPU branches use normal source-bound helpers.
+- Exact numerical helper: 131 checks passed in both normal and sanitized
+  builds with activation verified; a separate no-SIMD helper passed its
+  disabled-path check. Coverage includes dimensions/tails through 65,536,
+  subnormal/max-exponent values, cutoff edges and unsafe FP-state guards.
+- The first ANN harness run passed 15/17. DSH25 corrected an overstrict probe
+  minimum and state/epoch bookkeeping, retaining the failed record and adding
+  separate positive-truncation and non-mutating FlatOnly reuse tests. Product
+  source and helper binaries were unchanged by that harness repair.
+
+Actual Docker11 builder sources and runtime ELF matched the candidate.
+Public 20/20, independent 368-request checks (including 300 randomized requests,
+52 expected errors and two SIGKILL checks), 167 parser differential checks,
+and the 64-query-per-binary exact-bit corpus passed. Both independent production
+ANN seeds passed every distribution/selectivity gate at >=0.985; the measured
+nonempty groups all had recall 1.0. This does not guarantee hidden-test recall.
+
+All four predeclared single-attempt A/B/A comparisons used 10,000 rows, 128
+dimensions, 200 warmup requests and 3,000 timed queries per run, with the shared
+CPU lease held throughout and no detected interference:
+
+| Baseline / candidate mode | A1 / B / A2 query seconds | Baseline drift | Query reduction vs both A runs |
+| --- | --- | --- | --- |
+| Stage1 / ANN random | 5.145 / 2.970 / 5.181 | 0.71% | 42.28–42.68% |
+| Stage1 / exact random | 5.094 / 2.947 / 5.098 | 0.08% | 42.15–42.20% |
+| Formal-best v3 / exact random | 9.503 / 2.836 / 9.884 | 4.00% | 70.16–71.31% |
+| Stage1 / ANN clustered | 5.055 / 2.423 / 5.202 | 2.90% | 52.08–53.43% |
+
+Exact comparisons matched binary64 output bits. ANN filtered/unfiltered recall
+was 1.0 in these runs. In the same formal-v3 pair, load took 0.857 / 0.803 /
+0.895 s and cgroup memory.peak was 18,350,080 / 13,266,944 / 15,904,768 bytes.
+All twelve runs recorded 5,984,256 write bytes before shutdown. Stage1 random
+ANN candidate memory.peak was 15,978,496 versus 15,749,120 / 13,324,288 bytes;
+read bytes also varied with cold code/page-cache state. These observations do
+not establish an ANN memory or physical-I/O gain. Counters include OS page
+cache and do not include all eventual post-shutdown writeback.
+
+The first two warmup requests are recorded separately from steady queries;
+they include lazy-cache/index work and protocol latency, not isolated training
+time. No official E/rank or full-score result is inferred from local timing.
+See `agent/VALIDATION_STAGE2_CONVERGENCE.json`.

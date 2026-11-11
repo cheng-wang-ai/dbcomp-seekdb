@@ -81,6 +81,30 @@ public:
     size_t test_wal_buffer_size() const { return wal_buffer_size_; }
 #endif
 
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+    // Compiled only into the focused ANN counter harness.  No production
+    // binary exposes these values and no public output is changed.
+    bool test_ann_ivf_valid() const { return ivf_.valid; }
+    int test_ann_ivf_mode() const { return static_cast<int>(ivf_.mode); }
+    size_t test_ann_ivf_row_count() const { return ivf_.row_count; }
+    size_t test_ann_ivf_bytes() const { return ivf_.bytes; }
+    size_t test_ann_ivf_clusters() const { return ivf_.cluster_count; }
+    size_t test_ann_ivf_postings() const { return ivf_.postings.size(); }
+    bool test_ann_ivf_allow_pruning() const { return ivf_.allow_pruning; }
+    double test_ann_ivf_max_radius() const {
+        double value = 0.0;
+        for (double radius : ivf_.radii) {
+            if (radius > value) value = radius;
+        }
+        return value;
+    }
+    uint64_t test_compact_epoch() const { return compact_epoch_; }
+    uint64_t test_index_epoch() const { return index_epoch_; }
+    bool test_ann_negative_valid() const { return ann_negative_valid_; }
+    size_t test_ann_negative_need() const { return ann_negative_need_; }
+    size_t test_ann_negative_budget() const { return ann_negative_budget_; }
+#endif
+
 private:
     struct IndexDef {
         std::string name;
@@ -159,6 +183,39 @@ private:
         size_t bytes = 0;
     };
 
+    enum class IvfMode : uint8_t {
+        Empty = 0,
+        FlatOnly = 1,
+        Clustered = 2,
+    };
+
+    // Compact IVF state derived from the current CompactCache.  FlatOnly is a
+    // positive memo for dense/low-quality data: it carries no centroids or N
+    // postings.  Clustered stores centroids, Euclidean radii, offsets and row
+    // postings for conservative/approx capped probing.  Neither mode
+    // duplicates the full vector matrix.  Final bytes are charged to
+    // compact_cache_.bytes; construction is lazy, local and published by a
+    // no-throw move.
+    struct CompactIvf {
+        bool valid = false;
+        IvfMode mode = IvfMode::Empty;
+        uint32_t table_id = 0;
+        uint32_t vector_column = 0;
+        uint32_t vector_dim = 0;
+        uint32_t row_count = 0;
+        uint32_t cluster_count = 0;
+        double quality = 1.0;
+        double max_cluster_fraction = 0.0;
+        double max_abs = 0.0;
+        bool allow_pruning = false;
+        std::vector<float> centroids;
+        // Euclidean (not squared) maximum center-to-member distance.
+        std::vector<double> radii;
+        std::vector<uint32_t> offsets;
+        std::vector<uint32_t> postings;
+        size_t bytes = 0;
+    };
+
     static constexpr size_t kRowCacheLimitBytes = 32U * 1024U * 1024U;
     static constexpr size_t kRowCacheCompactLimitBytes = 2U * 1024U * 1024U;
     static constexpr size_t kCompactCacheLimitBytes = 16U * 1024U * 1024U;
@@ -175,6 +232,23 @@ private:
     uint32_t compact_negative_column_ = 0;
     size_t compact_negative_scalar_count_ = 0;
     uint32_t compact_negative_scalars_[kCompactNegativeShapeMax] = {};
+
+    CompactIvf ivf_;
+    uint64_t compact_epoch_ = 0;
+    uint64_t index_epoch_ = 0;
+    // Allocation-free negative memo for a failed IVF construction or an
+    // unsuitable dense/unsafe view.  It is bound to the compact-view and
+    // vector-index epochs, so a view extension, mutation, recovery or index
+    // creation retries construction.
+    bool ann_negative_valid_ = false;
+    uint32_t ann_negative_table_ = 0;
+    uint32_t ann_negative_column_ = 0;
+    uint64_t ann_negative_compact_epoch_ = 0;
+    uint64_t ann_negative_index_epoch_ = 0;
+    uint32_t ann_negative_clusters_ = 0;
+    size_t ann_negative_count_ = 0;
+    size_t ann_negative_need_ = 0;
+    size_t ann_negative_budget_ = 0;
 
     struct LogRecord {
         uint32_t type = 0;
@@ -421,7 +495,21 @@ private:
                         const std::vector<uint32_t> &new_scalars,
                         const std::vector<uint32_t> &target_scalars);
     bool compact_try_topk(const SelectPlan &plan, const Table &table,
-                          size_t limit, ExecResult &result);
+                          size_t limit, bool allow_ann, ExecResult &result);
+    void compact_discard_ivf() noexcept;
+    bool ann_matching_index(const Table &table,
+                            uint32_t vector_column) const;
+    bool ann_negative_matches(uint32_t table_id, uint32_t vector_column,
+                              size_t count) const noexcept;
+    void ann_record_negative(uint32_t table_id, uint32_t vector_column,
+                             size_t count, uint32_t clusters, size_t need,
+                             size_t budget) noexcept;
+    bool ann_build(const Table &table, const CompactCache &cache);
+    bool ann_try_topk(const SelectPlan &plan, const Table &table,
+                      const CompactCache &cache,
+                      const CompactEqualityIndex *eq_index,
+                      uint32_t eq_group, size_t limit,
+                      ExecResult &result);
     std::vector<OutValue> compact_materialize(const SelectPlan &plan,
                                               const Table &table,
                                               const CompactCache &cache,
