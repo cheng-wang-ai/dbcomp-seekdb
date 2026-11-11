@@ -15,6 +15,7 @@
  */
 
 #include "object/ob_object.h"
+#include "lib/string/ob_string.h"
 #define USING_LOG_PREFIX STORAGE_FTS
 
 #include "share/rc/ob_server_runtime.h"
@@ -57,6 +58,7 @@ int ObStopWordChecker::init()
     }
 
     if (OB_SUCC(ret)) {
+      build_fast_stopword_table();
       inited_ = true;
     }
   }
@@ -69,6 +71,8 @@ void ObStopWordChecker::destroy()
     stopword_set_.destroy();
     inited_ = false;
   }
+  fast_stopword_enabled_ = false;
+  MEMSET(fast_stopword_table_, 0, sizeof(fast_stopword_table_));
 }
 
 int ObStopWordChecker::check_stopword(const ObFTWord &word, bool &is_stopword)
@@ -80,7 +84,9 @@ int ObStopWordChecker::check_stopword(const ObFTWord &word, bool &is_stopword)
     ret = OB_INVALID_ARGUMENT;
   } else if (common::ObCharset::charset_type_by_coll(word.get_collation_type())
              == common::ObCharset::charset_type_by_coll(stopword_type_.get_collation_type())) {
-    ret = check_stopword_set(word.get_word().get_string(), is_stopword);
+    if (!fast_check_stopword(word.get_word().get_string(), is_stopword)) {
+      ret = check_stopword_set(word.get_word().get_string(), is_stopword);
+    }
   } else {
     common::ObArenaAllocator allocator(lib::ObMemAttr("ChkStopWord"));
     common::ObString cmp_str;
@@ -112,6 +118,85 @@ int ObStopWordChecker::check_stopword_set(const common::ObString &word, bool &is
     ret = OB_ERR_UNEXPECTED;
   }
   return ret;
+}
+
+bool ObStopWordChecker::fast_check_stopword(
+    const common::ObString &word,
+    bool &is_stopword) const
+{
+  uint64_t key = 0;
+  const int64_t word_len = word.length();
+  bool handled = fast_stopword_enabled_
+                 && word_len > 0
+                 && word_len <= FAST_STOPWORD_MAX_LEN
+                 && nullptr != word.ptr();
+  for (int64_t i = 0; handled && i < word_len; ++i) {
+    const unsigned char c = static_cast<unsigned char>(word.ptr()[i]);
+    if (c < 'a' || c > 'z') {
+      handled = false;
+    } else {
+      key |= static_cast<uint64_t>(c) << (i * 8);
+    }
+  }
+  if (handled) {
+    key |= static_cast<uint64_t>(word_len) << 40;
+    is_stopword = false;
+    const uint64_t hash = key * 0x9E3779B97F4A7C15ULL;
+    int64_t slot = static_cast<int64_t>((hash >> 58) & (FAST_STOPWORD_SLOT_NUM - 1));
+    for (int64_t probe = 0; probe < FAST_STOPWORD_SLOT_NUM; ++probe) {
+      const uint64_t entry = fast_stopword_table_[slot];
+      if (entry == key) {
+        is_stopword = true;
+        break;
+      } else if (0 == entry) {
+        break;
+      }
+      slot = (slot + 1) & (FAST_STOPWORD_SLOT_NUM - 1);
+    }
+  }
+  return handled;
+}
+
+void ObStopWordChecker::build_fast_stopword_table()
+{
+  const int64_t stopword_count = sizeof(ob_stop_word_list) / sizeof(ob_stop_word_list[0]);
+  bool fast_ok = true;
+  MEMSET(fast_stopword_table_, 0, sizeof(fast_stopword_table_));
+  for (int64_t i = 0; fast_ok && i < stopword_count; ++i) {
+    const char *word = ob_stop_word_list[i];
+    const int64_t word_len = STRLEN(word);
+    uint64_t key = static_cast<uint64_t>(word_len) << 40;
+    bool canonical = word_len > 0 && word_len <= FAST_STOPWORD_MAX_LEN;
+    for (int64_t j = 0; canonical && j < word_len; ++j) {
+      const unsigned char c = static_cast<unsigned char>(word[j]);
+      canonical = c >= 'a' && c <= 'z';
+      key |= static_cast<uint64_t>(c) << (j * 8);
+    }
+    if (!canonical) {
+      fast_ok = false;
+    } else {
+      const uint64_t hash = key * 0x9E3779B97F4A7C15ULL;
+      int64_t slot = static_cast<int64_t>((hash >> 58) & (FAST_STOPWORD_SLOT_NUM - 1));
+      int64_t probe = 0;
+      for (; probe < FAST_STOPWORD_SLOT_NUM; ++probe) {
+        const uint64_t entry = fast_stopword_table_[slot];
+        if (entry == key) {
+          break;
+        } else if (0 == entry) {
+          fast_stopword_table_[slot] = key;
+          break;
+        }
+        slot = (slot + 1) & (FAST_STOPWORD_SLOT_NUM - 1);
+      }
+      if (probe == FAST_STOPWORD_SLOT_NUM) {
+        fast_ok = false;
+      }
+    }
+  }
+  fast_stopword_enabled_ = fast_ok;
+  if (!fast_ok) {
+    MEMSET(fast_stopword_table_, 0, sizeof(fast_stopword_table_));
+  }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -164,6 +249,31 @@ bool ObAddWord::is_min_max_word(const int64_t c_len) const
   return flag_.min_max_word() && (c_len < min_token_size_ || c_len > max_token_size_);
 }
 
+static bool is_casedown_stable(const ObString &str)
+{
+  const unsigned char *p = reinterpret_cast<const unsigned char *>(str.ptr());
+  int64_t i = 0;
+  while (i < str.length()) {
+    const unsigned char c = p[i];
+    if (c < 0x80) {
+      if (c >= 'A' && c <= 'Z') {
+        return false;
+      }
+      ++i;
+    } else if ((0xE4 == c || (c >= 0xE5 && c <= 0xE9)) && i + 2 < str.length()) {
+      const unsigned char c1 = p[i + 1];
+      const unsigned char c2 = p[i + 2];
+      if (c1 < (0xE4 == c ? 0xB8 : 0x80) || c1 > 0xBF || c2 < 0x80 || c2 > 0xBF) {
+        return false;
+      }
+      i += 3;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 int ObAddWord::casedown_word(const ObFTWord &src, ObFTWord &dst)
 {
   int ret = OB_SUCCESS;
@@ -171,11 +281,16 @@ int ObAddWord::casedown_word(const ObFTWord &src, ObFTWord &dst)
     ret = OB_INVALID_ARGUMENT;
   } else if (flag_.casedown()) {
     ObString dst_str;
-    if (OB_FAIL(ObCharset::tolower(
-                    word_meta_.get_collation_type(),
-                    src.get_word().get_string(),
-                    dst_str,
-                    allocator_))) {
+    const ObCollationType cs_type = word_meta_.get_collation_type();
+    const ObString &src_str = src.get_word().get_string();
+    if (common::ObCharset::charset_type_by_coll(cs_type) == common::CHARSET_UTF8MB4
+        && is_casedown_stable(src_str)) {
+      if (OB_FAIL(ob_write_string(allocator_, src_str, dst_str))) {
+      } else {
+        ObFTWord tmp(dst_str.length(), dst_str.ptr(), word_meta_);
+        dst = tmp;
+      }
+    } else if (OB_FAIL(ObCharset::tolower(cs_type, src_str, dst_str, allocator_))) {
     } else {
       ObFTWord tmp(dst_str.length(), dst_str.ptr(), word_meta_);
       dst = tmp;

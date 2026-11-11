@@ -254,6 +254,21 @@ int ObJsonBin::create_new_binary(ObIJsonBase *value, ObJsonBin *&new_bin) const
 
   if (OB_FAIL(ret)) {
   } else if (OB_FALSE_IT(new_bin = new (buf) ObJsonBin(allocator))) {
+  } else if (OB_NOT_NULL(value) && is_seek_only_ && !is_schema_
+             && cursor_ == &local_cursor_
+             && get_vertype() == ObJBVerType::J_ARRAY_V0
+             && (OB_ISNULL(ctx_) || OB_ISNULL(ctx_->update_ctx_))) {
+    // Read-only in-row arrays already have a parsed parent header. Reuse
+    // that metadata for the supplied child view; element() still parses
+    // the selected value. Mutable, schema and external cursors use reset_child().
+    new_bin->meta_ = meta_;
+    new_bin->local_cursor_ = local_cursor_;
+    new_bin->cursor_ = &new_bin->local_cursor_;
+    new_bin->pos_ = pos_;
+    new_bin->ctx_ = ctx_;
+    // ctx_ is borrowed; the stack child must never free it.
+    new_bin->is_alloc_ctx_ = false;
+    new_bin->set_seek_flag(is_seek_only);
   } else if (!(json_type() == ObJsonNodeType::J_ARRAY || json_type() == ObJsonNodeType::J_OBJECT || ObJsonVerType::is_opaque_or_string(json_type()))) {
     if (OB_FAIL(reset_child(*new_bin, meta_.type_, pos_, meta_.entry_size_))) {
     } else {

@@ -82,14 +82,20 @@ public:
 
 private:
   int check_stopword_set(const common::ObString &word, bool &is_stopword);
+  void build_fast_stopword_table();
+  bool fast_check_stopword(const common::ObString &word, bool &is_stopword) const;
 
   static const int64_t DEFAULT_STOPWORD_BUCKET_NUM = 37L;
+  static const int64_t FAST_STOPWORD_SLOT_NUM = 64L;
+  static const int64_t FAST_STOPWORD_MAX_LEN = 5L;
   typedef common::hash::ObHashSet<storage::ObFTWord> StopWordSet;
 
   StopWordSet stopword_set_;
   ObObjMeta stopword_type_;
 
   bool inited_ = false;
+  bool fast_stopword_enabled_ = false;
+  uint64_t fast_stopword_table_[FAST_STOPWORD_SLOT_NUM] = {};
 
   static_assert(sizeof(ob_stop_word_list) / sizeof(ob_stop_word_list[0]) <= DEFAULT_STOPWORD_BUCKET_NUM,
               "ob_stop_word_list's number shouldn't be greater than DEFAULT_STOPWORD_BUCKET_NUM");
