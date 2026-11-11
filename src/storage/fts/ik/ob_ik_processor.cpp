@@ -60,6 +60,13 @@ TokenizeContext::TokenizeContext(ObCollationType coll_type,
 int TokenizeContext::init()
 {
   int ret = OB_SUCCESS;
+  const int64_t ik_char_info_bytes =
+      fulltext_len() < static_cast<int64_t>(CHAR_INFO_CACHE_SIZE)
+          ? fulltext_len() : static_cast<int64_t>(CHAR_INFO_CACHE_SIZE);
+  if (ik_char_info_bytes > 0) {
+    MEMSET(char_info_, 0, static_cast<size_t>(ik_char_info_bytes));
+  }
+
 
   if (OB_ISNULL(fulltext_) || fulltext_len_ <= 0) {
     ret = OB_INVALID_ARGUMENT;
@@ -111,8 +118,61 @@ int TokenizeContext::prepare_next_char()
                                                        next_char_len_,
                                                        next_char_type_))) {
   }
+  if (OB_SUCC(ret)) {
+    record_char_info(get_cursor(), next_char_len_, next_char_type_);
+  }
   return ret;
 }
+
+int TokenizeContext::char_info_at(const int64_t offset,
+                                  int64_t &char_len,
+                                  ObFTCharUtil::CharType &char_type) const
+{
+  int ret = OB_ENTRY_NOT_EXIST;
+  const int64_t full_len = fulltext_len();
+  const int64_t limit = full_len < static_cast<int64_t>(CHAR_INFO_CACHE_SIZE)
+                            ? full_len : static_cast<int64_t>(CHAR_INFO_CACHE_SIZE);
+  if (offset >= 0 && offset < limit) {
+    const uint8_t packed = char_info_[offset];
+    const uint8_t len = static_cast<uint8_t>(packed & CHAR_INFO_LEN_MASK);
+    if (0 != packed && len > 0
+        && offset + static_cast<int64_t>(len) <= full_len) {
+      char_len = len;
+      char_type = static_cast<ObFTCharUtil::CharType>(
+          (packed >> CHAR_INFO_LEN_BITS) & CHAR_INFO_TYPE_MASK);
+      ret = OB_SUCCESS;
+    }
+  }
+  if (OB_ENTRY_NOT_EXIST == ret) {
+    // Unseen offsets and the uncached suffix retain the original decode path.
+    if (OB_FAIL(ObCharset::first_valid_char(coll_type_, fulltext_ + offset,
+                                           full_len - offset, char_len))) {
+    } else if (OB_FAIL(ObFTCharUtil::classify_first_char(coll_type_, fulltext_ + offset,
+                                                       char_len, char_type))) {
+    }
+  }
+  return ret;
+}
+
+void TokenizeContext::record_char_info(const int64_t offset,
+                                       const int64_t char_len,
+                                       const ObFTCharUtil::CharType char_type)
+{
+  static_assert(CHAR_INFO_LEN_BITS + CHAR_INFO_TYPE_BITS == 8,
+                "packed char-info must fit one byte");
+  const int64_t full_len = fulltext_len();
+  const int64_t limit = full_len < static_cast<int64_t>(CHAR_INFO_CACHE_SIZE)
+                            ? full_len : static_cast<int64_t>(CHAR_INFO_CACHE_SIZE);
+  const int type = static_cast<int>(char_type);
+  if (offset >= 0 && offset < limit
+      && char_len > 0 && char_len <= CHAR_INFO_LEN_MASK
+      && offset + static_cast<int64_t>(char_len) <= full_len
+      && type >= 0 && type <= CHAR_INFO_TYPE_MASK) {
+    char_info_[offset] = static_cast<uint8_t>(
+        (static_cast<uint8_t>(type) << CHAR_INFO_LEN_BITS) | char_len);
+  }
+}
+
 
 int TokenizeContext::step_next()
 {

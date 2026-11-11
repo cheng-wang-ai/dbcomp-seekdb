@@ -1728,7 +1728,7 @@ static struct VarsInit{
     }();
 
     [&] (){
-      ObSysVars[115].default_value_ = "5" ;
+      ObSysVars[115].default_value_ = "20" ;
       ObSysVars[115].info_ = "The percentage limitation of tenant memory for SQL execution." ;
       ObSysVars[115].name_ = "ob_sql_work_area_percentage" ;
       ObSysVars[115].data_type_ = ObIntType ;
@@ -1738,7 +1738,7 @@ static struct VarsInit{
       ObSysVars[115].id_ = SYS_VAR_OB_SQL_WORK_AREA_PERCENTAGE ;
       cur_max_var_id = MAX(cur_max_var_id, static_cast<int64_t>(SYS_VAR_OB_SQL_WORK_AREA_PERCENTAGE)) ;
       ObSysVarsIdToArrayIdx[SYS_VAR_OB_SQL_WORK_AREA_PERCENTAGE] = 115 ;
-      ObSysVars[115].base_value_ = "5" ;
+      ObSysVars[115].base_value_ = "20" ;
     ObSysVars[115].alias_ = "OB_SV_SQL_WORK_AREA_PERCENTAGE" ;
     }();
 

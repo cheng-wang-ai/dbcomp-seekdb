@@ -112,22 +112,32 @@ int ObIKArbitrator::output_result(TokenizeContext &ctx)
   int ret = OB_SUCCESS;
 
   int64_t char_len = 0;
+  int64_t chain_idx = 0;
   ObIKTokenChain *chain = nullptr;
   for (int64_t current = 0; OB_SUCC(ret) && current < ctx.fulltext_len();) {
     ObFTCharUtil::CharType type;
     // maybe not so good to keep single, check it later
-    if (OB_FAIL(ObCharset::first_valid_char(ctx.collation(),
-                                            ctx.fulltext() + current,
-                                            ctx.fulltext_len() - current,
-                                            char_len))) {
-    } else if (OB_FAIL(ObFTCharUtil::classify_first_char(ctx.collation(),
-                                                         ctx.fulltext() + current,
-                                                         char_len,
-                                                         type))) {
+    if (OB_FAIL(ctx.char_info_at(current, char_len, type))) {
     } else if (ObFTCharUtil::CharType::USELESS == type) {
       current += char_len; // skip useless char
-    } else if (OB_FAIL(chains_.get_refactored(current, chain)) && OB_HASH_NOT_EXIST != ret) {
-    } else if (OB_HASH_NOT_EXIST == ret) {
+    } else {
+      // chains_ is sorted by min_offset and current only moves forward.
+      while (chain_idx < chains_.count()
+             && chains_.at(chain_idx)->min_offset() < current) {
+        ++chain_idx;
+      }
+      if (chain_idx < chains_.count()
+          && chains_.at(chain_idx)->min_offset() == current) {
+        chain = chains_.at(chain_idx++);
+      } else {
+        chain = nullptr;
+      }
+    }
+
+    if (OB_FAIL(ret)) {
+    } else if (ObFTCharUtil::CharType::USELESS == type) {
+      // current already advanced
+    } else if (OB_ISNULL(chain)) {
       ret = OB_SUCCESS;
       if (!keep_single()) {
         // skip single word
@@ -300,16 +310,18 @@ int ObIKArbitrator::remove_conflict(const ObIKToken &token, ObIKTokenChain *opti
 
 int ObIKArbitrator::prepare(TokenizeContext &ctx)
 {
+  UNUSED(ctx);
   int ret = OB_SUCCESS;
-
-  int cal_bucket_num = MAX(ctx.fulltext_len() / 100, 10);
-  cal_bucket_num = MIN(cal_bucket_num, 100);
-  if (OB_FAIL(chains_.create(cal_bucket_num, ObMemAttr("IK ARBITRATE")))) {
+  if (prepared_) {
+    ret = OB_INIT_TWICE;
+  } else {
+    prepared_ = true;
   }
   return ret;
 }
 
-ObIKArbitrator::ObIKArbitrator() : alloc_(lib::ObMemAttr("IK Arbitrator")) {}
+ObIKArbitrator::ObIKArbitrator()
+  : alloc_(lib::ObMemAttr("IK Arbitrator")), chains_(), prepared_(false) {}
 
 int ObIKArbitrator::add_chain(ObIKTokenChain *chain)
 {
@@ -318,7 +330,34 @@ int ObIKArbitrator::add_chain(ObIKTokenChain *chain)
     ret = OB_INVALID_ARGUMENT;
   } else if (chain->list().is_empty()) {
     // no need to add empty chain
-  } else if (OB_FAIL(chains_.set_refactored(chain->min_offset(), chain))) {
+  } else if (0 == chains_.count()
+             || chains_.at(chains_.count() - 1)->min_offset() < chain->min_offset()) {
+    ret = chains_.push_back(chain);
+  } else {
+    const int64_t min_offset = chain->min_offset();
+    int64_t left = 0;
+    int64_t right = chains_.count();
+    while (left < right) {
+      const int64_t mid = left + (right - left) / 2;
+      const int64_t mid_offset = chains_.at(mid)->min_offset();
+      if (min_offset < mid_offset) {
+        right = mid;
+      } else if (min_offset > mid_offset) {
+        left = mid + 1;
+      } else {
+        ret = OB_HASH_EXIST;
+        break;
+      }
+    }
+    if (OB_SUCC(ret)) {
+      if (OB_FAIL(chains_.push_back(chain))) {
+      } else {
+        for (int64_t i = chains_.count() - 1; i > left; --i) {
+          chains_.at(i) = chains_.at(i - 1);
+        }
+        chains_.at(left) = chain;
+      }
+    }
   }
   return ret;
 }

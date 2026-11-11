@@ -47,6 +47,8 @@ public:
 
   int current_char(const char *&ch, uint8_t &char_len);
   int current_char_type(ObFTCharUtil::CharType &type);
+  int char_info_at(const int64_t offset, int64_t &char_len,
+                   ObFTCharUtil::CharType &char_type) const;
 
   int step_next();
 
@@ -73,6 +75,7 @@ public:
 
   int32_t handle_size() const { return handle_size_; }
 
+
 private:
   int prepare_next_char();
 
@@ -91,6 +94,18 @@ private:
   ObList<ObIKToken, ObIAllocator> result_list_;
 
 private:
+  // Verified prefix facts: low nibble length, high nibble type; 0 = unseen.
+  enum {
+    CHAR_INFO_CACHE_SIZE = 4096,
+    CHAR_INFO_LEN_BITS = 4,
+    CHAR_INFO_LEN_MASK = (1 << CHAR_INFO_LEN_BITS) - 1,
+    CHAR_INFO_TYPE_BITS = 4,
+    CHAR_INFO_TYPE_MASK = (1 << CHAR_INFO_TYPE_BITS) - 1
+  };
+  void record_char_info(const int64_t offset,
+                        const int64_t char_len,
+                        const ObFTCharUtil::CharType char_type);
+  uint8_t char_info_[CHAR_INFO_CACHE_SIZE];
   DISALLOW_COPY_AND_ASSIGN(TokenizeContext);
 };
 
