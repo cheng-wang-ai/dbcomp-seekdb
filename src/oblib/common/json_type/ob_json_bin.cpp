@@ -15,6 +15,7 @@
  */
 #define USING_LOG_PREFIX LIB
 #include "ob_json_bin.h"
+#include "common/json_type/ob_json_string_array.h"
 #include "ob_json_tree.h"
 #include "ob_json_diff.h"
 #include "lib/utility/ob_smart_call.h"
@@ -547,6 +548,114 @@ int ObJsonBinSerializer::serialize_json_string(ObJBVerType vertype, const ObStri
   } else if (OB_FAIL(serialization::encode_vi64(result.ptr(), result.capacity(), pos, value.length()))) {
   } else if (OB_FAIL(result.set_length(pos))) {
   } else if (OB_FAIL(result.append(value.ptr(), value.length(), 0))) {
+  }
+  return ret;
+}
+
+int serialize_json_string_array(
+    ObIAllocator *allocator,
+    const ObString *items,
+    const int64_t count,
+    ObString &result)
+{
+  INIT_SUCC(ret);
+  const uint64_t element_count = static_cast<uint64_t>(count);
+  uint64_t node_total_size = 0;
+  uint64_t last_node_size = 0;
+
+  if (OB_UNLIKELY(OB_ISNULL(allocator))) {
+    ret = OB_NOT_INIT;
+  } else if (OB_UNLIKELY(count < 0 || (count > 0 && OB_ISNULL(items)))) {
+    ret = OB_INVALID_ARGUMENT;
+  } else if (OB_UNLIKELY(element_count > static_cast<uint64_t>(INT32_MAX))) {
+    // ObJsonBinSerializer::set_value_entry() takes an int index, matching the generic serializer.
+    ret = OB_SIZE_OVERFLOW;
+  } else {
+    for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+      const int64_t len = items[i].length();
+      if (OB_UNLIKELY(len < 0 || (len > 0 && OB_ISNULL(items[i].ptr())))) {
+        ret = OB_INVALID_ARGUMENT;
+      } else {
+        const uint64_t node_size = static_cast<uint64_t>(sizeof(uint8_t))
+            + static_cast<uint64_t>(serialization::encoded_length_vi64(len))
+            + static_cast<uint64_t>(len);
+        if (OB_UNLIKELY(node_total_size > UINT64_MAX - node_size)) {
+          ret = OB_SIZE_OVERFLOW;
+        } else {
+          node_total_size += node_size;
+          last_node_size = node_size;
+        }
+      }
+    }
+  }
+
+  // This mirrors ObJsonArray::update_serialize_size() exactly.  The estimate
+  // (not the logical JSON length) fixes the encoded width of the array-size
+  // and value-entry fields, so it must not be simplified.
+  uint64_t obj_size = 0;
+  if (OB_SUCC(ret)) {
+    const uint8_t count_type = ObJsonVar::get_var_type(element_count);
+    const uint64_t count_size = ObJsonVar::get_var_size(count_type);
+    const uint64_t estimate_offset_size = static_cast<uint64_t>(sizeof(uint32_t));
+    const uint64_t type_size = static_cast<uint64_t>(sizeof(uint8_t));
+    const uint64_t estimated_total_offset_size = (estimate_offset_size + type_size) * element_count;
+    const uint64_t estimated_total_size = static_cast<uint64_t>(OB_JSON_BIN_OBJ_HEADER_LEN)
+        + count_size + estimate_offset_size + estimated_total_offset_size + node_total_size;
+    const uint64_t last_offset = estimated_total_size - last_node_size;
+    const uint8_t offset_size_type = ObJsonVar::get_var_type(last_offset);
+    const uint64_t offset_type_size = ObJsonVar::get_var_size(offset_size_type);
+    const uint64_t total_offset_size = (offset_type_size + type_size) * element_count;
+    const uint64_t total_size = static_cast<uint64_t>(OB_JSON_BIN_OBJ_HEADER_LEN)
+        + count_size + estimate_offset_size + total_offset_size + node_total_size;
+    const uint8_t array_size_type = ObJsonVar::get_var_type(total_size);
+    const uint64_t array_size = ObJsonVar::get_var_size(array_size_type);
+    obj_size = static_cast<uint64_t>(OB_JSON_BIN_OBJ_HEADER_LEN)
+        + count_size + array_size + total_offset_size + node_total_size;
+  }
+
+  if (OB_FAIL(ret)) {
+    return ret;
+  }
+
+  ObJsonBuffer buffer(allocator);
+  if (OB_FAIL(ObJsonBin::add_doc_header_v0(buffer))) {
+  } else {
+    const int64_t start_pos = buffer.length();
+    ObJsonBinMeta meta;
+    meta.set_type(ObJsonBin::get_array_vertype(), false);
+    meta.set_element_count(element_count);
+    meta.set_element_count_var_type(ObJsonVar::get_var_type(element_count));
+    meta.set_obj_size(obj_size);
+    meta.set_obj_size_var_type(ObJsonVar::get_var_type(obj_size));
+    meta.set_entry_var_type(meta.obj_size_var_type());
+    meta.set_is_continuous(true);
+    meta.calc_entry_array();
+
+    if (OB_FAIL(buffer.reserve(obj_size))) {
+    } else if (OB_FAIL(meta.to_header(buffer))) {
+    } else {
+      char *buf_ptr = buffer.ptr() + start_pos;
+      for (int64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+        const uint64_t value_offset = static_cast<uint64_t>(buffer.length() - start_pos);
+        if (OB_FAIL(ObJsonBinSerializer::set_value_entry(meta, buf_ptr, static_cast<int>(i), value_offset,
+                                    ObJsonBin::get_string_vertype(), false))) {
+        } else if (OB_FAIL(ObJsonBinSerializer::serialize_json_string(ObJsonBin::get_string_vertype(), items[i], buffer))) {
+        } else {
+          buf_ptr = buffer.ptr() + start_pos;
+        }
+      }
+
+      const uint64_t real_obj_size = static_cast<uint64_t>(buffer.length() - start_pos);
+      if (OB_FAIL(ret)) {
+      } else if (OB_UNLIKELY(ObJsonVar::get_var_type(real_obj_size)
+                             > ObJsonVar::get_var_type(obj_size))) {
+        ret = OB_ERR_UNEXPECTED;
+      } else if (OB_FAIL(ObJsonBinSerializer::set_obj_size(meta, buf_ptr, real_obj_size))) {
+      } else if (OB_FAIL(ObJsonBin::set_doc_header_v0(buffer, buffer.length(), false))) {
+      } else {
+        buffer.get_result_string(result);
+      }
+    }
   }
   return ret;
 }

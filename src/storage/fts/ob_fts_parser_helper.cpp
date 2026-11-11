@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <new>
+
 #include "object/ob_object.h"
 #include "storage/fts/ob_fts_struct.h"
 #define USING_LOG_PREFIX STORAGE_FTS
@@ -21,6 +23,8 @@
 #include "storage/fts/ob_fts_parser_helper.h"
 
 #include "common/json_type/ob_json_tree.h"
+#include "common/json_type/ob_json_bin.h"
+#include "common/json_type/ob_json_string_array.h"
 #include "share/ob_force_print_log.h"
 #include "storage/fts/dict/ob_ft_dict_hub.h"
 #include "storage/fts/ob_beng_ft_parser.h"
@@ -508,27 +512,53 @@ int ObFTParseHelper::make_token_array_json(
     common::ObIJsonBase *&json_root)
 {
   int ret = OB_SUCCESS;
-  ObJsonArray *token_array = nullptr;
-  if (OB_UNLIKELY(OB_ISNULL(token_array = OB_NEWx(ObJsonArray, allocator_, allocator_)))) {
-    ret = OB_ALLOCATE_MEMORY_FAILED;
-  } else {
-    for (ObFTWordMap::const_iterator it = words.begin(); OB_SUCC(ret) && it != words.end(); ++it) {
-      ObString key = it->first.get_word().get_string();
-      ObJsonString *token = nullptr;
-      if (OB_UNLIKELY(OB_ISNULL(token = OB_NEWx(ObJsonString, allocator_, key)))) {
+  const int64_t count = words.size();
+  int64_t actual_count = 0;
+  ObString *items = nullptr;
+  json_root = nullptr;
+
+  if (OB_UNLIKELY(OB_ISNULL(allocator_))) {
+    ret = OB_NOT_INIT;
+  } else if (OB_UNLIKELY(count < 0)) {
+    ret = OB_ERR_UNEXPECTED;
+  } else if (count > 0) {
+    if (OB_UNLIKELY(count > INT64_MAX / static_cast<int64_t>(sizeof(ObString)))) {
+      ret = OB_SIZE_OVERFLOW;
+    } else {
+      const int64_t alloc_size = count * static_cast<int64_t>(sizeof(ObString));
+      if (OB_ISNULL(items = static_cast<ObString *>(allocator_->alloc(alloc_size)))) {
         ret = OB_ALLOCATE_MEMORY_FAILED;
       } else {
-        if (OB_FAIL(token_array->append(token))) {
-          OB_DELETEx(ObJsonString, allocator_, token);
-        } else {
+        for (ObFTWordMap::const_iterator it = words.begin();
+             OB_SUCC(ret) && it != words.end();
+             ++it, ++actual_count) {
+          if (OB_UNLIKELY(actual_count >= count)) {
+            ret = OB_ERR_UNEXPECTED;
+          } else {
+            new (&items[actual_count]) ObString(it->first.get_word().get_string());
+          }
         }
       }
-    } // for
+    }
   }
-  if (OB_SUCC(ret)) {
-    json_root = token_array;
+
+  if (OB_SUCC(ret) && actual_count != count) {
+    ret = OB_ERR_UNEXPECTED;
+  }
+  if (OB_FAIL(ret)) {
   } else {
-    OB_DELETEx(ObJsonArray, allocator_, token_array);
+    common::ObString binary;
+    if (OB_FAIL(common::serialize_json_string_array(allocator_, items, actual_count, binary))) {
+    } else {
+      ObJsonBin *json_bin = nullptr;
+      if (OB_ISNULL(json_bin = OB_NEWx(ObJsonBin, allocator_, allocator_))) {
+        ret = OB_ALLOCATE_MEMORY_FAILED;
+      } else if (OB_FAIL(json_bin->reset(binary, 0, nullptr))) {
+        OB_DELETEx(ObJsonBin, allocator_, json_bin);
+      } else {
+        json_root = json_bin;
+      }
+    }
   }
   return ret;
 }

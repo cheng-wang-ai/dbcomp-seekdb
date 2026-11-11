@@ -115,6 +115,10 @@ int ObITextAnalyzer::add_normalizer(
       ObTokenNormalizer *normalizer = static_cast<ObTokenNormalizer *>(token_stream);
       if (OB_FAIL(normalizer->init(ctx.cs_, *get_tail_token_stream()))) {
       } else if (OB_FAIL(analyze_pipeline_.push_back(normalizer))) {
+      } else if (ObTokenNormalizer::ENG_BASIC_NORM == type
+                 && nullptr != ctx.normalizer_output_allocator_) {
+        static_cast<ObBasicEnglishNormalizer *>(normalizer)->set_output_allocator(
+            ctx.normalizer_output_allocator_);
       }
     }
   }

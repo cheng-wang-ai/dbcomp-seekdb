@@ -52,8 +52,80 @@ private:
 };
 
 // All current owners are call-local; never share this map across threads.
-typedef common::hash::ObHashMap<ObFTWord, int64_t,
-                                common::hash::NoPthreadDefendMode> ObFTWordMap;
+namespace fts_token_map {
+template <class T>
+class NodeAllocator
+{
+public:
+  NodeAllocator() : external_(nullptr), attr_(common::ObMemAttr("FTWordMap"))
+  {
+    default_.set_attr(attr_);
+  }
+  void set_allocator(common::ObIAllocator *a) { external_ = a; }
+  void set_attr(const common::ObMemAttr &a) { attr_ = a; default_.set_attr(a); }
+  void set_label(const lib::ObLabel &l) { attr_.label_ = l; default_.set_label(l); }
+  template <class... A>
+  T *alloc(A&... a)
+  {
+    if (nullptr == external_) {
+      return default_.alloc(a...);
+    }
+    void *p = external_->alloc(static_cast<int64_t>(sizeof(T)), attr_);
+    return nullptr == p ? nullptr : new (p) T(a...);
+  }
+  void free(T *p)
+  {
+    if (nullptr == external_) {
+      default_.free(p);
+    } else if (nullptr != p) {
+      p->~T();
+    }
+  }
+  int reserve(const int64_t n) { return nullptr == external_ ? default_.reserve(n) : OB_SUCCESS; }
+  void set_leak_check(const bool c) { default_.set_leak_check(c); }
+private:
+  common::hash::SimpleAllocer<T> default_;
+  common::ObIAllocator *external_;
+  common::ObMemAttr attr_;
+};
+
+class BucketAllocator
+{
+public:
+  BucketAllocator() : BucketAllocator("FTWordMap") {}
+  explicit BucketAllocator(const lib::ObLabel &label)
+    : default_(label), external_(nullptr), attr_(common::ObMemAttr(label)) {}
+  void set_allocator(common::ObIAllocator *a) { external_ = a; }
+  void set_attr(const common::ObMemAttr &a) { attr_ = a; default_.set_attr(a); }
+  void set_label(const lib::ObLabel &l) { attr_.label_ = l; default_.set_label(l); }
+  void *alloc(const int64_t n)
+  {
+    return nullptr == external_ ? default_.alloc(n) : external_->alloc(n, attr_);
+  }
+  void *alloc(const int64_t n, const common::ObMemAttr &a)
+  {
+    return nullptr == external_ ? default_.alloc(n) : external_->alloc(n, a);
+  }
+  void free(void *p) { if (nullptr == external_) { default_.free(p); } }
+private:
+  common::ObMalloc default_;
+  common::ObIAllocator *external_;
+  common::ObMemAttr attr_;
+};
+} // namespace fts_token_map
+
+typedef common::hash::HashMapTypes<ObFTWord, int64_t>::AllocType ObFTWordMapAllocType;
+typedef fts_token_map::NodeAllocator<ObFTWordMapAllocType> ObFTWordMapNodeAllocator;
+typedef fts_token_map::BucketAllocator ObFTWordMapBucketAllocator;
+typedef common::hash::ObHashMap<
+    ObFTWord, int64_t,
+    common::hash::NoPthreadDefendMode,
+    common::hash::hash_func<ObFTWord>,
+    common::hash::equal_to<ObFTWord>,
+    ObFTWordMapNodeAllocator,
+    common::hash::NormalPointer,
+    ObFTWordMapBucketAllocator>
+  ObFTWordMap;
 
 class ObAddWordFlag final
 {

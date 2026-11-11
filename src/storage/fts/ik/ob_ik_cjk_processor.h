@@ -18,6 +18,7 @@
 #define _OCEANBASE_STORAGE_FTS_IK_OB_IK_CJK_PROCESSOR_H_
 
 #include "lib/allocator/ob_allocator.h"
+#include "lib/container/ob_se_array.h"
 #include "storage/fts/dict/ob_ft_dict.h"
 #include "storage/fts/ik/ob_ik_processor.h"
 
@@ -30,8 +31,9 @@ class ObIKCJKProcessor : public ObIIKProcessor
 {
 public:
   ObIKCJKProcessor(const ObIFTDict &dict_main, ObIAllocator &alloc)
-      : hits_(alloc), dict_main_(dict_main), cjk_start_(-1), cjk_end_(-1)
+      : dict_main_(dict_main), cjk_start_(-1), cjk_end_(-1)
   {
+    (void)alloc;
   }
   ~ObIKCJKProcessor() override { hits_.reset(); }
 
@@ -42,7 +44,23 @@ public:
                  const ObFTCharUtil::CharType type) override;
 
 private:
-  ObList<ObDATrieHit, ObIAllocator> hits_;
+  class ActiveHit
+  {
+  public:
+    ActiveHit() : hit_(nullptr, 0) {}
+    explicit ActiveHit(const ObDATrieHit &hit) : hit_(hit) {}
+    ActiveHit(const ActiveHit &other) : hit_(other.hit_) {}
+    ActiveHit &operator=(const ActiveHit &other)
+    {
+      if (this != &other) {
+        hit_ = other.hit_;
+        hit_.dict_ = other.hit_.dict_;
+      }
+      return *this;
+    }
+    ObDATrieHit hit_;
+  };
+  ObSEArray<ActiveHit, 8> hits_;
   const ObIFTDict &dict_main_;
   int64_t cjk_start_;
   int64_t cjk_end_;
