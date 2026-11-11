@@ -20,6 +20,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -283,6 +284,7 @@ void Database::open() {
 }
 
 void Database::close() {
+    compact_invalidate();
     row_cache_clear();
     if (tx_active_) {
         tx_changes_.clear();
@@ -310,6 +312,7 @@ void Database::close() {
 }
 
 void Database::recover() {
+    compact_invalidate();
     row_cache_clear();
     struct stat st {};
     if (::fstat(fd_, &st) != 0) {
@@ -593,6 +596,9 @@ Row Database::read_row_uncached(const Table &table, uint64_t offset) const {
         pread_exact(fd_, &payload[0], header.payload_length, offset + kHeaderSize,
                     "read row payload");
     }
+    if (crc32(payload.data(), payload.size()) != header.crc) {
+        fail("storage_error", "row checksum mismatch");
+    }
     size_t pos = 0;
     uint32_t table_id = read_u32(payload, pos);
     require(table_id == table.id, "row belongs to another table");
@@ -620,6 +626,18 @@ Row Database::read_row_uncached(const Table &table, uint64_t offset) const {
     }
     require(pos == payload.size(), "trailing bytes in row record");
     return row;
+}
+
+size_t Database::row_cache_dynamic_limit() const {
+    return (compact_cache_.valid || compact_building_)
+               ? kCompactCacheLimitBytes
+               : kRowCacheLimitBytes;
+}
+
+void Database::row_cache_trim_to(size_t limit) const {
+    while (row_cache_bytes_ > limit && !row_cache_lru_.empty()) {
+        row_cache_erase(row_cache_lru_.back());
+    }
 }
 
 size_t Database::row_cache_cost(const Row &row) {
@@ -657,10 +675,54 @@ void Database::row_cache_clear() const {
     row_cache_bytes_ = 0;
 }
 
+void Database::compact_clear_data() {
+    static_assert(std::is_nothrow_move_assignable<CompactCache>::value,
+                  "compact cache clear must not throw");
+    compact_cache_ = CompactCache();
+    compact_building_ = false;
+}
+
+void Database::compact_invalidate() {
+    compact_clear_data();
+    compact_negative_valid_ = false;
+    compact_negative_scalar_count_ = 0;
+}
+
+void Database::compact_record_negative(
+    uint32_t table_id, uint32_t vector_column,
+    const std::vector<uint32_t> &scalars) noexcept {
+    compact_negative_valid_ = false;
+    compact_negative_scalar_count_ = 0;
+    if (scalars.size() > kCompactNegativeShapeMax) return;
+    for (size_t i = 0; i < scalars.size(); ++i) {
+        compact_negative_scalars_[i] = scalars[i];
+    }
+    compact_negative_scalar_count_ = scalars.size();
+    compact_negative_table_ = table_id;
+    compact_negative_column_ = vector_column;
+    compact_negative_valid_ = true;
+}
+
+bool Database::compact_negative_matches(
+    uint32_t table_id, uint32_t vector_column,
+    const std::vector<uint32_t> &scalars) const noexcept {
+    if (!compact_negative_valid_ ||
+        compact_negative_table_ != table_id ||
+        compact_negative_column_ != vector_column ||
+        compact_negative_scalar_count_ != scalars.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < scalars.size(); ++i) {
+        if (compact_negative_scalars_[i] != scalars[i]) return false;
+    }
+    return true;
+}
+
 void Database::row_cache_insert(uint64_t offset, uint32_t table_id,
                                 const Row &row) const {
     const size_t cost = row_cache_cost(row);
-    if (cost > kRowCacheMaxEntryBytes || cost > kRowCacheLimitBytes) return;
+    const size_t limit = row_cache_dynamic_limit();
+    if (cost > kRowCacheMaxEntryBytes || cost > limit) return;
     auto existing = row_cache_.find(offset);
     if (existing != row_cache_.end()) {
         if (existing->second.table_id == table_id) {
@@ -673,10 +735,10 @@ void Database::row_cache_insert(uint64_t offset, uint32_t table_id,
     // Evict before insertion so the live cache never temporarily exceeds the
     // stated bound.  The new offset is not in the LRU list yet.
     while (!row_cache_lru_.empty() &&
-           row_cache_bytes_ + cost > kRowCacheLimitBytes) {
+           row_cache_bytes_ + cost > limit) {
         row_cache_erase(row_cache_lru_.back());
     }
-    if (row_cache_bytes_ + cost > kRowCacheLimitBytes) {
+    if (row_cache_bytes_ + cost > limit) {
         row_cache_clear();
         return;
     }
@@ -693,11 +755,10 @@ void Database::row_cache_insert(uint64_t offset, uint32_t table_id,
         return;
     }
     row_cache_bytes_ += inserted.first->second.cost;
-    while (row_cache_bytes_ > kRowCacheLimitBytes &&
-           !row_cache_lru_.empty()) {
+    while (row_cache_bytes_ > limit && !row_cache_lru_.empty()) {
         row_cache_erase(row_cache_lru_.back());
     }
-    if (row_cache_bytes_ > kRowCacheLimitBytes) row_cache_clear();
+    if (row_cache_bytes_ > limit) row_cache_clear();
 }
 
 Row Database::read_row(const Table &table, uint64_t offset) const {
@@ -755,6 +816,7 @@ bool Database::visible_exists(const Table &table, int64_t key) const {
 }
 
 uint64_t Database::append_transaction(std::vector<LogItem> &items) {
+    compact_invalidate();
     uint64_t txid = next_txid_;
     uint64_t start_offset = end_offset_;
     try {
@@ -819,6 +881,7 @@ uint64_t Database::append_transaction(std::vector<LogItem> &items) {
 }
 
 void Database::truncate_tail(uint64_t offset) {
+    compact_invalidate();
     row_cache_clear();
     if (::ftruncate(fd_, static_cast<off_t>(offset)) != 0) {
         fail("storage_error", errno_message("truncate log tail"));
@@ -870,6 +933,7 @@ void Database::commit_index(const Table &table, const IndexDef &index,
 }
 
 void Database::apply_row_put(Table &table, int64_t key, uint64_t offset) {
+    compact_invalidate();
     auto existing = table.live.find(key);
     if (existing != table.live.end()) row_cache_erase(existing->second);
     table.live[key] = offset;
@@ -877,6 +941,7 @@ void Database::apply_row_put(Table &table, int64_t key, uint64_t offset) {
 }
 
 void Database::apply_row_delete(Table &table, int64_t key) {
+    compact_invalidate();
     auto existing = table.live.find(key);
     if (existing != table.live.end()) row_cache_erase(existing->second);
     table.live.erase(key);
@@ -1580,6 +1645,750 @@ std::vector<OutValue> Database::evaluate_output(const SelectPlan &plan,
     return values;
 }
 
+bool Database::compact_filter_supported(
+    const Table &table,
+    const std::vector<ResolvedCondition> &condition) const {
+    for (const ResolvedCondition &item : condition) {
+        if (item.column == table.pk_index) continue;
+        if (item.column >= table.columns.size()) return false;
+        const ColumnDef &column = table.columns[item.column];
+        if (column.type == ColumnType::BigInt) continue;
+        if (column.type == ColumnType::Varchar) continue;
+        return false;
+    }
+    return true;
+}
+
+bool Database::compact_filter_match(const Table &table,
+                                    const CompactCache &cache,
+                                    const ResolvedCondition &condition,
+                                    size_t row) const {
+    int comparison = 0;
+    if (condition.column == table.pk_index) {
+        if (condition.literal.type != ColumnType::BigInt) {
+            fail("type_mismatch", "PK comparison type mismatch");
+        }
+        if (cache.pks[row] < condition.literal.integer) comparison = -1;
+        else if (cache.pks[row] > condition.literal.integer) comparison = 1;
+    } else {
+        const CompactScalarColumn *stored = nullptr;
+        for (const CompactScalarColumn &candidate : cache.scalars) {
+            if (candidate.column == condition.column) {
+                stored = &candidate;
+                break;
+            }
+        }
+        if (stored == nullptr) {
+            fail("storage_error", "compact cache predicate column missing");
+        }
+        if (stored->type == ColumnType::BigInt) {
+            if (condition.literal.type != ColumnType::BigInt) {
+                fail("type_mismatch", "BIGINT comparison type mismatch");
+            }
+            if (stored->integers[row] < condition.literal.integer) {
+                comparison = -1;
+            } else if (stored->integers[row] > condition.literal.integer) {
+                comparison = 1;
+            }
+        } else if (stored->type == ColumnType::Varchar) {
+            if (condition.literal.type != ColumnType::Varchar) {
+                fail("type_mismatch", "VARCHAR comparison type mismatch");
+            }
+            comparison = compare_utf8(stored->texts[row],
+                                      condition.literal.text);
+        } else {
+            fail("storage_error", "invalid compact scalar type");
+        }
+    }
+    return apply_comparison(comparison, condition.op);
+}
+
+bool Database::compact_build(const Table &table, uint32_t vector_column,
+                              const std::vector<uint32_t> &scalar_columns) {
+    if (tx_active_ || compact_building_) return false;
+    if (vector_column >= table.columns.size() ||
+        table.columns[vector_column].type != ColumnType::Vector) {
+        return false;
+    }
+    for (size_t i = 0; i < scalar_columns.size(); ++i) {
+        uint32_t column_id = scalar_columns[i];
+        if (column_id >= table.columns.size() || column_id == table.pk_index) {
+            return false;
+        }
+        const ColumnDef &column = table.columns[column_id];
+        if (column.type != ColumnType::BigInt &&
+            column.type != ColumnType::Varchar) {
+            return false;
+        }
+        if (i > 0 && scalar_columns[i - 1] >= column_id) return false;
+    }
+    const uint32_t dim = table.columns[vector_column].parameter;
+    const size_t count = table.live.size();
+    const size_t max_size = std::numeric_limits<size_t>::max();
+    auto mul = [&](size_t a, size_t b, size_t &out) -> bool {
+        if (a != 0 && b > max_size / a) return false;
+        out = a * b;
+        return true;
+    };
+    auto add = [&](size_t &total, size_t value) -> bool {
+        if (value > max_size - total) return false;
+        total += value;
+        return true;
+    };
+    auto set_negative = [&]() {
+        compact_clear_data();
+        compact_record_negative(table.id, vector_column, scalar_columns);
+    };
+    size_t base = sizeof(CompactCache) + 512;
+    size_t part = 0;
+    if (!mul(count, 8, part) || !add(base, part) || !mul(count, 8, part) ||
+        !add(base, part) || !mul(count, dim, part) ||
+        !mul(part, sizeof(float), part) || !add(base, part) ||
+        !mul(count, 32, part) || !add(base, part) ||
+        !mul(scalar_columns.size(), sizeof(CompactScalarColumn), part) ||
+        !add(base, part)) {
+        set_negative();
+        return false;
+    }
+    for (uint32_t column_id : scalar_columns) {
+        const ColumnDef &column = table.columns[column_id];
+        if (column.type == ColumnType::BigInt) {
+            if (!mul(count, sizeof(int64_t), part) || !add(base, part)) {
+                set_negative();
+                return false;
+            }
+        } else if (!mul(count, sizeof(std::string), part) ||
+                   !add(base, part)) {
+            set_negative();
+            return false;
+        }
+    }
+    if (base > kCompactCacheLimitBytes) {
+        set_negative();
+        return false;
+    }
+    compact_clear_data();
+    compact_building_ = true;
+    row_cache_trim_to(kCompactCacheLimitBytes);
+    try {
+        CompactCache built;
+        built.valid = true;
+        built.table_id = table.id;
+        built.vector_column = vector_column;
+        built.vector_dim = dim;
+        built.pks.reserve(count);
+        built.offsets.reserve(count);
+        built.vectors.reserve(count * dim);
+        built.scalars.reserve(scalar_columns.size());
+        for (uint32_t column_id : scalar_columns) {
+            const ColumnDef &column = table.columns[column_id];
+            CompactScalarColumn scalar;
+            scalar.column = column_id;
+            scalar.type = column.type;
+            if (column.type == ColumnType::BigInt) {
+                scalar.integers.reserve(count);
+            } else {
+                scalar.texts.reserve(count);
+            }
+            built.scalars.push_back(std::move(scalar));
+        }
+        size_t cost = sizeof(CompactCache) + 512;
+        if (!add(cost, built.pks.capacity() * sizeof(int64_t)) ||
+            !add(cost, built.offsets.capacity() * sizeof(uint64_t)) ||
+            !add(cost, built.vectors.capacity() * sizeof(float)) ||
+            !add(cost, built.scalars.capacity() *
+                          sizeof(CompactScalarColumn)) ||
+            !add(cost, count * 32)) {
+            set_negative();
+            return false;
+        }
+        for (const CompactScalarColumn &scalar : built.scalars) {
+            size_t capacity = 0;
+            if (scalar.type == ColumnType::BigInt) {
+                if (!mul(scalar.integers.capacity(), sizeof(int64_t), capacity) ||
+                    !add(cost, capacity)) {
+                    set_negative();
+                    return false;
+                }
+            } else if (!mul(scalar.texts.capacity(), sizeof(std::string),
+                            capacity) ||
+                       !add(cost, capacity)) {
+                set_negative();
+                return false;
+            }
+        }
+        if (cost > kCompactCacheLimitBytes) {
+            set_negative();
+            return false;
+        }
+        bool failed = false;
+        for (const auto &entry : table.live) {
+            Row row = read_row_uncached(table, entry.second);
+            if (row.pk != entry.first) {
+                fail("storage_error", "compact build PK mismatch");
+            }
+            const Value &vector_value = row.values[vector_column];
+            if (vector_value.vector.size() != dim) {
+                fail("storage_error", "compact build vector dimension mismatch");
+            }
+            size_t added = 0;
+            for (const CompactScalarColumn &scalar : built.scalars) {
+                if (scalar.type != ColumnType::Varchar) continue;
+                size_t value_cost = 0;
+                if (!add(value_cost, 32) ||
+                    !add(value_cost,
+                         row.values[scalar.column].text.capacity()) ||
+                    !add(added, value_cost)) {
+                    failed = true;
+                    break;
+                }
+            }
+            if (failed) break;
+            if (cost > max_size - added ||
+                cost + added > kCompactCacheLimitBytes) {
+                failed = true;
+                break;
+            }
+            cost += added;
+            built.pks.push_back(row.pk);
+            built.offsets.push_back(entry.second);
+            built.vectors.insert(built.vectors.end(),
+                                 vector_value.vector.begin(),
+                                 vector_value.vector.end());
+            for (CompactScalarColumn &scalar : built.scalars) {
+                const Value &value = row.values[scalar.column];
+                if (scalar.type == ColumnType::BigInt) {
+                    scalar.integers.push_back(value.integer);
+                } else {
+                    scalar.texts.push_back(value.text);
+                }
+            }
+        }
+        if (failed || built.pks.size() != count) {
+            set_negative();
+            return false;
+        }
+        built.bytes = cost;
+        compact_cache_ = std::move(built);
+        compact_building_ = false;
+        if (compact_negative_matches(table.id, vector_column,
+                                     scalar_columns)) {
+            compact_negative_valid_ = false;
+        }
+        return true;
+    } catch (const std::bad_alloc &) {
+        set_negative();
+        return false;
+    } catch (...) {
+        compact_invalidate();
+        throw;
+    }
+}
+
+bool Database::compact_extend(const Table &table,
+                              const std::vector<uint32_t> &new_scalars,
+                              const std::vector<uint32_t> &target_scalars) {
+    if (tx_active_ || compact_building_ || !compact_cache_.valid ||
+        compact_cache_.table_id != table.id || new_scalars.empty()) {
+        return false;
+    }
+    const CompactCache &cache = compact_cache_;
+    const uint32_t vector_column = cache.vector_column;
+    for (size_t i = 0; i < new_scalars.size(); ++i) {
+        uint32_t column_id = new_scalars[i];
+        if (column_id >= table.columns.size() || column_id == table.pk_index) {
+            return false;
+        }
+        const ColumnDef &column = table.columns[column_id];
+        if (column.type != ColumnType::BigInt &&
+            column.type != ColumnType::Varchar) {
+            return false;
+        }
+        if (i > 0 && new_scalars[i - 1] >= column_id) return false;
+        for (const CompactScalarColumn &existing : cache.scalars) {
+            if (existing.column == column_id) return false;
+        }
+    }
+    const size_t count = cache.pks.size();
+    const size_t max_size = std::numeric_limits<size_t>::max();
+    auto mul = [&](size_t a, size_t b, size_t &out) -> bool {
+        if (a != 0 && b > max_size / a) return false;
+        out = a * b;
+        return true;
+    };
+    auto add = [&](size_t &total, size_t value) -> bool {
+        if (value > max_size - total) return false;
+        total += value;
+        return true;
+    };
+    auto set_negative_keep = [&]() {
+        compact_building_ = false;
+        compact_record_negative(table.id, vector_column, target_scalars);
+    };
+    auto invalidate_keep_negative = [&]() {
+        compact_clear_data();
+        compact_negative_valid_ = false;
+        compact_negative_scalar_count_ = 0;
+    };
+    if (cache.bytes > kCompactCacheLimitBytes ||
+        table.live.size() != cache.pks.size()) {
+        if (table.live.size() != cache.pks.size()) {
+            invalidate_keep_negative();
+        } else {
+            set_negative_keep();
+        }
+        return false;
+    }
+    const size_t remaining = kCompactCacheLimitBytes - cache.bytes;
+    size_t base = sizeof(CompactCache) + 512;
+    size_t part = 0;
+    if (!mul(new_scalars.size(), sizeof(CompactScalarColumn), part) ||
+        !add(base, part) || !mul(count, 32, part) || !add(base, part)) {
+        set_negative_keep();
+        return false;
+    }
+    for (uint32_t column_id : new_scalars) {
+        const ColumnDef &column = table.columns[column_id];
+        if (column.type == ColumnType::BigInt) {
+            if (!mul(count, sizeof(int64_t), part) || !add(base, part)) {
+                set_negative_keep();
+                return false;
+            }
+        } else if (!mul(count, sizeof(std::string), part) ||
+                   !add(base, part)) {
+            set_negative_keep();
+            return false;
+        }
+    }
+    if (base > remaining) {
+        set_negative_keep();
+        return false;
+    }
+    compact_building_ = true;
+    row_cache_trim_to(kCompactCacheLimitBytes);
+    try {
+        std::vector<CompactScalarColumn> additions;
+        additions.reserve(new_scalars.size());
+        for (uint32_t column_id : new_scalars) {
+            const ColumnDef &column = table.columns[column_id];
+            CompactScalarColumn scalar;
+            scalar.column = column_id;
+            scalar.type = column.type;
+            if (column.type == ColumnType::BigInt) {
+                scalar.integers.reserve(count);
+            } else {
+                scalar.texts.reserve(count);
+            }
+            additions.push_back(std::move(scalar));
+        }
+        size_t added_cost = sizeof(CompactCache) + 512;
+        if (!add(added_cost, count * 32)) {
+            set_negative_keep();
+            return false;
+        }
+        for (const CompactScalarColumn &scalar : additions) {
+            size_t capacity = 0;
+            if (scalar.type == ColumnType::BigInt) {
+                if (!mul(scalar.integers.capacity(), sizeof(int64_t), capacity) ||
+                    !add(added_cost, capacity)) {
+                    set_negative_keep();
+                    return false;
+                }
+            } else if (!mul(scalar.texts.capacity(), sizeof(std::string),
+                            capacity) ||
+                       !add(added_cost, capacity)) {
+                set_negative_keep();
+                return false;
+            }
+        }
+        const size_t old_meta_capacity =
+            compact_cache_.scalars.capacity();
+        const size_t target_meta_size =
+            compact_cache_.scalars.size() + additions.size();
+        size_t needed_meta = 0;
+        if (target_meta_size > old_meta_capacity) {
+            if (!mul(target_meta_size - old_meta_capacity,
+                     sizeof(CompactScalarColumn), needed_meta)) {
+                set_negative_keep();
+                return false;
+            }
+        }
+        if (added_cost > remaining ||
+            needed_meta > remaining - added_cost) {
+            set_negative_keep();
+            return false;
+        }
+        bool failed = false;
+        for (size_t row = 0; row < count; ++row) {
+            auto live = table.live.find(cache.pks[row]);
+            if (live == table.live.end() ||
+                live->second != cache.offsets[row] ||
+                table.live.size() != count) {
+                invalidate_keep_negative();
+                return false;
+            }
+            Row full = read_row_uncached(table, cache.offsets[row]);
+            if (full.pk != cache.pks[row]) {
+                fail("storage_error", "compact extension PK mismatch");
+            }
+            size_t string_cost = 0;
+            for (const CompactScalarColumn &scalar : additions) {
+                if (scalar.type == ColumnType::Varchar) {
+                    size_t value_cost = 0;
+                    if (!add(value_cost, 32) ||
+                        !add(value_cost,
+                             full.values[scalar.column].text.capacity()) ||
+                        !add(string_cost, value_cost)) {
+                        failed = true;
+                        break;
+                    }
+                }
+            }
+            if (failed) break;
+            if (added_cost > max_size - string_cost ||
+                cache.bytes + added_cost + string_cost >
+                    kCompactCacheLimitBytes) {
+                failed = true;
+                break;
+            }
+            added_cost += string_cost;
+            for (CompactScalarColumn &scalar : additions) {
+                const Value &value = full.values[scalar.column];
+                if (scalar.type == ColumnType::BigInt) {
+                    scalar.integers.push_back(value.integer);
+                } else {
+                    scalar.texts.push_back(value.text);
+                }
+            }
+        }
+        if (failed) {
+            set_negative_keep();
+            return false;
+        }
+        const size_t old_capacity = compact_cache_.scalars.capacity();
+        try {
+            compact_cache_.scalars.reserve(target_meta_size);
+        } catch (const std::bad_alloc &) {
+            set_negative_keep();
+            return false;
+        }
+        const size_t new_capacity = compact_cache_.scalars.capacity();
+        size_t meta_growth = 0;
+        if (new_capacity > old_capacity &&
+            !mul(new_capacity - old_capacity,
+                 sizeof(CompactScalarColumn), meta_growth)) {
+            compact_invalidate();
+            compact_record_negative(table.id, vector_column,
+                                    target_scalars);
+            return false;
+        }
+        if (cache.bytes + added_cost + meta_growth >
+            kCompactCacheLimitBytes) {
+            compact_invalidate();
+            compact_record_negative(table.id, vector_column,
+                                    target_scalars);
+            return false;
+        }
+        static_assert(
+            std::is_nothrow_move_constructible<CompactScalarColumn>::value,
+            "compact scalar installation must not throw");
+        compact_cache_.bytes += added_cost + meta_growth;
+        try {
+            for (CompactScalarColumn &scalar : additions) {
+                compact_cache_.scalars.push_back(std::move(scalar));
+            }
+        } catch (...) {
+            compact_invalidate();
+            compact_record_negative(table.id, vector_column,
+                                    target_scalars);
+            return false;
+        }
+        compact_building_ = false;
+        if (compact_negative_matches(table.id, vector_column,
+                                     target_scalars)) {
+            compact_negative_valid_ = false;
+        }
+        return true;
+    } catch (const std::bad_alloc &) {
+        set_negative_keep();
+        return false;
+    } catch (...) {
+        compact_invalidate();
+        throw;
+    }
+}
+
+std::vector<OutValue> Database::compact_materialize(
+    const SelectPlan &plan, const Table &table, const CompactCache &cache,
+    size_t row, bool &fallback) {
+    fallback = false;
+    auto scalar_for = [&](uint32_t column_id) -> const CompactScalarColumn * {
+        for (const CompactScalarColumn &scalar : cache.scalars) {
+            if (scalar.column == column_id) return &scalar;
+        }
+        return nullptr;
+    };
+    auto compact_distance = [&](const std::vector<float> &query) -> double {
+        if (query.size() != cache.vector_dim) {
+            fail("dimension_mismatch", "compact distance dimension mismatch");
+        }
+        const float *base = &cache.vectors[row * cache.vector_dim];
+        double sum = 0.0;
+        for (size_t i = 0; i < cache.vector_dim; ++i) {
+            double difference = static_cast<double>(base[i]) -
+                                static_cast<double>(query[i]);
+            sum += difference * difference;
+        }
+        double result = std::sqrt(sum);
+        if (!std::isfinite(result)) {
+            fail("value_out_of_range", "distance is not a finite number");
+        }
+        return result;
+    };
+    std::vector<OutValue> values;
+    values.reserve(plan.outputs.size());
+    for (const SelectPlan::Output &output : plan.outputs) {
+        if (output.distance) {
+            if (output.column != cache.vector_column) {
+                fallback = true;
+                break;
+            }
+            OutValue value;
+            value.kind = OutValue::Kind::Double;
+            value.real = compact_distance(output.query);
+            values.push_back(std::move(value));
+            continue;
+        }
+        if (output.column == table.pk_index) {
+            OutValue value;
+            value.kind = OutValue::Kind::Integer;
+            value.integer = cache.pks[row];
+            values.push_back(std::move(value));
+            continue;
+        }
+        const ColumnDef &column = table.columns[output.column];
+        if (column.type == ColumnType::Vector) {
+            if (output.column != cache.vector_column) {
+                fallback = true;
+                break;
+            }
+            OutValue value;
+            value.kind = OutValue::Kind::Vector;
+            const float *base = &cache.vectors[row * cache.vector_dim];
+            value.vector.assign(base, base + cache.vector_dim);
+            values.push_back(std::move(value));
+            continue;
+        }
+        const CompactScalarColumn *stored = scalar_for(output.column);
+        if (stored == nullptr) {
+            fallback = true;
+            break;
+        }
+        OutValue value;
+        if (stored->type == ColumnType::BigInt) {
+            value.kind = OutValue::Kind::Integer;
+            value.integer = stored->integers[row];
+        } else if (stored->type == ColumnType::Varchar) {
+            value.kind = OutValue::Kind::String;
+            value.text = stored->texts[row];
+        } else {
+            fallback = true;
+            break;
+        }
+        values.push_back(std::move(value));
+    }
+    if (!fallback) return values;
+    Row full;
+    try {
+        if (!load_visible_row(table, cache.pks[row], full)) {
+            fallback = true;
+            return {};
+        }
+    } catch (...) {
+        compact_invalidate();
+        throw;
+    }
+    fallback = false;
+    return evaluate_output(plan, full);
+}
+
+bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
+                                size_t limit, ExecResult &result) {
+    if (tx_active_ || compact_building_ || plan.order.empty()) return false;
+    if (!compact_filter_supported(table, plan.condition)) return false;
+    const SelectPlan::Order &order = plan.order[0];
+    if (!order.from_output || order.output_index >= plan.outputs.size() ||
+        !plan.outputs[order.output_index].distance) {
+        return false;
+    }
+    const SelectPlan::Output &distance_output =
+        plan.outputs[order.output_index];
+    const uint32_t vector_column = distance_output.column;
+    if (vector_column >= table.columns.size() ||
+        table.columns[vector_column].type != ColumnType::Vector) {
+        return false;
+    }
+    std::vector<uint32_t> required_scalars;
+    for (const ResolvedCondition &condition : plan.condition) {
+        if (condition.column == table.pk_index) continue;
+        if (condition.column >= table.columns.size()) return false;
+        const ColumnDef &column = table.columns[condition.column];
+        if (column.type != ColumnType::BigInt &&
+            column.type != ColumnType::Varchar) {
+            return false;
+        }
+        required_scalars.push_back(condition.column);
+    }
+    std::sort(required_scalars.begin(), required_scalars.end());
+    required_scalars.erase(
+        std::unique(required_scalars.begin(), required_scalars.end()),
+        required_scalars.end());
+    auto cache_has = [&](uint32_t column_id) {
+        for (const CompactScalarColumn &scalar : compact_cache_.scalars) {
+            if (scalar.column == column_id) return true;
+        }
+        return false;
+    };
+    auto cache_has_required = [&]() {
+        for (uint32_t column_id : required_scalars) {
+            if (!cache_has(column_id)) return false;
+        }
+        return true;
+    };
+    auto negative_matches = [&](const std::vector<uint32_t> &target) {
+        return compact_negative_matches(table.id, vector_column, target);
+    };
+    if (compact_cache_.valid &&
+        compact_cache_.table_id == table.id &&
+        compact_cache_.vector_column == vector_column) {
+        if (!cache_has_required()) {
+            std::vector<uint32_t> target = required_scalars;
+            for (const CompactScalarColumn &scalar : compact_cache_.scalars) {
+                target.push_back(scalar.column);
+            }
+            std::sort(target.begin(), target.end());
+            target.erase(std::unique(target.begin(), target.end()),
+                         target.end());
+            if (negative_matches(target)) return false;
+            std::vector<uint32_t> missing;
+            for (uint32_t column_id : target) {
+                if (!cache_has(column_id)) missing.push_back(column_id);
+            }
+            if (!compact_extend(table, missing, target)) return false;
+        }
+    } else {
+        std::vector<uint32_t> target = required_scalars;
+        if (negative_matches(target)) return false;
+        if (compact_cache_.valid) {
+            compact_clear_data();
+            compact_negative_valid_ = false;
+            compact_negative_scalar_count_ = 0;
+        }
+        if (!compact_build(table, vector_column, target)) return false;
+    }
+    const CompactCache &cache = compact_cache_;
+    if (!cache.valid || cache.table_id != table.id ||
+        cache.vector_column != vector_column ||
+        cache.vector_dim != table.columns[vector_column].parameter ||
+        cache.pks.size() != cache.offsets.size() ||
+        cache.pks.size() != table.live.size() ||
+        cache.vectors.size() != cache.pks.size() * cache.vector_dim) {
+        compact_clear_data();
+        compact_negative_valid_ = false;
+        compact_negative_scalar_count_ = 0;
+        return false;
+    }
+    for (const CompactScalarColumn &scalar : cache.scalars) {
+        if ((scalar.type == ColumnType::BigInt &&
+             scalar.integers.size() != cache.pks.size()) ||
+            (scalar.type == ColumnType::Varchar &&
+             scalar.texts.size() != cache.pks.size())) {
+            compact_clear_data();
+            compact_negative_valid_ = false;
+            compact_negative_scalar_count_ = 0;
+            return false;
+        }
+    }
+    if (!cache_has_required()) return false;
+    struct Winner {
+        double distance = 0.0;
+        int64_t pk = 0;
+        size_t row = 0;
+    };
+    struct WinnerLess {
+        bool operator()(const Winner &a, const Winner &b) const {
+            if (a.distance != b.distance) return a.distance < b.distance;
+            return a.pk < b.pk;
+        }
+    };
+    if (limit == 0) {
+        result.rows.clear();
+        return true;
+    }
+    std::priority_queue<Winner, std::vector<Winner>, WinnerLess> heap;
+    for (size_t row = 0; row < cache.pks.size(); ++row) {
+        auto live = table.live.find(cache.pks[row]);
+        if (live == table.live.end() || live->second != cache.offsets[row]) {
+            compact_clear_data();
+            compact_negative_valid_ = false;
+            compact_negative_scalar_count_ = 0;
+            return false;
+        }
+        bool matches = true;
+        for (const ResolvedCondition &condition : plan.condition) {
+            if (!compact_filter_match(table, cache, condition, row)) {
+                matches = false;
+                break;
+            }
+        }
+        if (!matches) continue;
+        const float *base = &cache.vectors[row * cache.vector_dim];
+        double sum = 0.0;
+        for (uint32_t i = 0; i < cache.vector_dim; ++i) {
+            double difference = static_cast<double>(base[i]) -
+                                static_cast<double>(distance_output.query[i]);
+            sum += difference * difference;
+        }
+        double distance = std::sqrt(sum);
+        if (!std::isfinite(distance)) {
+            fail("value_out_of_range", "distance is not a finite number");
+        }
+        Winner winner;
+        winner.distance = distance;
+        winner.pk = cache.pks[row];
+        winner.row = row;
+        if (heap.size() < limit) {
+            heap.push(winner);
+        } else if (WinnerLess{}(winner, heap.top())) {
+            heap.pop();
+            heap.push(winner);
+        }
+    }
+    std::vector<Winner> winners;
+    winners.reserve(heap.size());
+    while (!heap.empty()) {
+        winners.push_back(heap.top());
+        heap.pop();
+    }
+    std::sort(winners.begin(), winners.end(), WinnerLess{});
+    std::vector<std::vector<OutValue>> selected;
+    selected.reserve(winners.size());
+    for (const Winner &winner : winners) {
+        bool fallback = false;
+        std::vector<OutValue> projected =
+            compact_materialize(plan, table, cache, winner.row, fallback);
+        if (fallback) {
+            compact_clear_data();
+            compact_negative_valid_ = false;
+            compact_negative_scalar_count_ = 0;
+            return false;
+        }
+        selected.push_back(std::move(projected));
+    }
+    result.rows = std::move(selected);
+    return true;
+}
+
 namespace {
 
 int compare_out_values(const OutValue &a, const OutValue &b) {
@@ -1721,6 +2530,10 @@ ExecResult Database::execute_select(const SelectStmt &stmt,
         const SelectPlan::Output &distance_output =
             plan.outputs[order.output_index];
         const size_t limit = limit_to_size(plan.limit);
+        if (!tx_active_ &&
+            compact_try_topk(plan, table, limit, result)) {
+            return result;
+        }
         struct TopCandidate {
             double distance = 0.0;
             int64_t pk = 0;

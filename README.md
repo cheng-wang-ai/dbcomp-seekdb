@@ -134,7 +134,8 @@ Rows and vectors are read from the log one record at a time during scans, with
 a disk fallback for every read.  A small LRU row cache is keyed by the
 immutable log offset:
 
-- limit: 32 MiB of conservatively estimated cache memory;
+- limit: 32 MiB of conservatively estimated full-row cache memory when no
+  compact view exists (16 MiB while a compact view exists);
 - a single row estimated above 1 MiB is never cached;
 - the estimate includes the entry object, map/list/allocator overhead and all
   string/vector/value capacities, not just payload bytes;
@@ -169,6 +170,46 @@ row before cache insertion.  DESC, non-redundant secondary ordering, no-limit
 and all other shapes retain the general fallback.  This v3 source was later
 compiled and correctness-tested under the bounded gate; no v3 performance
 benchmark has been run.
+
+The compact-v4 candidate adds a single-table, fast-path-only compact scan cache
+for exactly the same eligible shape.  It stores contiguous little-endian
+float32 ordering-vector values, signed PKs, current committed log offsets and
+only the scalar predicate columns currently needed by the query (plus any
+already-cached predicate columns retained for reuse).  Unused VARCHAR columns,
+including long payloads, consume no compact space unless a predicate actually
+requires them; eligibility is decided by actual string capacities and the
+shared budget, not by a fixed declared-length cutoff.  The compact cache and
+the existing row LRU share a 32 MiB total: compact can use at most 16 MiB and
+the row LRU is limited to the other 16 MiB while a compact view exists; the
+full 32 MiB row LRU is restored when no compact view exists.  New predicate
+columns extend the compact scalar set in place.  Extension reserves the full
+destination scalar-metadata capacity and accounts the actual destination
+capacity growth before installing any column; a no-throw move static assertion
+and a defensive partial-install catch clear the whole compact view rather than
+retain unaccounted columns.  The old view is preserved when precheck/reserve
+fails before metadata growth; otherwise it is cleared atomically.  The
+shape-specific negative memo is fixed-size and written without allocation, so
+allocation-failure fallback cannot throw while recording it.  The builder
+streams `read_row_uncached`
+with live-offset checks and holds only one decoded row, so it does not populate
+the full-row LRU with every source row.  Once K winners exist, a candidate that
+cannot beat the worst distance/PK key is rejected before any heap operation.
+Cached scalar predicates are compared by const reference through the existing
+Unicode comparator, and PK predicates use the full signed 64-bit key.
+
+Direct PK/vector/needed-scalar/distance projections are materialized from the
+compact view; any other projected columns are read from the existing
+full-row/disk path, only for final winners.  Multiple distance outputs,
+projected ordering vectors, aliases, hidden PK ordering and LIMIT remain exact.
+Explicit transactions bypass the compact view entirely; committed writes,
+same-PK reinsert, recovery, close, tail truncation and WAL cleanup/poison
+invalidate it.  Pure row-LRU eviction/allocation failure never frees a compact
+view.  Known storage/checksum errors clear/disable the compact view and
+propagate.  Unsupported or over-budget vectors, filters and missing generations
+fall back to the v3/general path.  No approximate recall relaxation
+or query-answer cache is used.  The compact-v4 source was correctness-tested
+under the bounded gate; its logical-pread check is not a timing, cgroup-I/O,
+E, rank or score measurement.
 
 ### Recovery and ready
 
@@ -207,7 +248,9 @@ the record log.
 
 The frozen upstream inputs (`mysqltest/`, `protocol_check/`,
 `STDIO_PROTOCOL.md`, `.github/`) are not modified.  Independent black-box
-tests live in `tests/run_tests.py` and use only the JSONL process interface.
+tests live in `tests/run_tests.py`, `tests/cache_tests.py`,
+`tests/topk_v3_tests.py` and `tests/compact_v4_tests.py` and use only the JSONL
+process interface.
 
 Public cases (all 20) run against a local process with a temporary database
 under this checkout:
@@ -290,7 +333,7 @@ two SIGKILLs. A native 96 MiB RLIMIT_AS check passed with 57,000 rows and
 peak process VmHWM was 40,050,688 bytes. This excludes cgroup page-cache
 accounting. Committed actual evidence is in `agent/VALIDATION_CACHE_V2.json`;
 `agent/conversation.json` keeps human, agent and tool contributions separate.
-Formal evaluation remains pending.
+The cache-v2 formal record later passed admission with E1249.927979; these local timings apply only to cache-v2.
 
 The benchmark defaults to 10,000 rows, 128 dimensions, 100 rows per autocommit
 INSERT, 1,000 TopK queries (half filtered, K=10), and serial A1/B/A2 runs in
@@ -337,6 +380,64 @@ limit and with ASAN/UBSAN (no address limit for shadow memory). These checks
 are correctness evidence, not cgroup memory/I/O or performance results. Actual
 records are committed in `agent/VALIDATION_TOPK_V3.json`.
 
+### Compact v4-atomic correctness and logical-pread validation
+
+The atomic compact-v4 release was built into
+`.validation/compact-v4-atomic-release/minivectordb` with `g++ 13.3.0`, C++17
+`-O2 -Wall -Wextra -Wpedantic`, `-j1`, under `nice 19` and a child
+`ulimit -v 524288`.  Binary SHA-256 is
+`f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2`.
+The clean baseline snapshot is `.validation/compact-v4-baseline/` at commit
+`b97dc7bc179d79e8966797b8ccc48949b99e4ab4`; the separately labeled pre-atomic
+draft snapshot is `.validation/compact-v4-before-atomic/` and is **not** equal
+to that baseline.
+
+| Bounded final check | Result | Evidence |
+| --- | ---: | --- |
+| Frozen handshake | 1/1 PASS | `.validation/compact-v4-atomic-final-handshake/result.json` |
+| Frozen public cases | 20/20 PASS | `.validation/compact-v4-atomic-final-public/result.json` |
+| `tests/run_tests.py` | 19/19 PASS | `.validation/compact-v4-atomic-final-legacy/summary.json` |
+| `tests/cache_tests.py --include-slow` | 5/5 PASS | `.validation/compact-v4-atomic-final-cache/summary.json` |
+| `tests/topk_v3_tests.py --include-slow` | 3/3 PASS | `.validation/compact-v4-atomic-final-topk/summary.json` |
+| `tests/compact_v4_tests.py --include-slow` | 9/9 PASS | `.validation/compact-v4-atomic-final-compact/summary.json` |
+| ASAN/UBSAN compact suite | 8/8 PASS (fault-injection test skipped) | `.validation/compact-v4-atomic-final-asan-tests/summary.json` |
+| ASAN/UBSAN TopK-v3 suite | 3/3 PASS | `.validation/compact-v4-atomic-final-asan-topk/summary.json` |
+
+The atomic ASAN/UBSAN binary SHA-256 is
+`e0b1ce385bcad887a9974ad10f90a0822d222ae56b7babd63e42c929a4de1cb0`; it
+was compiled under the 512 MiB child limit with `-O1 -g
+-fno-var-tracking -fno-var-tracking-assignments
+-fsanitize=address,undefined -fno-omit-frame-pointer`.  Sanitizer runtime tests
+had no virtual-memory limit and used
+`ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1`.  The final atomic build
+fits the 512 MiB compile limit; earlier pre-atomic sanitizer build failures are
+preserved separately.
+
+A separate `.validation/pread-layout-v4-atomic` controller reused the original
+`LD_PRELOAD` read shim (`ef4786f...`), the same fixed 700 x 128 workload and
+vector/query SHA-256 (`a21150c7...`), and four fresh one/two-query processes.
+All independent float32 brute-force truth checks passed.  The narrow and wide
+second-query increments were both **0 calls / 0 bytes**, compared with the old
+H1 wide increment of **1,400 calls / 46,267,550 bytes**.  This is a logical
+`pread` count only: not physical cgroup `io.stat`, wall time, E, rank or score.
+The full commands, codes, hashes, limits, failure-atomicity reasoning and logs
+are recorded in `.validation/COMPACT_V4_ATOMIC_VALIDATION.json`; the earlier
+`.validation/COMPACT_V4_VALIDATION.json` is retained as pre-atomic historical
+evidence.
+
+The supervisor built the pinned static Docker image
+`sha256:68662b8bf161854cc6e4aeb9a166fb3b80faae59d26eb0bf33b430bf3f3af98b`
+and verified all nine source files against the current atomic candidate. The
+image passed the original handshake and 20 public cases. Its exact executable
+passed the independent 368-request model (300 random operations, 52 expected
+errors, two SIGKILLs) and a 125-request projection-lifetime test with 1,200 wide
+rows and 108,065,855 bytes of data under a native 96 MiB address-space limit.
+The latter checks retained winner projections across cache eviction and does
+not measure cgroup page-cache accounting. Actual outputs, version bindings and
+the preserved earlier fixture failure are in `agent/VALIDATION_COMPACT_V4.json`.
+No allocation-fault injection was performed; extension failure atomicity is
+supported by the focused budget/capacity regression and structural review.
+
 ## Source layout
 
 | Path | Purpose |
@@ -349,6 +450,7 @@ records are committed in `agent/VALIDATION_TOPK_V3.json`.
 | `tests/run_tests.py` | independent black-box regression suite |
 | `tests/cache_tests.py` | targeted cache visibility/eviction/SIGKILL regressions |
 | `tests/topk_v3_tests.py` | exact-TopK ties/fallbacks/overlay/eviction regressions |
+| `tests/compact_v4_tests.py` | compact cache predicates/extension/writes/wide-row/fallback/poison regressions |
 | `tests/benchmark_vector.py` | local paired A1/B/A2 TopK timing harness (stdlib only) |
 | `tests/fault_inject.c` | test-only LD_PRELOAD fault shim for WAL cleanup |
 | `Makefile`, `Dockerfile` | local build and container build |
@@ -362,18 +464,23 @@ records are committed in `agent/VALIDATION_TOPK_V3.json`.
 - The log is append-only and is not compacted.  Repeated rewrites grow disk
   usage; recovery time is proportional to the committed log length.  The
   primary-key/offset directory is compact but lives in memory.
-- The 32 MiB LRU row cache is per process, starts cold and is not persisted.
-  One local A1/B/A2 run measured a ~79% lower query total for cache-v2,
-  with process-only `VmHWM` rising from 5,704 KiB to 13,416 KiB.  This is a
-  single local timing diagnostic, not an official performance result, and it
-  does not establish hidden-case behavior or a formal E/rank/score.
-- A fresh ASAN/UBSAN run covered the v3 TopK-v3 and cache suites only; it did
-  not cover every legacy suite. No v3 benchmark, cgroup accounting or formal
-  v3 evaluation exists in this commit.
+- The 32 MiB cache budget is per process, starts cold and is not persisted.
+  When a compact scan view exists it is split as at most 16 MiB compact plus
+  16 MiB full-row LRU; otherwise the full-row LRU may use all 32 MiB.  One
+  local A1/B/A2 run measured a ~79% lower query total for cache-v2, with
+  process-only `VmHWM` rising from 5,704 KiB to 13,416 KiB.  This is a single
+  local timing diagnostic for cache-v2, not a compact-v4 or official
+  performance result, and it does not establish hidden-case behavior or a
+  formal E/rank/score.
+- A fresh ASAN/UBSAN run covered the atomic compact-v4 suite (8/8; the
+  LD_PRELOAD fault case is skipped for sanitizer binaries) and TopK-v3 (3/3).
+  It did not cover every legacy suite. No compact-v4 benchmark, cgroup
+  accounting or formal v4 evaluation exists in this commit.
 - Official feedback for the earlier cache submission record `47249749` reports
   MySQL admission PASS and E `1249.927979` versus baseline `789.297906`.
-  Those are official metrics for that cache submission, not for v3; no local
-  v3 speedup is claimed.
+  The TopK-v3 record `47249789` also passed admission with E `1447.336424`.
+  These metrics belong to their exact submitted versions. Compact-v4 has no
+  formal result, and no local v3/v4 speedup is claimed.
 - `tests/benchmark_vector.py` is a local non-official A1/B/A2 timing harness.
   It records process RSS/`/proc` diagnostics only, not cgroup
   `memory.peak`/`io.stat`; it does not produce official E, rank or scores.

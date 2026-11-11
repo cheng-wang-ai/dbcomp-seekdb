@@ -1,0 +1,909 @@
+{
+  "scope": "Compact-v4 atomic candidate; actual local correctness and logical-read evidence. Not a formal v4 score or wall-time comparison.",
+  "createdAt": "2026-11-11T04:49:07.954426+00:00",
+  "sourceProof": {
+    "verifiedAt": "2026-11-11T04:19:28.150551+00:00",
+    "runtimeImageId": "sha256:68662b8bf161854cc6e4aeb9a166fb3b80faae59d26eb0bf33b430bf3f3af98b",
+    "builderImageId": "6606b9a159c7",
+    "source_sha256": {
+      "src/db.cpp": "52387c1b83e6ab7303165653f241b411d243bb8777633cf4191214303ceaf55e",
+      "src/db.h": "9c22223ed66c98f8eaca2ec138a3e4025d79fa4ab844905cb64b64295dbcc4cb",
+      "src/json.cpp": "118b3122876ff68fa50beb6cc132e6c7244f683578c0a1fc893998824cc68f95",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "60b665d216a3d34715e84fe71f6a5f277bd63eb988099c47c0b8b9b823dad1c5",
+      "src/sql.cpp": "f131a7b8c8e2fca022067db4d6a1728887134523cd7b5a632e8773d44669223e",
+      "src/sql.h": "03e4b7ceb5335d70b5586f25d9870c4dc9e427f500970696c75199204bb54b89",
+      "src/util.cpp": "a3aa79b01ad8a63a519320180fdfb190d1dff9e03af5fbd3c43086f08241fd02",
+      "src/util.h": "13765171ee6c3f43a9ef1b6ded663cc2cfdfffd35e1fa9efa028ba8eba76eb1a"
+    },
+    "allNineSourcesEqual": true,
+    "binary_sha256": "625993390eb05508462da9cf355afdc6a5649fe7d0ff753ad7ece390b827f4ec",
+    "binary": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/artifacts/minivectordb-docker-v4"
+  },
+  "dsh": {
+    "scope": "compact-v4-atomic extension installation and bounded correctness/logical-read checks; no timing, cgroup I/O, E, rank, score or formal submission",
+    "base": {
+      "commit": "b97dc7bc179d79e8966797b8ccc48949b99e4ab4",
+      "cleanSnapshot": ".validation/compact-v4-baseline/source-proof.json",
+      "cleanSnapshotSha256": "a2d5d763ff4b25a1e52c73dfb15cf07f4efa1d944f197857597540cf3f465812",
+      "preAtomicDraftSnapshot": ".validation/compact-v4-before-atomic/SOURCE-PROOF.json",
+      "preAtomicDraftSnapshotSha256": "5d9e55fea60ccc59974f148bbcffea99b340638347473249e12f4fd61d2aa54b",
+      "preAtomicDraftLabel": "DRAFT — NOT parent b97; preserves the pre-fix implementation and its 18351ef/4893cb2 binaries"
+    },
+    "hashes": {
+      "src/db.cpp": "52387c1b83e6ab7303165653f241b411d243bb8777633cf4191214303ceaf55e",
+      "src/db.h": "9c22223ed66c98f8eaca2ec138a3e4025d79fa4ab844905cb64b64295dbcc4cb",
+      "tests/compact_v4_tests.py": "6e326542a563fbbf02f98adad109db61898b60245aa4e088c6348994cefa729b",
+      "README.md": "aeeb1f542d075513e1b0494bf11befab5a033d3f43e07fdffb18b6d8d7abdf29",
+      "atomic_release_binary": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+      "atomic_asan_binary": "e0b1ce385bcad887a9974ad10f90a0822d222ae56b7babd63e42c929a4de1cb0",
+      "pre_atomic_release_binary": "18351ef64ddf0635b24575e88e98bf917c9ee5d482cbd131b59b286d1f1d6a4c",
+      "pre_atomic_asan_binary": "4893cb255f5594f01d4d486cecd460be1cd27d380faaa9083c299d240804edc6",
+      "pread_controller": "b94fa01b1b86d8733272ddae11f1c73ba609225a4621355e767cb1bdc2568b93",
+      "pread_shim": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+      "pread_old_h1_summary": "9332c26c61386885210c6e232c24ac3132d2c4f63869a961c60766f6d0118741",
+      "historical_pre_atomic_validation": "6a07462c52bf182226d480c12b82cc21c7583470e633cdfed38c296a99a41857"
+    },
+    "compiler": {
+      "gxx": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "release_flags": "-std=c++17 -O2 -Wall -Wextra -Wpedantic",
+      "asan_flags": "-std=c++17 -O1 -g -fno-var-tracking -fno-var-tracking-assignments -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic",
+      "jobs": 1,
+      "nice": 19,
+      "compile_virtual_memory_kib": 524288
+    },
+    "failure_atomicity": {
+      "supervisor_major": "extension installation must stay atomic on allocation failure",
+      "supervisor_review_file": "agent/SUPERVISOR_REVIEW.md (not edited by this work)",
+      "status": "resolved in current source and focused checks; supervisor re-review/publication pending",
+      "published_claim": false,
+      "reasoning": [
+        "Extension reserves the complete destination compact_cache_.scalars capacity before moving any additions.",
+        "The actual destination capacity growth is measured after reserve and checked/accounted before the first move; compact_cache_.bytes is updated before installation.",
+        "CompactScalarColumn is statically asserted nothrow-move-constructible; with destination capacity reserved, installation performs no allocating reallocation after the first move.",
+        "A defensive catch around installation clears the entire compact view and records the negative shape; it never retains partially installed unaccounted columns.",
+        "If reserve or a pre-metadata-growth check fails, no destination metadata grew and the old view is preserved.",
+        "If actual destination capacity growth exceeds budget, the entire compact view is cleared atomically before fallback.",
+        "The negative memo is now a fixed 4096-entry uint32 shape array with a count, so recording it cannot allocate or throw from a bad_alloc handler.",
+        "Storage/checksum exceptions in build, extension and full-row winner projection clear/disable the compact view and propagate; they are not converted into silent fallback or skipped rows.",
+        "Row-LRU eviction/clear/allocation failure remains independent of compact-cache invalidation."
+      ],
+      "previous_pre_atomic_defect": "compact_extend pushed additions into the live scalars vector and updated bytes only afterwards; a later push bad_alloc could retain partially installed columns with stale accounting. Preserved in the pre-atomic snapshot."
+    },
+    "new_regression": {
+      "name": "test_compact_extension_metadata_and_budget_fallback",
+      "path": "tests/compact_v4_tests.py",
+      "coverage": [
+        "grows predicate columns one at a time (six BIGINT predicates) across destination vector metadata capacity growth",
+        "validates exact rows at each extension against an independent model",
+        "attempts a 128 KiB VARCHAR predicate whose actual values exceed the remaining compact budget, requiring fallback",
+        "verifies the old six-predicate view remains usable after the failed oversized extension",
+        "updates a row, checks the old predicate after commit, then SIGKILLs/restarts and checks again"
+      ],
+      "allocation_fault_injection": "not executed; structural no-throw proof plus focused oversized-extension coverage"
+    },
+    "commands": [
+      {
+        "name": "atomic release build",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O2 -Wall -Wextra -Wpedantic\" BUILD_DIR=.validation/compact-v4-atomic-release'",
+        "exit": 0,
+        "log": ".validation/compact-v4-atomic-release-build.log"
+      },
+      {
+        "name": "atomic ASAN/UBSAN build",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec make -j1 CXX=g++ CXXFLAGS=\"-std=c++17 -O1 -g -fno-var-tracking -fno-var-tracking-assignments -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wpedantic\" LDFLAGS=\"-fsanitize=address,undefined\" BUILD_DIR=.validation/compact-v4-atomic-asan'",
+        "exit": 0,
+        "log": ".validation/compact-v4-atomic-asan-build.log"
+      },
+      {
+        "name": "frozen handshake",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; export TMPDIR=...; exec python3 protocol_check/run.py --command '[atomic_binary,--data-dir,{data_dir}]' --handshake-only --output .validation/compact-v4-atomic-final-handshake'",
+        "exit": 0
+      },
+      {
+        "name": "frozen public",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; export TMPDIR=...; exec python3 protocol_check/run.py --command '[atomic_binary,--data-dir,{data_dir}]' --output .validation/compact-v4-atomic-final-public'",
+        "exit": 0,
+        "passed": 20
+      },
+      {
+        "name": "legacy",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/run_tests.py --binary .validation/compact-v4-atomic-release/minivectordb --work-dir .validation/compact-v4-atomic-final-legacy'",
+        "exit": 0,
+        "passed": 19
+      },
+      {
+        "name": "cache",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/cache_tests.py --binary .validation/compact-v4-atomic-release/minivectordb --work-dir .validation/compact-v4-atomic-final-cache --include-slow'",
+        "exit": 0,
+        "passed": 5
+      },
+      {
+        "name": "TopK-v3",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/topk_v3_tests.py --binary .validation/compact-v4-atomic-release/minivectordb --work-dir .validation/compact-v4-atomic-final-topk --include-slow'",
+        "exit": 0,
+        "passed": 3
+      },
+      {
+        "name": "compact new suite",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 tests/compact_v4_tests.py --binary .validation/compact-v4-atomic-release/minivectordb --work-dir .validation/compact-v4-atomic-final-compact --include-slow'",
+        "exit": 0,
+        "passed": 9
+      },
+      {
+        "name": "ASAN compact",
+        "command": "nice -n 19 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/compact_v4_tests.py --binary .validation/compact-v4-atomic-asan/minivectordb --work-dir .validation/compact-v4-atomic-final-asan-tests --include-slow",
+        "exit": 0,
+        "passed": 8,
+        "skipped": "test_compact_poison_after_warm (LD_PRELOAD skipped for sanitizer)"
+      },
+      {
+        "name": "ASAN TopK-v3",
+        "command": "nice -n 19 env ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1 python3 tests/topk_v3_tests.py --binary .validation/compact-v4-atomic-asan/minivectordb --work-dir .validation/compact-v4-atomic-final-asan-topk --include-slow",
+        "exit": 0,
+        "passed": 3
+      },
+      {
+        "name": "atomic logical pread",
+        "command": "nice -n 19 bash -c 'ulimit -v 524288; exec python3 .validation/pread-layout-v4-atomic/run_experiment.py'",
+        "exit": 0,
+        "log": ".validation/pread-layout-v4-atomic/experiment.log",
+        "passed": 4
+      }
+    ],
+    "limits": {
+      "compile_and_normal_tests_virtual_memory_kib": 524288,
+      "asan_runtime_virtual_memory_limit": null,
+      "asan_options": "quarantine_size_mb=16:detect_leaks=1",
+      "min_free_disk_bytes": 536870912,
+      "min_mem_available_bytes": 1073741824,
+      "benchmark_or_timing": false
+    },
+    "logical_pread": {
+      "binary_sha256": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+      "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+      "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+      "runs": {
+        "narrow1": {
+          "calls": 1400,
+          "bytes": 392350,
+          "dataset_log_bytes": 394432,
+          "truth_checks": 1,
+          "status": "PASS"
+        },
+        "narrow2": {
+          "calls": 1400,
+          "bytes": 392350,
+          "dataset_log_bytes": 394432,
+          "truth_checks": 2,
+          "status": "PASS"
+        },
+        "wide1": {
+          "calls": 1400,
+          "bytes": 46267550,
+          "dataset_log_bytes": 46269632,
+          "truth_checks": 1,
+          "status": "PASS"
+        },
+        "wide2": {
+          "calls": 1400,
+          "bytes": 46267550,
+          "dataset_log_bytes": 46269632,
+          "truth_checks": 2,
+          "status": "PASS"
+        }
+      },
+      "narrow_second_query_increment": {
+        "calls": 0,
+        "bytes": 0
+      },
+      "wide_second_query_increment": {
+        "calls": 0,
+        "bytes": 0
+      },
+      "old_h1_wide_second_query": {
+        "calls": 1400,
+        "bytes": 46267550,
+        "source": ".validation/pread-layout-experiment/summary.json"
+      },
+      "instrumentation_cold_calls_positive": true,
+      "all_truth_checks_passed": true,
+      "one_database_at_a_time": true,
+      "generated_data_dirs_removed_after_success": true,
+      "scope": "logical pread calls/returned bytes only; not physical cgroup io.stat, wall-clock, E, rank or score"
+    },
+    "preserved_failures_and_history": [
+      ".validation/compact-v4-before-atomic/ preserves the pre-fix draft source, binaries 18351ef/4893cb2, hashes and label",
+      ".validation/COMPACT_V4_VALIDATION.json remains the pre-atomic historical validation record",
+      ".validation/compact-v4-asan-build.log and .validation/compact-v4-asan-failed-512/ preserve the earlier pre-atomic ASAN compile limit failure",
+      ".validation/compact-v4-tests-smoke and .validation/compact-v4-tests-final-default preserve earlier test-code failures; not rewritten",
+      ".validation/pread-layout-v4/ preserves the pre-atomic controller and its old attempt",
+      "V3 release binary a0681af... and cache54d binary 06abccc... remain unchanged"
+    ],
+    "gaps": [
+      "No allocation-fault injection was executed; the no-throw installation guarantee is structural plus focused oversized-extension coverage.",
+      "ASAN compact suite omits the LD_PRELOAD WAL-poison test.",
+      "No final ASAN public/legacy/cache suite was run; focused ASAN compact/TopK only.",
+      "No timing, cgroup io.stat, official E, rank or score was measured; no speedup claim.",
+      "The compact cache is single-table and process-local.",
+      "Supervisor re-review and any publication/formal action remain with the supervisor."
+    ],
+    "formal": {
+      "submitted": false,
+      "score_claimed": false,
+      "note": "Published V3 formal E1447.336424 remains the formal evidence; no atomic-v4 formal score exists."
+    }
+  },
+  "dshRun10Final": {
+    "type": "final",
+    "sessionId": "session-5a6f54b9-ef89-4fc4-bf92-a101ec667c18",
+    "reason": {
+      "kind": "completed"
+    },
+    "text": "## Atomic-extension fix implemented and locally validated\n\n**Status:** the supervisor’s new Major is fixed in the current source and supported by fresh checks. This is **not** a published resolution claim; supervisor re-review/publication remains pending. No POST, Docker, Git, timing benchmark or formal score was produced.\n\n### Fix\n\n`compact_extend` now:\n\n- reserves full destination `compact_cache_.scalars` metadata capacity before installing any column;\n- measures and charges the **actual destination capacity growth**;\n- updates `compact_cache_.bytes` before the first move;\n- statically asserts `CompactScalarColumn` is nothrow-move-constructible;\n- with destination capacity reserved, no allocating reallocation follows the first move;\n- defensively clears the entire compact view on any unexpected installation exception, never retaining partially installed unaccounted columns;\n- preserves the old view when reserve/pre-metadata checks fail without growth, and atomically clears it when destination growth exceeds budget;\n- records the shape-specific negative memo in a fixed 4096-entry array with no allocation, so a `bad_alloc` handler cannot throw while recording it;\n- clears/disables the compact view and propagates on build/extension storage or checksum exceptions.\n\nNew regression: `test_compact_extension_metadata_and_budget_fallback` grows six predicate columns one at a time across metadata-capacity growth, then attempts an oversized 128 KiB `VARCHAR` predicate, verifies fallback and retention of the old six-predicate view, updates a row, and verifies after SIGKILL/restart.\n\nNo allocation-fault injection was executed; the no-throw installation guarantee is structural proof plus focused oversized-extension coverage.\n\n### Preserved before-atomic draft\n\n`.validation/compact-v4-before-atomic/` contains the pre-fix source, per-file hashes, and binaries:\n\n- release `18351ef64ddf0635b24575e88e98bf917c9ee5d482cbd131b59b286d1f1d6a4c`\n- ASAN `4893cb255f5594f01d4d486cecd460be1cd27d380faaa9083c299d240804edc6`\n\nIts `DRAFT_NOT_B97.md` and `SOURCE-PROOF.json` explicitly label it as **draft, not equal to parent b97**. The clean b97 baseline, pre-atomic `COMPACT_V4_VALIDATION.json`, old raw results and failed logs are preserved unchanged.\n\n### Fresh builds\n\n| Item | Result |\n| --- | ---: |\n| Release build | exit 0 |\n| Release binary | `.validation/compact-v4-atomic-release/minivectordb` |\n| Release SHA-256 | `f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2` |\n| ASAN/UBSAN build | exit 0, `-O1 -g -fno-var-tracking -fno-var-tracking-assignments`, no `-g1` needed |\n| ASAN binary SHA-256 | `e0b1ce385bcad887a9974ad10f90a0822d222ae56b7babd63e42c929a4de1cb0` |\n\nBoth compiled under `nice 19`, `-j1`, child `ulimit -v 524288`. ASAN runtime had no VM cap and used `ASAN_OPTIONS=quarantine_size_mb=16:detect_leaks=1`.\n\n### Fresh results\n\n| Check | Result |\n| --- | ---: |\n| Frozen handshake | PASS |\n| Frozen public | 20/20 PASS |\n| Legacy suite | 19/19 PASS |\n| Cache suite (`--include-slow`) | 5/5 PASS |\n| TopK-v3 suite (`--include-slow`) | 3/3 PASS |\n| Compact suite (`--include-slow`, 9 tests) | 9/9 PASS |\n| ASAN compact | 8/8 PASS; poison test skipped |\n| ASAN TopK-v3 | 3/3 PASS |\n\nAll commands exited `0`; evidence directories are `.validation/compact-v4-atomic-final-*` and `.validation/compact-v4-atomic-final-asan-*`.\n\n### Logical-pread check\n\nFresh `.validation/pread-layout-v4-atomic` run exited `0` using the same 700×128 workload, vector/query hash `a21150c7...`, and shim `ef4786f...`.\n\n| Run | Calls | Bytes | Truth |\n| --- | ---: | ---: | ---: |\n| narrow1 | 1400 | 392,350 | PASS |\n| narrow2 | 1400 | 392,350 | PASS |\n| wide1 | 1400 | 46,267,550 | PASS |\n| wide2 | 1400 | 46,267,550 | PASS |\n\nSecond-query increments: narrow **0/0**, wide **0/0**. Old H1 wide increment: **1400 calls / 46,267,550 bytes**. This is logical `pread` counting only—not physical cgroup I/O, timing, E, rank or score. Generated data directories were removed after results were saved.\n\n### Evidence\n\n- `.validation/COMPACT_V4_ATOMIC_VALIDATION.json` — commands, exit codes, hashes, budget/failure-atomicity reasoning, results, gaps, pending-review status\n- `.validation/compact-v4-atomic-release-build.log`\n- `.validation/compact-v4-atomic-asan-build.log`\n- `.validation/compact-v4-atomic-final-{handshake,public,legacy,cache,topk,compact}/`\n- `.validation/compact-v4-atomic-final-asan-{tests,topk}/summary.json`\n- `.validation/pread-layout-v4-atomic/{summary.json,RESULT_NOTE.md,COMMANDS.txt,experiment.log}`\n- `.validation/compact-v4-before-atomic/{DRAFT_NOT_B97.md,SOURCE-PROOF.json,src,binaries}`\n\nRemaining gaps: no allocation-fault injection; ASAN poison test skipped; no ASAN public/legacy/cache run; no timing, cgroup I/O, official E, rank or score; supervisor re-review and publication/future formal action remain with root."
+  },
+  "dockerBuild": {
+    "exitCode": 0,
+    "command": "docker build --force-rm --compress --cpu-shares 128 --memory 512m --memory-swap 512m --iidfile docker-v4.iid -t dbcomp-minivectordb:round2-dsh-v4 .validation/docker-v4-context",
+    "log": "/home/ubuntu/dbcomp/solutions/round2-2026-11-10/docker-build-v4.log"
+  },
+  "frozenInputsUnchanged": 72,
+  "limitations": [
+    "No allocation-fault injection: extension failure atomicity was established structurally and with the capacity/budget regression.",
+    "No v4 timing result, physical cgroup I/O or formal score.",
+    "ASAN covers compact and TopK only; its LD_PRELOAD poison test is skipped.",
+    "Human technical answers remain deferred and empty."
+  ],
+  "dockerHandshake": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "handshake",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 482
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "dockerPublic": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "sql_crud",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 433
+      },
+      {
+        "id": "sql_comparisons",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 462
+      },
+      {
+        "id": "sql_ordering",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 578
+      },
+      {
+        "id": "sql_empty",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 536
+      },
+      {
+        "id": "sql_primary_key",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 466
+      },
+      {
+        "id": "sql_unicode",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 398
+      },
+      {
+        "id": "sql_bigint",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 451
+      },
+      {
+        "id": "sql_unsupported",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 443
+      },
+      {
+        "id": "storage_restart",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 884
+      },
+      {
+        "id": "vector_euclidean",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 457
+      },
+      {
+        "id": "transaction_commit",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 442
+      },
+      {
+        "id": "transaction_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 400
+      },
+      {
+        "id": "storage_mutations",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 756
+      },
+      {
+        "id": "storage_multiple_tables",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 711
+      },
+      {
+        "id": "vector_ties_and_filter",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 453
+      },
+      {
+        "id": "vector_float32",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 439
+      },
+      {
+        "id": "vector_index_maintenance",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 869
+      },
+      {
+        "id": "transaction_failed_insert",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 774
+      },
+      {
+        "id": "transaction_autocommit_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 837
+      },
+      {
+        "id": "transaction_shutdown_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 779
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "independentReferenceModel": {
+    "validator": "independent-minivectordb-v1",
+    "seed": 20261110,
+    "binaryName": "minivectordb-docker-v4",
+    "randomOperationTarget": 300,
+    "startedAtUnix": 1794370872,
+    "passed": true,
+    "failure": null,
+    "finishedAtUnix": 1794370873,
+    "counts": {
+      "requests": 368,
+      "successfulSql": 314,
+      "expectedErrors": 52,
+      "processStarts": 4,
+      "forcedKills": 2,
+      "randomOperations": 300,
+      "checks": {
+        "seeded_random_crud_reference_model": 1,
+        "request_id_type_preservation": 1,
+        "multirow_insert_failure_atomicity": 1,
+        "update_failure_atomicity": 1,
+        "failed_statement_transaction_continues": 1,
+        "explicit_rollback": 1,
+        "unicode_character_limit": 1,
+        "unicode_codepoint_order": 1,
+        "bigint_boundaries": 1,
+        "float32_filtered_topk_reference_model": 1,
+        "distance_tie_primary_key_order": 1,
+        "vector_index_transaction_rollback": 1,
+        "invalid_vectors_rejected": 1,
+        "sigkill_discards_uncommitted": 1,
+        "acknowledged_commit_survives_sigkill": 1,
+        "recovery_is_repeatable": 1
+      }
+    },
+    "artifacts": {
+      "logs": "logs",
+      "data": "data"
+    },
+    "scope": "independent black-box validation; not a formal or hidden-test result"
+  },
+  "borrowedRowLifetimeNative": {
+    "scope": "Independent borrowed-row lifetime check; native child96MiB address-space cap except ASAN shadow; not formal scoring",
+    "rows": 1200,
+    "payloadChars": 90000,
+    "asan": false,
+    "passed": true,
+    "checks": [
+      {
+        "mode": "exact",
+        "clause": "ORDER BY d LIMIT 3",
+        "expectedIds": [
+          1,
+          2,
+          3
+        ],
+        "payloadSha256": [
+          "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+          "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+          "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+        ],
+        "passed": true
+      },
+      {
+        "mode": "ann",
+        "clause": "ORDER BY d, id LIMIT 3",
+        "expectedIds": [
+          1,
+          2,
+          3
+        ],
+        "payloadSha256": [
+          "c3d98a0dc3c3606647bda93372fae7714a6966220cb6a3bad4d65fa4c1351349",
+          "2506172db8edcee7cd464f24d58aee4ab98ee7c4c35bf13163cca837c2819eda",
+          "247709a294e105b7e35168ed211a62e96d1ff3224a48a499dd054ef64db9d2d3"
+        ],
+        "passed": true
+      },
+      {
+        "mode": "exact",
+        "clause": "WHERE id>=1198 ORDER BY d LIMIT 3",
+        "expectedIds": [
+          1198,
+          1199,
+          1200
+        ],
+        "payloadSha256": [
+          "7d232186bddd0dfffbbb03fef75c6555999173eb87c13672c43e71c4365c8b89",
+          "ad73ba9c98afcfb2d046fe12d677fea62024a319b21b7329cd2ef4c8452f0dbf",
+          "d4d3f9611382d9f26625f8c19a959743ed5df19860c7acb20f037dd00996c0e3"
+        ],
+        "passed": true
+      }
+    ],
+    "persistedLogicalBytes": 108065855,
+    "requests": 125,
+    "childExitCode": 0,
+    "finishedAt": 1794370907.741016,
+    "successfulDataCleanup": true
+  },
+  "logicalPreadV3": {
+    "experiment": "H1 full-row LRU pollution via second-query logical pread increments",
+    "measurement_scope": "logical pread calls and returned bytes only; not physical cgroup io.stat, timing, E or score",
+    "binary": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/topk-v3-release/minivectordb",
+    "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674",
+    "runs": {
+      "narrow1": {
+        "label": "narrow1",
+        "query_count": 1,
+        "payload_bytes": 0,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 73,
+        "batch_count": 70,
+        "truth_checks": 1,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 972238848,
+          "foreign_processes": []
+        },
+        "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "cfc430dd47baae962f79180bbc5aa73dbcba55805f67b9ec64caa0bcf1c5013b",
+        "dataset_log_bytes": 394432,
+        "calls": 1400,
+        "bytes": 392350,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-experiment/run-narrow1.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      },
+      "narrow2": {
+        "label": "narrow2",
+        "query_count": 2,
+        "payload_bytes": 0,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 74,
+        "batch_count": 70,
+        "truth_checks": 2,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 972230656,
+          "foreign_processes": []
+        },
+        "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "cfc430dd47baae962f79180bbc5aa73dbcba55805f67b9ec64caa0bcf1c5013b",
+        "dataset_log_bytes": 394432,
+        "calls": 1400,
+        "bytes": 392350,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-experiment/run-narrow2.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      },
+      "wide1": {
+        "label": "wide1",
+        "query_count": 1,
+        "payload_bytes": 65536,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 73,
+        "batch_count": 70,
+        "truth_checks": 1,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 972218368,
+          "foreign_processes": []
+        },
+        "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "cfc430dd47baae962f79180bbc5aa73dbcba55805f67b9ec64caa0bcf1c5013b",
+        "dataset_log_bytes": 46269632,
+        "calls": 1400,
+        "bytes": 46267550,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-experiment/run-wide1.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      },
+      "wide2": {
+        "label": "wide2",
+        "query_count": 2,
+        "payload_bytes": 65536,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 74,
+        "batch_count": 70,
+        "truth_checks": 2,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 972156928,
+          "foreign_processes": []
+        },
+        "binary_sha256": "a0681af89f5786ae9ad1ebb7e96a37fe6dfe36071d6dc0a74cd1262a9f69e674",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "cfc430dd47baae962f79180bbc5aa73dbcba55805f67b9ec64caa0bcf1c5013b",
+        "dataset_log_bytes": 46269632,
+        "calls": 2800,
+        "bytes": 92535100,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-experiment/run-wide2.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      }
+    },
+    "narrow_second_query_increment": {
+      "calls": 0,
+      "bytes": 0
+    },
+    "wide_second_query_increment": {
+      "calls": 1400,
+      "bytes": 46267550
+    },
+    "narrow_dataset_log_bytes": 394432,
+    "wide_dataset_log_bytes": 46269632,
+    "h1_logical_pread_supported": true,
+    "conclusion": "H1 is supported by logical preads: the wide second-query increment (1400 calls, 46267550 bytes) exceeds the narrow increment (0 calls, 0 bytes); do not treat these counts as physical I/O, timing, E or score.",
+    "limitations": [
+      "Logical pread counts/bytes are not physical cgroup io.stat or wall time.",
+      "Only four synthetic runs; no official or hidden input.",
+      "The shim counts all process preads; the one-query/two-query difference isolates the second query only if startup/load paths are identical."
+    ]
+  },
+  "logicalPreadV4Atomic": {
+    "experiment": "H1 full-row LRU pollution via second-query logical pread increments",
+    "measurement_scope": "logical pread calls and returned bytes only; not physical cgroup io.stat, timing, E or score",
+    "binary": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/compact-v4-atomic-release/minivectordb",
+    "binary_sha256": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+    "runs": {
+      "narrow1": {
+        "label": "narrow1",
+        "query_count": 1,
+        "payload_bytes": 0,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 73,
+        "batch_count": 70,
+        "truth_checks": 1,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 682450944,
+          "foreign_processes": []
+        },
+        "binary_sha256": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "b94fa01b1b86d8733272ddae11f1c73ba609225a4621355e767cb1bdc2568b93",
+        "dataset_log_bytes": 394432,
+        "calls": 1400,
+        "bytes": 392350,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-v4-atomic/run-narrow1.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      },
+      "narrow2": {
+        "label": "narrow2",
+        "query_count": 2,
+        "payload_bytes": 0,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 74,
+        "batch_count": 70,
+        "truth_checks": 2,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 682438656,
+          "foreign_processes": []
+        },
+        "binary_sha256": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "b94fa01b1b86d8733272ddae11f1c73ba609225a4621355e767cb1bdc2568b93",
+        "dataset_log_bytes": 394432,
+        "calls": 1400,
+        "bytes": 392350,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-v4-atomic/run-narrow2.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      },
+      "wide1": {
+        "label": "wide1",
+        "query_count": 1,
+        "payload_bytes": 65536,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 73,
+        "batch_count": 70,
+        "truth_checks": 1,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 682430464,
+          "foreign_processes": []
+        },
+        "binary_sha256": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "b94fa01b1b86d8733272ddae11f1c73ba609225a4621355e767cb1bdc2568b93",
+        "dataset_log_bytes": 46269632,
+        "calls": 1400,
+        "bytes": 46267550,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-v4-atomic/run-wide1.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      },
+      "wide2": {
+        "label": "wide2",
+        "query_count": 2,
+        "payload_bytes": 65536,
+        "row_count": 700,
+        "dimension": 128,
+        "requests": 74,
+        "batch_count": 70,
+        "truth_checks": 2,
+        "vector_query_sha256": "a21150c7c46465e578f7506e640e52d901f5d06d809de0a230c67057702c4c80",
+        "preflight": {
+          "free_bytes": 682385408,
+          "foreign_processes": []
+        },
+        "binary_sha256": "f9a671847638a8437985c7e6d9cacfa559fabd013cea1f61c6c762423f3309b2",
+        "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+        "generator_sha256": "b94fa01b1b86d8733272ddae11f1c73ba609225a4621355e767cb1bdc2568b93",
+        "dataset_log_bytes": 46269632,
+        "calls": 1400,
+        "bytes": 46267550,
+        "stderr_log": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/pread-layout-v4-atomic/run-wide2.stderr.log",
+        "exit_code": 0,
+        "status": "PASS",
+        "data_dir_removed": true
+      }
+    },
+    "narrow_second_query_increment": {
+      "calls": 0,
+      "bytes": 0
+    },
+    "wide_second_query_increment": {
+      "calls": 0,
+      "bytes": 0
+    },
+    "narrow_dataset_log_bytes": 394432,
+    "wide_dataset_log_bytes": 46269632,
+    "shim_sha256": "ef4786f42c6606e76bc0d66bf132abca580d0669e0f2bd97c22123e84ae0fc39",
+    "old_h1_wide_second_query": {
+      "calls": 1400,
+      "bytes": 46267550,
+      "source": ".validation/pread-layout-experiment/summary.json"
+    },
+    "v4_second_queries_both_zero": true,
+    "v4_wide_increment_reduced_vs_old": true,
+    "conclusion": "V4 compact-cache run: narrow second-query increment 0 calls/0 bytes; wide increment 0 calls/0 bytes; old H1 wide increment was 1400 calls/46267550 bytes. Logical pread counts only; no physical I/O, timing, E or score claim.",
+    "limitations": [
+      "Logical pread counts/bytes are not physical cgroup io.stat or wall time.",
+      "Only four synthetic runs; no official or hidden input.",
+      "The shim counts all process preads; the one-query/two-query difference isolates the second query only if startup/load paths are identical."
+    ]
+  },
+  "preservedFirstSmokeFailure": {
+    "passed": false,
+    "binary": "/home/ubuntu/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/compact-v4-release/minivectordb",
+    "tests": [
+      {
+        "name": "test_compact_exact_ann_outputs_filters",
+        "status": "FAIL",
+        "message": "TestFailure: rows [[-2, 'keep', 'g2', -2, 0, 0.5601314748612636, [0.76296294, 0.40536484, -0.30535233]], [0, 'keep', 'g3', 0, 0, 0.5601314748612636, [0.76296294, 0.40536484, -0.30535233]], [2, 'keep', 'g4', 2, 0, 0.5601314748612636, [0.76296294, 0.40536484, -0.30535233]], [4, 'keep', 'g5', 4, 0, 0.5601314748612636, [0.76296294, 0.40536484, -0.30535233]], [-9223372036854775808, 'keep', 'g0', -5, 1.4071840297668419, 1.2023002809667296, [0.008864805, -0.5467314, 0.40529218]]] != [[-2, 'keep', 'g2', -2, 0.0, 0.5601314748612636, [0.7629629373550415, 0.40536484122276306, -0.3053523302078247]], [0, 'keep', 'g3', 0, 0.0, 0.5601314748612636, [0.7629629373550415, 0.40536484122276306, -0.3053523302078247]], [2, 'keep', 'g4', 2, 0.0, 0.5601314748612636, [0.7629629373550415, 0.40536484122276306, -0.3053523302078247]], [4, 'keep', 'g5', 4, 0.0, 0.5601314748612636, [0.7629629373550415, 0.40536484122276306, -0.3053523302078247]], [-9223372036854775808, 'keep', 'g0', -5, 1.4071840297668419, 1.2023002809667296, [0.008864805102348328, -0.5467314124107361, 0.40529218316078186]]]",
+        "duration_ms": 14
+      },
+      {
+        "name": "test_compact_writes_and_sigkill",
+        "status": "FAIL",
+        "message": "TestFailure: rows [[1, 0], [2, 1], [3, 1]] != [[1, 0.0], [2, 1.0], [3, 1.0], [4, 2.0]]",
+        "duration_ms": 9
+      },
+      {
+        "name": "test_compact_transaction_bypass_and_failure",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 18
+      },
+      {
+        "name": "test_compact_multiple_tables",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 19
+      },
+      {
+        "name": "test_compact_long_predicate_fallback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 16
+      },
+      {
+        "name": "test_compact_poison_after_warm",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 115
+      }
+    ],
+    "slow_included": false
+  },
+  "previousFormalTopkV3Result": {
+    "fetchedAt": "2026-11-11T03:17:43.796Z",
+    "questionId": "600081",
+    "expectedCommit": "b97dc7bc179d79e8966797b8ccc48949b99e4ab4",
+    "total": 3,
+    "candidate": {
+      "id": 47249789,
+      "commit": "b97dc7bc179d79e8966797b8ccc48949b99e4ab4",
+      "branch": "2026-competition-round2",
+      "status": 2,
+      "machineScore": null,
+      "strMachineScore": null,
+      "maxScoreFlag": 0,
+      "successCount": 1,
+      "failCount": 0,
+      "started": "2026-11-11T03:09:05.000+00:00",
+      "ended": "2026-11-11T03:16:30.000+00:00",
+      "cases": [
+        {
+          "name": "MySQL 正式用例",
+          "status": 1,
+          "score": "0",
+          "maxScore": "0",
+          "message": "此项为准入条件，不计排名分",
+          "feedback": {
+            "performance": "性能评测完成；原始指标 E = 1447.336424",
+            "prompt": "Agent Prompt评测完成；原始分 = 0.000000"
+          }
+        }
+      ]
+    },
+    "records": [
+      {
+        "id": 47249789,
+        "commit": "b97dc7bc179d79e8966797b8ccc48949b99e4ab4",
+        "branch": "2026-competition-round2",
+        "status": 2,
+        "machineScore": null,
+        "strMachineScore": null,
+        "maxScoreFlag": 0,
+        "successCount": 1,
+        "failCount": 0,
+        "started": "2026-11-11T03:09:05.000+00:00",
+        "ended": "2026-11-11T03:16:30.000+00:00",
+        "cases": [
+          {
+            "name": "MySQL 正式用例",
+            "status": 1,
+            "score": "0",
+            "maxScore": "0",
+            "message": "此项为准入条件，不计排名分",
+            "feedback": {
+              "performance": "性能评测完成；原始指标 E = 1447.336424",
+              "prompt": "Agent Prompt评测完成；原始分 = 0.000000"
+            }
+          }
+        ]
+      },
+      {
+        "id": 47249749,
+        "commit": "54d4f812ea37b1c849b8ec1e2b21e8006de3f611",
+        "branch": "2026-competition-round2",
+        "status": 2,
+        "machineScore": null,
+        "strMachineScore": null,
+        "maxScoreFlag": 0,
+        "successCount": 1,
+        "failCount": 0,
+        "started": "2026-11-11T02:43:25.000+00:00",
+        "ended": "2026-11-11T02:50:16.000+00:00",
+        "cases": [
+          {
+            "name": "MySQL 正式用例",
+            "status": 1,
+            "score": "0",
+            "maxScore": "0",
+            "message": "此项为准入条件，不计排名分",
+            "feedback": {
+              "performance": "性能评测完成；原始指标 E = 1249.927979",
+              "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+            }
+          }
+        ]
+      },
+      {
+        "id": 47249251,
+        "commit": "b6675ae982d614151b7972581df02877234ca75d",
+        "branch": "2026-competition-round2",
+        "status": 2,
+        "machineScore": null,
+        "strMachineScore": null,
+        "maxScoreFlag": 0,
+        "successCount": 1,
+        "failCount": 0,
+        "started": "2026-11-10T17:52:56.000+00:00",
+        "ended": "2026-11-10T17:59:07.000+00:00",
+        "cases": [
+          {
+            "name": "MySQL 正式用例",
+            "status": 1,
+            "score": "0",
+            "maxScore": "0",
+            "message": "此项为准入条件，不计排名分",
+            "feedback": {
+              "performance": "性能评测完成；原始指标 E = 789.297906",
+              "prompt": "Prompt结果无效、待复核、超出平台0–100范围或缺少材料摘要，本项不参与排名；未截断或换算本地分数。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

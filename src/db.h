@@ -102,11 +102,39 @@ private:
         size_t cost = 0;
     };
 
+    struct CompactScalarColumn {
+        uint32_t column = 0;
+        ColumnType type = ColumnType::BigInt;
+        std::vector<int64_t> integers;
+        std::vector<std::string> texts;
+    };
+
+    struct CompactCache {
+        bool valid = false;
+        uint32_t table_id = 0;
+        uint32_t vector_column = 0;
+        uint32_t vector_dim = 0;
+        std::vector<int64_t> pks;
+        std::vector<uint64_t> offsets;
+        std::vector<float> vectors;
+        std::vector<CompactScalarColumn> scalars;
+        size_t bytes = 0;
+    };
+
     static constexpr size_t kRowCacheLimitBytes = 32U * 1024U * 1024U;
+    static constexpr size_t kCompactCacheLimitBytes = 16U * 1024U * 1024U;
     static constexpr size_t kRowCacheMaxEntryBytes = 1U * 1024U * 1024U;
+    static constexpr size_t kCompactNegativeShapeMax = 4096U;
     mutable std::list<uint64_t> row_cache_lru_;
     mutable std::unordered_map<uint64_t, RowCacheEntry> row_cache_;
     mutable size_t row_cache_bytes_ = 0;
+    CompactCache compact_cache_;
+    bool compact_building_ = false;
+    bool compact_negative_valid_ = false;
+    uint32_t compact_negative_table_ = 0;
+    uint32_t compact_negative_column_ = 0;
+    size_t compact_negative_scalar_count_ = 0;
+    uint32_t compact_negative_scalars_[kCompactNegativeShapeMax] = {};
 
     struct LogRecord {
         uint32_t type = 0;
@@ -147,10 +175,19 @@ private:
     Row read_row(const Table &table, uint64_t offset) const;
     Row read_row_uncached(const Table &table, uint64_t offset) const;
     static size_t row_cache_cost(const Row &row);
+    size_t row_cache_dynamic_limit() const;
+    void row_cache_trim_to(size_t limit) const;
     void row_cache_insert(uint64_t offset, uint32_t table_id,
                           const Row &row) const;
     void row_cache_erase(uint64_t offset) const;
     void row_cache_clear() const;
+    void compact_clear_data();
+    void compact_invalidate();
+    void compact_record_negative(uint32_t table_id, uint32_t vector_column,
+                                 const std::vector<uint32_t> &scalars) noexcept;
+    bool compact_negative_matches(
+        uint32_t table_id, uint32_t vector_column,
+        const std::vector<uint32_t> &scalars) const noexcept;
     // Borrowed cache read for query-local callbacks.  The callback may use the
     // row reference only until it returns; it must not perform nested database
     // reads or otherwise mutate/evict the cache.  A cache miss is decoded into
@@ -297,6 +334,24 @@ private:
         bool has_limit = false;
         int64_t limit = 0;
     };
+
+    bool compact_filter_supported(
+        const Table &table,
+        const std::vector<ResolvedCondition> &condition) const;
+    bool compact_filter_match(const Table &table, const CompactCache &cache,
+                              const ResolvedCondition &condition,
+                              size_t row) const;
+    bool compact_build(const Table &table, uint32_t vector_column,
+                       const std::vector<uint32_t> &scalar_columns);
+    bool compact_extend(const Table &table,
+                        const std::vector<uint32_t> &new_scalars,
+                        const std::vector<uint32_t> &target_scalars);
+    bool compact_try_topk(const SelectPlan &plan, const Table &table,
+                          size_t limit, ExecResult &result);
+    std::vector<OutValue> compact_materialize(const SelectPlan &plan,
+                                              const Table &table,
+                                              const CompactCache &cache,
+                                              size_t row, bool &fallback);
 
     SelectPlan build_select_plan(const SelectStmt &stmt,
                                  const std::string &search_mode) const;
