@@ -1,0 +1,1337 @@
+{
+  "createdAt": "2026-11-12T13:57:44.549825+00:00",
+  "status": "PASS",
+  "scope": "Source-bound Stage8 local correctness/stress/recall and ONE pure-read comparison; no formal success claim",
+  "sourceSha256": {
+    "src/db.cpp": "0e903c72fa0bf419bc42c7e1af9f7988d9731e5682942e747a20586478e15fbd",
+    "src/db.h": "7d86d0ff00e728a5b3c912c922d29d6d88996108ab8b88808a0eac21920a6e0e",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "a54891c1b0abd3ae2a7b7914b1f9730904ba2ee47fcfedba6a30fab2db2bfaed",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "af8cf3a3a7a7b54dfe804928417249ab67dd8b893ffc4274e36ff9f2cb88d4cd",
+    "src/util.h": "303bf95a3fb41f5c7369384f3f93a795f02ea5bc332e24844de12b544b10996c"
+  },
+  "testSha256": {
+    "tests/ann_counter_helper.cpp": "355c5c3e43f1e8d79ac8fd4eaa54b3eee212b0a752df838c2efc40a523d89753",
+    "tests/ann_tests.py": "806408d5e5cd53f8b0f9f6556ca7ab87a236695b6d60af13e67d29ad18871c5f",
+    "tests/benchmark_vector.py": "783ce941c5906f76a4ee36a14695817967888458ae6bd58dfc523ec1e3d6d27c",
+    "tests/cache_tests.py": "ef8a324efcf53edccb51c0e81fcfd6914904b1e3e89201d332f6ed458c6a80f0",
+    "tests/compact_v4_tests.py": "6e326542a563fbbf02f98adad109db61898b60245aa4e088c6348994cefa729b",
+    "tests/exact_simd_helper.cpp": "2e7bad137c288f9c6fec9200729fcd492e5e864c63f094ea1667ec56df8c194b",
+    "tests/fault_inject.c": "6ecd986ffd402ed5477ae4f5822571d922762a6ddeb67c4d1cdfd33f0eb8f780",
+    "tests/run_tests.py": "9d003295f9f6eaca799dac1ee680001cb71ea11a5245db30947fc28af7e14f57",
+    "tests/sql_borrow_helper.cpp": "74c742ddfe497a56da1a2f1d3982371f341e64a8475e8853c4fb4eaffe6424bb",
+    "tests/stage1_counter_helper.cpp": "d0786930a8c293b3e5e64079fdf7d788270dc3d09de0fe6c5e779a3488dd6af8",
+    "tests/stage1_io_shim.c": "bf635c6aec1a5ce2adb42e97a89f170f2e0aaf1c54b3c4f1e7406031a298922f",
+    "tests/stage1_tests.py": "7f4deddf4ec8ee269adf3d880f1bd1be6abcc5b33d0c6b82ab4682f89fd7b260",
+    "tests/stage4_tests.py": "33aefadc2cb13691a2b9aa0be9fc00a091429f57158f0f676c173500a78c3933",
+    "tests/stage5_tests.py": "f72d675f0db15484c73ab4460dec6acdc37f7ec4da4e9f82e8bddbf997314374",
+    "tests/stage8_eintr_shim.cpp": "14ff0b131ce4391ff736cce751e2e0e6e6b84882373e7952990ce6c840420505",
+    "tests/stage8_io_tests.py": "7c3d6799f3366f8a6802e183ceeb01e1ee30187fd69320686c2a0ceecc2981ad",
+    "tests/stage8_tests.py": "4ab30d60898be80a1891d156af6c90725e6d10e0793275c91a1ffef74117579c",
+    "tests/topk_v3_tests.py": "92d97b42f3d62bc0feb00e33397c882f5211d09b7c0a7a9349db3bd87a7fd68d"
+  },
+  "DSHRuns": [
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50
+  ],
+  "DSHReceipts": {
+    "39": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-39-exit-receipt.json",
+      "sha256": "380e2b0603bf97aa2e57e758592b6b6888018e395c06be5fc6de7f9f6bb65ad3",
+      "exitCode": 130,
+      "status": "INTERRUPTED_DISCLOSED_NOOP",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "todo_write": 1,
+        "read": 46,
+        "grep": 21,
+        "edit": 55,
+        "bash": 1
+      }
+    },
+    "40": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-40-exit-receipt.json",
+      "sha256": "a6d8d7cb307f242890dc8bc5142d5f30ee95e7df568c3a66d8ae4c8f2733f54c",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "todo_write": 3,
+        "grep": 37,
+        "read": 63,
+        "edit": 98,
+        "write": 1
+      }
+    },
+    "41": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-41-exit-receipt.json",
+      "sha256": "ee0eda74bfb4444ffc5ba3db73cc25b5f422ac0b226dbfe3702ce869de7e8606",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "working_directory": 1,
+        "glob": 5,
+        "read": 40,
+        "grep": 17,
+        "edit": 14,
+        "write": 2
+      }
+    },
+    "42": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-42-exit-receipt.json",
+      "sha256": "7483f67ca3907330da4a298387f2f799e3c219b0c78efd6c094c3934ba032bc6",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "grep": 2,
+        "read": 7,
+        "edit": 2
+      }
+    },
+    "43": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-43-exit-receipt.json",
+      "sha256": "49bae0faf09de44fab593248617abcd01018a45cc1cb1979e5083568173b604a",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "read": 18,
+        "glob": 3,
+        "grep": 5,
+        "edit": 14
+      }
+    },
+    "44": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-44-exit-receipt.json",
+      "sha256": "e506a51f62b8fe9f57c93ca73ad16dce258f3559fdba92c0127f02b1236639b1",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "grep": 24,
+        "read": 40,
+        "edit": 16
+      }
+    },
+    "45": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-45-exit-receipt.json",
+      "sha256": "2a1eb6a35224d0868d57fbf6a52c17efd650cda9617713bfe4aa173602943e4b",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "grep": 7,
+        "read": 14,
+        "edit": 7
+      }
+    },
+    "46": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-46-exit-receipt.json",
+      "sha256": "c58a309f5ba830de6deb35d07d555d2c55f875a82802b3cdd4505f519a32d3b3",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "read": 1,
+        "edit": 1
+      }
+    },
+    "47": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-47-exit-receipt.json",
+      "sha256": "fa5af1c19bca50c0bcc5a5d4e5506d54fdf7c46ee97b0b64f734ea6d50bce893",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "read": 2,
+        "edit": 1
+      }
+    },
+    "48": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-48-exit-receipt.json",
+      "sha256": "fc5a746651a0979398ba9db281955815a409b8e5bb26a512c4d259c1291e39e9",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "glob": 10,
+        "grep": 28,
+        "read": 38,
+        "edit": 2
+      }
+    },
+    "49": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-49-exit-receipt.json",
+      "sha256": "33ab2059c17039dfd297a82b57884770dc9da64a0d9323ab73e4c2ba0a04bc0e",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "read": 18,
+        "grep": 8,
+        "working_directory": 1,
+        "edit": 2,
+        "glob": 4
+      }
+    },
+    "50": {
+      "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/dsh-run-50-exit-receipt.json",
+      "sha256": "2a58c8bb9e515e5e09e93ed6efc5a33fd08dd3cc98982de18ff1601e7816ab42",
+      "exitCode": 0,
+      "status": "COMPLETED_NATIVE_ONLY",
+      "processExitedAndReaped": true,
+      "toolCounts": {
+        "read": 7,
+        "edit": 5,
+        "grep": 2
+      }
+    }
+  },
+  "sourceOnlyDiscipline": {
+    "historical39Interrupted": true,
+    "historical39Deviation": "One forbidden bash true no-op; all source/test edits native. Genuine nonzero receipt/checkpoint retained.",
+    "completedCallsNativeOnly": [
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50
+    ],
+    "enforcedOverlay": {
+      "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/dsh-stage8-native-only.patch.yml",
+      "sha256": "b5f7375da90600b8d735e04348412a70fc31ad5cea28176f608181086c468368"
+    }
+  },
+  "normal": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/STAGE8_R2_NORMAL_PHASE_R2E.json",
+    "sha256": "b5421bcf198a312af1b55b81c60072331706c7e85d3e417268ac347e1822f4bf",
+    "status": "PASS",
+    "commands": [
+      {
+        "label": "tools-syntax",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-tools-syntax-phase.log"
+      },
+      {
+        "label": "formal-policy-offline",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-formal-policy-offline-phase.log"
+      },
+      {
+        "label": "material-policy-offline",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-material-policy-offline-phase.log"
+      },
+      {
+        "label": "submission-adapter-offline",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-submission-adapter-offline-phase.log"
+      },
+      {
+        "label": "build",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-build-phase.log"
+      },
+      {
+        "label": "sql-borrow",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-sql-borrow-phase.log"
+      },
+      {
+        "label": "wire",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-wire-phase.log"
+      },
+      {
+        "label": "suites",
+        "exitCode": 0,
+        "log": ".validation/stage8r2e-normal-suites-phase.log"
+      }
+    ],
+    "cpuLeaseHeldThroughEnd": true
+  },
+  "asan": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/STAGE8_R2_ASAN_PHASE_R2K.json",
+    "sha256": "e5e56832c336933486999c305a4787f2959e8bdf91876f974f7681cd03bb671a",
+    "status": "PASS",
+    "commands": [
+      {
+        "label": "tools-syntax",
+        "exitCode": 0,
+        "log": ".validation/stage8r2r2k-asan-tools-syntax-phase.log"
+      },
+      {
+        "label": "build",
+        "exitCode": 0,
+        "log": ".validation/stage8r2r2k-asan-build-phase.log"
+      },
+      {
+        "label": "sql-borrow",
+        "exitCode": 0,
+        "log": ".validation/stage8r2r2k-asan-sql-borrow-phase.log"
+      },
+      {
+        "label": "wire",
+        "exitCode": 0,
+        "log": ".validation/stage8r2r2k-asan-wire-phase.log"
+      },
+      {
+        "label": "suites",
+        "exitCode": 0,
+        "log": ".validation/stage8r2r2k-asan-suites-phase.log"
+      }
+    ],
+    "cpuLeaseHeldThroughEnd": true
+  },
+  "actual18": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/ROOT_STAGE8_R2_NATIVE_ACTUAL_VALIDATION_R3.json",
+    "sha256": "51ef8536ac8bb078ad85d029ee8ac0fd2b9416b1759d7e24d62219fd65ebf877",
+    "status": "PASS",
+    "commands": [
+      {
+        "label": "handshake",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-handshake.log"
+      },
+      {
+        "label": "public20",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-public20.log"
+      },
+      {
+        "label": "independent",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-independent.log"
+      },
+      {
+        "label": "parser167",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-parser167.log"
+      },
+      {
+        "label": "legacy-stage4",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-legacy-stage4.log"
+      },
+      {
+        "label": "legacy-stage5",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-legacy-stage5.log"
+      },
+      {
+        "label": "stage8r2-bounded",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-stage8r2-bounded.log"
+      },
+      {
+        "label": "stage8r2-io",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-stage8r2-io.log"
+      },
+      {
+        "label": "ann-focused",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-ann-focused.log"
+      },
+      {
+        "label": "exact-bit-oracle",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-exact-bit-oracle.log"
+      },
+      {
+        "label": "protocol-wire",
+        "exitCode": 0,
+        "log": ".validation/root-stage8r2-native-actual-r3-protocol-wire.log"
+      }
+    ],
+    "cpuLeaseHeldThroughEnd": true
+  },
+  "actualProof": {
+    "path": "/home/antigravity/dbcomp/solutions/round2-2026-11-10/docker-source-proof-18.json",
+    "sha256": "5c3de35d99c0999abbc5a9746e581405ea86cf7f7efb19814cc7325711c97433"
+  },
+  "historicalTraceRestoration": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/STAGE8_HISTORICAL_TRACE_RESTORATION.json",
+    "sha256": "e6e95765a2d3c7614b1b3f9d9edd23af4b29f1312f85bb5b69b8e2d48519cbde"
+  },
+  "stress": {
+    "manifest": {
+      "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/MANIFEST.json",
+      "sha256": "911ef24d548d87a27cc3c798088ef3f447368206d03b4c2fec06350ed24ffbba"
+    },
+    "evaluation": {
+      "candidateTargetSeconds": 15,
+      "requiredSpeedup": 10,
+      "candidateCompleted": true,
+      "caseAEndToEndWallComparison": {
+        "timingDefinition": "database startup through conditioning, timed SQL, truth/state checks, shutdown and any reopen; archive excluded",
+        "baselineSeconds": 104.89432110500002,
+        "candidateSeconds": 35.10616006500004,
+        "ratio": 2.9879178158700705,
+        "ratioPolicy": "Only same-boundary completed/completed wall values are divided."
+      },
+      "caseALoopWallComparison": {
+        "timingDefinition": "mutation/query loop wall including local oracle work",
+        "baselineSeconds": 103.4972262930005,
+        "candidateSeconds": 33.708083297000485,
+        "ratio": 3.070397844371359,
+        "ratioPolicy": "Only same-boundary completed/completed loop-wall values are divided."
+      },
+      "candidateSqlServiceSeconds": 6.201199423998332,
+      "timingDefinition": "sum of mutation and query SQL request latencies for both binaries",
+      "speedup": 11.911363005542778,
+      "speedupKind": "MEASURED",
+      "performanceGatePass": true,
+      "caseASqlServiceComparison": {
+        "timingDefinition": "sum of mutation and query SQL request latencies",
+        "baselineSeconds": 73.86473740900692,
+        "baselineCensoredLowerBoundSeconds": null,
+        "candidateSeconds": 6.201199423998332,
+        "speedup": 11.911363005542778,
+        "speedupLowerBound": null,
+        "speedupKind": "MEASURED",
+        "gateMetric": true,
+        "ratioPolicy": "SQL-service is divided only by SQL-service; a timeout uses only the measured SQL-service lower bound, never loop or end-to-end wall."
+      },
+      "candidateTimeoutCases": [],
+      "candidateJsonResponseTimeoutCases": [],
+      "candidateJsonResponseTimeoutGatePass": true,
+      "candidateAnyTimeoutGatePass": true,
+      "correctnessGatePass": true,
+      "archiveGatePass": true
+    },
+    "cases": {
+      "A-baseline17": {
+        "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/A-baseline17.json",
+        "sha256": "a32f1045aac18d765209eaefa15c5492152f1185aee543b15c9be99b27678821",
+        "status": "COMPLETED",
+        "scope": "Native execution of the proof-bound native ELF; not a Docker or cgroup measurement",
+        "binarySha256": "6760f6c19119602eb896ea0d72a047827fe1113b13e78ecf3c80d2c4a461ebcf",
+        "timing": {
+          "count": 1500,
+          "total_s": 73.86473740900692,
+          "mean_ms": 49.24315827267128,
+          "median_ms": 50.297640500502894,
+          "p95_ms": 73.02569199964637,
+          "max_ms": 110.87384199981898,
+          "firstWindow_s": 4.922899730001518,
+          "lastWindow_s": 4.954671121995489
+        },
+        "loopWallElapsed_s": 103.4972262930005,
+        "censorSqlServiceLowerBoundSeconds": null,
+        "restartReady_s": null,
+        "stateBeforeRestart": null,
+        "stateAfterRestart": null,
+        "processIoBefore": {
+          "syscr": 3,
+          "syscw": 1,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "processIoAfter": {
+          "syscr": 20498398,
+          "syscw": 4636,
+          "read_bytes": 0,
+          "write_bytes": 11915264
+        },
+        "dataArchive": {
+          "status": "ARCHIVED_VERIFIED_AND_SOURCE_REMOVED",
+          "outsideSqlTimers": true,
+          "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/A-baseline17-db.tar.gz",
+          "sha256": "8a764cdf517dabf95ac0fbfc39a2eb7ed8563a82f123ffeb2543c5268a7538ba",
+          "archiveBytes": 131713,
+          "originalRegularBytes": 5504497,
+          "regularMemberCount": 1,
+          "memberProof": [
+            {
+              "path": "minivectordb.log",
+              "sizeBytes": 5504497,
+              "sha256": "9444d71bfeccb13162dfa7f441515658458f17bd27076100423179da16d5c97b"
+            }
+          ],
+          "startedAt": "2026-11-12T12:37:47.979051+00:00",
+          "finishedAt": "2026-11-12T12:37:48.048425+00:00"
+        }
+      },
+      "A-candidate18": {
+        "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/A-candidate18.json",
+        "sha256": "c2c6a665004877add06fd29e6d714186df6f6ececb176bc44156975319de1207",
+        "status": "COMPLETED",
+        "scope": "Native execution of the proof-bound native ELF; not a Docker or cgroup measurement",
+        "binarySha256": "8acde91fff087ca0160a19495fdd35d69566203a2c3414b491ad719e82eab178",
+        "timing": {
+          "count": 1500,
+          "total_s": 6.201199423998332,
+          "mean_ms": 4.134132949332222,
+          "median_ms": 4.029694000109885,
+          "p95_ms": 5.115416000080586,
+          "max_ms": 53.89844399996946,
+          "firstWindow_s": 0.454597291999562,
+          "lastWindow_s": 0.417061326991643
+        },
+        "loopWallElapsed_s": 33.708083297000485,
+        "censorSqlServiceLowerBoundSeconds": null,
+        "restartReady_s": null,
+        "stateBeforeRestart": null,
+        "stateAfterRestart": null,
+        "processIoBefore": {
+          "syscr": 3,
+          "syscw": 1,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "processIoAfter": {
+          "syscr": 15399,
+          "syscw": 4636,
+          "read_bytes": 0,
+          "write_bytes": 11915264
+        },
+        "dataArchive": {
+          "status": "ARCHIVED_VERIFIED_AND_SOURCE_REMOVED",
+          "outsideSqlTimers": true,
+          "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/A-candidate18-db.tar.gz",
+          "sha256": "21931c0ec8b9b5d58589207baddb38438f28179e08a0455f7f8c14531b9ec764",
+          "archiveBytes": 131699,
+          "originalRegularBytes": 5504497,
+          "regularMemberCount": 1,
+          "memberProof": [
+            {
+              "path": "minivectordb.log",
+              "sizeBytes": 5504497,
+              "sha256": "9444d71bfeccb13162dfa7f441515658458f17bd27076100423179da16d5c97b"
+            }
+          ],
+          "startedAt": "2026-11-12T12:38:23.169603+00:00",
+          "finishedAt": "2026-11-12T12:38:23.235015+00:00"
+        }
+      },
+      "B-baseline17": {
+        "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/B-baseline17.json",
+        "sha256": "eef51829e309a4f0ead5479e2271e2b5a623b7a3b018982d180e928285db6f7e",
+        "status": "COMPLETED",
+        "scope": "Native execution of the proof-bound native ELF; not a Docker or cgroup measurement",
+        "binarySha256": "6760f6c19119602eb896ea0d72a047827fe1113b13e78ecf3c80d2c4a461ebcf",
+        "timing": {
+          "count": 64,
+          "total_s": 29.040024897994044,
+          "mean_ms": 453.75038903115694,
+          "median_ms": 437.7977510011988,
+          "p95_ms": 666.9628489989918,
+          "max_ms": 682.7160209995782,
+          "firstWindow_s": 2.125886046997948,
+          "lastWindow_s": 5.218635374999394
+        },
+        "loopWallElapsed_s": 33.43821870899956,
+        "censorSqlServiceLowerBoundSeconds": null,
+        "restartReady_s": null,
+        "stateBeforeRestart": null,
+        "stateAfterRestart": null,
+        "processIoBefore": {
+          "syscr": 3,
+          "syscw": 1,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "processIoAfter": {
+          "syscr": 864041,
+          "syscw": 1361,
+          "read_bytes": 0,
+          "write_bytes": 664834048
+        },
+        "dataArchive": {
+          "status": "ARCHIVED_VERIFIED_AND_SOURCE_REMOVED",
+          "outsideSqlTimers": true,
+          "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/B-baseline17-db.tar.gz",
+          "sha256": "14cbf775d46a9acc6f42fbc6089fd36ab82c13cdbfb76670dc39500a159a72f8",
+          "archiveBytes": 20329704,
+          "originalRegularBytes": 663515059,
+          "regularMemberCount": 1,
+          "memberProof": [
+            {
+              "path": "minivectordb.log",
+              "sizeBytes": 663515059,
+              "sha256": "2bf9d1e57884620d4abe1570482e1cec2c519f7c79f39c8b1e3444ca4d59b12e"
+            }
+          ],
+          "startedAt": "2026-11-12T12:39:00.539338+00:00",
+          "finishedAt": "2026-11-12T12:39:05.535485+00:00"
+        }
+      },
+      "B-candidate18": {
+        "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/B-candidate18.json",
+        "sha256": "a71f23f3a9487ed6c048fba2a5ee7ae72011ad9eb77712fc10dfdb634c7649a6",
+        "status": "COMPLETED",
+        "scope": "Native execution of the proof-bound native ELF; not a Docker or cgroup measurement",
+        "binarySha256": "8acde91fff087ca0160a19495fdd35d69566203a2c3414b491ad719e82eab178",
+        "timing": {
+          "count": 64,
+          "total_s": 21.02991228198971,
+          "mean_ms": 328.5923794060892,
+          "median_ms": 368.1138930000998,
+          "p95_ms": 512.7716659999351,
+          "max_ms": 560.615264000262,
+          "firstWindow_s": 1.410361051000109,
+          "lastWindow_s": 3.956756541998402
+        },
+        "loopWallElapsed_s": 25.39253273200029,
+        "censorSqlServiceLowerBoundSeconds": null,
+        "restartReady_s": null,
+        "stateBeforeRestart": null,
+        "stateAfterRestart": null,
+        "processIoBefore": {
+          "syscr": 3,
+          "syscw": 1,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "processIoAfter": {
+          "syscr": 569999,
+          "syscw": 1361,
+          "read_bytes": 0,
+          "write_bytes": 664829952
+        },
+        "dataArchive": {
+          "status": "ARCHIVED_VERIFIED_AND_SOURCE_REMOVED",
+          "outsideSqlTimers": true,
+          "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/B-candidate18-db.tar.gz",
+          "sha256": "2fc2c896061729a28e040d7b330ecb4c2943077504070cf94041c51aaea75b13",
+          "archiveBytes": 20329730,
+          "originalRegularBytes": 663515059,
+          "regularMemberCount": 1,
+          "memberProof": [
+            {
+              "path": "minivectordb.log",
+              "sizeBytes": 663515059,
+              "sha256": "2bf9d1e57884620d4abe1570482e1cec2c519f7c79f39c8b1e3444ca4d59b12e"
+            }
+          ],
+          "startedAt": "2026-11-12T12:39:34.589973+00:00",
+          "finishedAt": "2026-11-12T12:39:39.624077+00:00"
+        }
+      },
+      "C-baseline17": {
+        "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/C-baseline17.json",
+        "sha256": "fb134fbb5890694fa34eecae291dd8617bde1a4b8fe283174b0674b04cda5683",
+        "status": "COMPLETED",
+        "scope": "Native execution of the proof-bound native ELF; not a Docker or cgroup measurement",
+        "binarySha256": "6760f6c19119602eb896ea0d72a047827fe1113b13e78ecf3c80d2c4a461ebcf",
+        "timing": {
+          "count": 1000,
+          "total_s": 3.073806543007777,
+          "mean_ms": 3.073806543007777,
+          "median_ms": 3.0135195002003456,
+          "p95_ms": 3.8074069998401683,
+          "max_ms": 5.5560319997312035,
+          "firstWindow_s": 3.073806543007777,
+          "lastWindow_s": 3.073806543007777
+        },
+        "loopWallElapsed_s": 12.52563277399986,
+        "censorSqlServiceLowerBoundSeconds": null,
+        "restartReady_s": 0.14891978400009975,
+        "stateBeforeRestart": {
+          "count": 100000,
+          "sha256": "779c7bfba9f3d3284877e4656b0844f498a3cf96ad4bc13991540b409b8a3d38",
+          "elapsed_s": 0.22281839899915212
+        },
+        "stateAfterRestart": {
+          "count": 100000,
+          "sha256": "779c7bfba9f3d3284877e4656b0844f498a3cf96ad4bc13991540b409b8a3d38",
+          "elapsed_s": 0.19913542799986317
+        },
+        "processIoBefore": {
+          "syscr": 3,
+          "syscw": 1,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "processIoAfter": {
+          "syscr": 201005,
+          "syscw": 2006,
+          "read_bytes": 0,
+          "write_bytes": 8523776
+        },
+        "dataArchive": {
+          "status": "ARCHIVED_VERIFIED_AND_SOURCE_REMOVED",
+          "outsideSqlTimers": true,
+          "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/C-baseline17-db.tar.gz",
+          "sha256": "d0e7fd9e1e9f0224826440d7d00e9c6866cbf73ea59efdaf0a418f403b0b5204",
+          "archiveBytes": 1036149,
+          "originalRegularBytes": 4428092,
+          "regularMemberCount": 1,
+          "memberProof": [
+            {
+              "path": "minivectordb.log",
+              "sizeBytes": 4428092,
+              "sha256": "f92c5c7af578b212cf2491b136ca90b74fcc97b81957af40b6ef11c8432a56f2"
+            }
+          ],
+          "startedAt": "2026-11-12T12:39:52.684905+00:00",
+          "finishedAt": "2026-11-12T12:39:52.856302+00:00"
+        }
+      },
+      "C-candidate18": {
+        "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/C-candidate18.json",
+        "sha256": "d77b18c7a8a8abf5904b27d42cd677e0a4cdd6c9559083a68f5abac97d6d8630",
+        "status": "COMPLETED",
+        "scope": "Native execution of the proof-bound native ELF; not a Docker or cgroup measurement",
+        "binarySha256": "8acde91fff087ca0160a19495fdd35d69566203a2c3414b491ad719e82eab178",
+        "timing": {
+          "count": 1000,
+          "total_s": 3.1812011909978537,
+          "mean_ms": 3.1812011909978537,
+          "median_ms": 3.089021499363298,
+          "p95_ms": 4.048393999255495,
+          "max_ms": 6.389660999957414,
+          "firstWindow_s": 3.1812011909978537,
+          "lastWindow_s": 3.1812011909978537
+        },
+        "loopWallElapsed_s": 13.276126973999453,
+        "censorSqlServiceLowerBoundSeconds": null,
+        "restartReady_s": 0.037800604999574716,
+        "stateBeforeRestart": {
+          "count": 100000,
+          "sha256": "779c7bfba9f3d3284877e4656b0844f498a3cf96ad4bc13991540b409b8a3d38",
+          "elapsed_s": 0.2129310729997087
+        },
+        "stateAfterRestart": {
+          "count": 100000,
+          "sha256": "779c7bfba9f3d3284877e4656b0844f498a3cf96ad4bc13991540b409b8a3d38",
+          "elapsed_s": 0.17908811600045738
+        },
+        "processIoBefore": {
+          "syscr": 3,
+          "syscw": 1,
+          "read_bytes": 0,
+          "write_bytes": 0
+        },
+        "processIoAfter": {
+          "syscr": 101005,
+          "syscw": 2006,
+          "read_bytes": 0,
+          "write_bytes": 8523776
+        },
+        "dataArchive": {
+          "status": "ARCHIVED_VERIFIED_AND_SOURCE_REMOVED",
+          "outsideSqlTimers": true,
+          "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-stress/C-candidate18-db.tar.gz",
+          "sha256": "806a5291b305454ec14554f35ad99be5c90b9b84c29d3b96aee39ca6adb3dd3a",
+          "archiveBytes": 1036159,
+          "originalRegularBytes": 4428092,
+          "regularMemberCount": 1,
+          "memberProof": [
+            {
+              "path": "minivectordb.log",
+              "sizeBytes": 4428092,
+              "sha256": "f92c5c7af578b212cf2491b136ca90b74fcc97b81957af40b6ef11c8432a56f2"
+            }
+          ],
+          "startedAt": "2026-11-12T12:40:06.539034+00:00",
+          "finishedAt": "2026-11-12T12:40:06.707012+00:00"
+        }
+      }
+    },
+    "timingBoundary": "SQL service totals compared consistently; separate whole-loop wall includes instrumentation. Censored ratios use measured SQL lower bounds only.",
+    "executionBoundary": "Native execution of proof-bound native static ELFs; no Docker-container or cgroup claim is made."
+  },
+  "recall": [
+    {
+      "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-production-recall-seed1.json",
+      "sha256": "2f5208abca4db3324404b56a2d9bf1cbf9a9cc31d42761051792d55ef077803c",
+      "status": "pass",
+      "threshold": 0.99,
+      "filtered": {
+        "count": 180,
+        "maximum": 1.0,
+        "mean": 1.0,
+        "minimum": 1.0
+      },
+      "unfiltered": {
+        "count": 60,
+        "maximum": 1.0,
+        "mean": 1.0,
+        "minimum": 1.0
+      },
+      "groups": {
+        "clustered/selectivity_10pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "clustered/selectivity_1pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "clustered/selectivity_50pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "clustered/unfiltered": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/selectivity_10pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/selectivity_1pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/selectivity_50pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/unfiltered": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/selectivity_10pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/selectivity_1pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/selectivity_50pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/unfiltered": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        }
+      },
+      "allMeanGatesPass": true
+    },
+    {
+      "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-production-recall-seed2.json",
+      "sha256": "4ca072b7f1af6138ed5a98e692d4e74ab978487dbe63aaee9131964303eb34d8",
+      "status": "pass",
+      "threshold": 0.99,
+      "filtered": {
+        "count": 180,
+        "maximum": 1.0,
+        "mean": 1.0,
+        "minimum": 1.0
+      },
+      "unfiltered": {
+        "count": 60,
+        "maximum": 1.0,
+        "mean": 1.0,
+        "minimum": 1.0
+      },
+      "groups": {
+        "clustered/selectivity_10pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "clustered/selectivity_1pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "clustered/selectivity_50pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "clustered/unfiltered": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/selectivity_10pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/selectivity_1pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/selectivity_50pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "near_tie/unfiltered": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/selectivity_10pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/selectivity_1pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/selectivity_50pct": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        },
+        "uniform/unfiltered": {
+          "count": 20,
+          "maximum": 1.0,
+          "mean": 1.0,
+          "minimum": 1.0
+        }
+      },
+      "allMeanGatesPass": true
+    }
+  ],
+  "minimumObservedRecall": 1.0,
+  "pureRead": {
+    "name": "stage8r2-native-v11-exact-random-aba-2",
+    "status": "LOCAL_MEASUREMENT_VALID",
+    "exitCode": 0,
+    "summary": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-v11-exact-random-aba-2-control/summary.json",
+    "reasons": [],
+    "queryAndLoadGatePass": true,
+    "r2AuthorizedPureReadPolicyPass": true,
+    "strictR1PerformancePolicyWouldPass": false,
+    "r2PolicyAuthorized": true,
+    "resourceGatePass": true,
+    "resourceReviewPassed": true,
+    "sameModeBinary64Equality": true,
+    "pythonSelectedTruthPass": true,
+    "cpuLeaseHeldThroughEnd": true,
+    "clientGCControlPass": true,
+    "clientSymmetryControlPass": true,
+    "stage8ConditioningControlPass": true,
+    "schedulingTelemetryPass": true,
+    "environmentControlPass": true,
+    "pureReadDeclaredConfigPass": true,
+    "qualified": true,
+    "cpuExclusiveProof": {
+      "owner": "session2",
+      "pid": 1736,
+      "phase": "stage8r2-native-pure-read-2",
+      "ts": "2026-11-12T13:44:54.818848+00:00",
+      "required": true,
+      "blockedComm": [
+        "c++",
+        "cargo",
+        "cc1",
+        "cc1plus",
+        "clang",
+        "clang++",
+        "clang++-18",
+        "clang-18",
+        "cmake",
+        "g++",
+        "g++-13",
+        "gcc",
+        "gcc-13",
+        "gmake",
+        "ld",
+        "ld.lld",
+        "ld.lld-18",
+        "lld",
+        "make",
+        "minivectordb",
+        "ninja",
+        "observer",
+        "perf",
+        "rustc",
+        "seekdb"
+      ],
+      "lockIdentity": [
+        43,
+        106243811
+      ],
+      "guardSha256": "4aedf770e7dab9fcdf525bf673d544b9f64ef720cb09e0af07e9a8327cf00127",
+      "monitor": "canonical lease/process/resource poll every 2.0s",
+      "heldThroughEnd": true
+    },
+    "environmentControl": {
+      "executionMode": "NATIVE_PROCESS",
+      "databaseCpu": 1,
+      "driverCpu": 0,
+      "databaseAffinity": 1,
+      "driverAffinity": 0,
+      "addressSpaceLimitBytes": 536870912,
+      "monitorIntervalSeconds": 2.0,
+      "network": "not_used_no_network_namespace_claim",
+      "readOnlyRoot": "not_applicable_native_process",
+      "nonRoot": true,
+      "nativePrewarm": "baseline then candidate, one ready handshake plus protocol shutdown each, outside driver timings",
+      "cacheLimit": "No drop_caches, host-cache inspection, service inspection, or cold-cache equivalence claim."
+    },
+    "observedControllerNice": 0,
+    "observedDriverNice": 0,
+    "prewarm": [
+      {
+        "label": "baseline",
+        "exitCode": 0,
+        "timed": false
+      },
+      {
+        "label": "candidate",
+        "exitCode": 0,
+        "timed": false
+      }
+    ],
+    "baselineQueryDrift": 0.18766141062183384,
+    "queryGains": {
+      "candidate_vs_a1": 0.21378348695786742,
+      "candidate_vs_a2": 0.0662409870662014
+    },
+    "candidateQueryRegressions": {
+      "candidate_vs_a1": -0.21378348695786742,
+      "candidate_vs_a2": -0.0662409870662014
+    },
+    "maximumCandidateQueryRegression": -0.0662409870662014,
+    "candidateRegressionClassification": "AUTHORIZED_NOISE_OR_BETTER",
+    "r2PureReadAuthorization": {
+      "source": "explicit user authorization for Stage8 R2",
+      "candidateMaximumRegressionExclusive": 0.03,
+      "trueRegressionThresholdExclusive": 0.05,
+      "betweenThresholds": "HOLD_UNCERTAIN",
+      "aaDriftDiagnosticOnly": true,
+      "loadAndBalancedMetricsDiagnosticOnly": true,
+      "authorizationSourceSha256": "a4287cd323d8bd536f5a4a02e3d6a538d7b32b3df13fa362d16d495e9da69e8b",
+      "aaDriftOnlyExecutionOverrideApplied": true
+    },
+    "loadBaselineDrift": 0.08313490510007499,
+    "candidateLoadRegressionVsFasterBaseline": -0.22569982180850778,
+    "localLoadPlusTwoQueryOverThreeNotOfficialE": {
+      "A1": 1.3025527190015207,
+      "B": 1.0094875366748208,
+      "A2": 1.1133660406632468
+    },
+    "runs": {
+      "A1": {
+        "load_s": 0.6139402090000203,
+        "query_total_s": 1.6468589740022708,
+        "query_count": 3000,
+        "query_timing": {
+          "count": 3000,
+          "mean_ms": 0.5489529913340903,
+          "median_ms": 0.5690904999937629,
+          "p95_ms": 0.6268619999900693,
+          "min_ms": 0.4462270001113211,
+          "max_ms": 1.9409850001466111,
+          "total_s": 1.6468589740022708
+        },
+        "warmup_s": 0.13134744400008458,
+        "memoryPeakBytesBeforeShutdown": 8945664,
+        "ioStatBeforeShutdown": "rbytes=0 wbytes=5984256 syscr=27204 syscw=3405\n",
+        "ioBytesBeforeShutdown": {
+          "rbytes": 0,
+          "wbytes": 5984256
+        },
+        "gcCollectionsInTimedLoop": [
+          0,
+          0,
+          0
+        ],
+        "prequeryDatabaseDiagnosticsPresent": true,
+        "prequeryDatabaseCgroupPresent": null,
+        "schedulingTelemetry": {
+          "before": {
+            "database": {
+              "runtime_ns": 376390631,
+              "runqueue_wait_ns": 11374379,
+              "timeslices": 784
+            },
+            "client": {
+              "runtime_ns": 1683294138,
+              "runqueue_wait_ns": 29266775,
+              "timeslices": 8722
+            }
+          },
+          "after": {
+            "database": {
+              "runtime_ns": 1875270805,
+              "runqueue_wait_ns": 13248027,
+              "timeslices": 3805
+            },
+            "client": {
+              "runtime_ns": 1790535109,
+              "runqueue_wait_ns": 36795475,
+              "timeslices": 11726
+            }
+          },
+          "delta": {
+            "status": "OBSERVED",
+            "client": {
+              "runtime_ns": 107240971,
+              "runqueue_wait_ns": 7528700,
+              "timeslices": 3004
+            },
+            "database": {
+              "runtime_ns": 1498880174,
+              "runqueue_wait_ns": 1873648,
+              "timeslices": 3021
+            }
+          }
+        },
+        "allQuerySamplesRetained": true
+      },
+      "B": {
+        "load_s": 0.4388871700000436,
+        "query_total_s": 1.2947877200122093,
+        "query_count": 3000,
+        "query_timing": {
+          "count": 3000,
+          "mean_ms": 0.43159590667073644,
+          "median_ms": 0.43166000000383065,
+          "p95_ms": 0.46622000013485376,
+          "min_ms": 0.3270520001024124,
+          "max_ms": 1.3428360000489192,
+          "total_s": 1.2947877200122093
+        },
+        "warmup_s": 0.11046822200000861,
+        "memoryPeakBytesBeforeShutdown": 8491008,
+        "ioStatBeforeShutdown": "rbytes=0 wbytes=5984256 syscr=17204 syscw=3405\n",
+        "ioBytesBeforeShutdown": {
+          "rbytes": 0,
+          "wbytes": 5984256
+        },
+        "gcCollectionsInTimedLoop": [
+          0,
+          0,
+          0
+        ],
+        "prequeryDatabaseDiagnosticsPresent": true,
+        "prequeryDatabaseCgroupPresent": null,
+        "schedulingTelemetry": {
+          "before": {
+            "database": {
+              "runtime_ns": 209063490,
+              "runqueue_wait_ns": 2097118,
+              "timeslices": 645
+            },
+            "client": {
+              "runtime_ns": 2191897224,
+              "runqueue_wait_ns": 42916719,
+              "timeslices": 12425
+            }
+          },
+          "after": {
+            "database": {
+              "runtime_ns": 1369148437,
+              "runqueue_wait_ns": 4175629,
+              "timeslices": 3652
+            },
+            "client": {
+              "runtime_ns": 2284464132,
+              "runqueue_wait_ns": 46633009,
+              "timeslices": 15427
+            }
+          },
+          "delta": {
+            "status": "OBSERVED",
+            "client": {
+              "runtime_ns": 92566908,
+              "runqueue_wait_ns": 3716290,
+              "timeslices": 3002
+            },
+            "database": {
+              "runtime_ns": 1160084947,
+              "runqueue_wait_ns": 2078511,
+              "timeslices": 3007
+            }
+          }
+        },
+        "allQuerySamplesRetained": true
+      },
+      "A2": {
+        "load_s": 0.566817859999901,
+        "query_total_s": 1.3866401309949197,
+        "query_count": 3000,
+        "query_timing": {
+          "count": 3000,
+          "mean_ms": 0.46221337699830656,
+          "median_ms": 0.48194500004683505,
+          "p95_ms": 0.5188410000300792,
+          "min_ms": 0.3838279999399674,
+          "max_ms": 1.5279570000075182,
+          "total_s": 1.3866401309949197
+        },
+        "warmup_s": 0.11432482800000798,
+        "memoryPeakBytesBeforeShutdown": 8945664,
+        "ioStatBeforeShutdown": "rbytes=0 wbytes=5984256 syscr=27204 syscw=3405\n",
+        "ioBytesBeforeShutdown": {
+          "rbytes": 0,
+          "wbytes": 5984256
+        },
+        "gcCollectionsInTimedLoop": [
+          0,
+          0,
+          0
+        ],
+        "prequeryDatabaseDiagnosticsPresent": true,
+        "prequeryDatabaseCgroupPresent": null,
+        "schedulingTelemetry": {
+          "before": {
+            "database": {
+              "runtime_ns": 354285300,
+              "runqueue_wait_ns": 2855751,
+              "timeslices": 622
+            },
+            "client": {
+              "runtime_ns": 2688802908,
+              "runqueue_wait_ns": 50723832,
+              "timeslices": 18134
+            }
+          },
+          "after": {
+            "database": {
+              "runtime_ns": 1601435184,
+              "runqueue_wait_ns": 5035913,
+              "timeslices": 3628
+            },
+            "client": {
+              "runtime_ns": 2785373595,
+              "runqueue_wait_ns": 55246847,
+              "timeslices": 21136
+            }
+          },
+          "delta": {
+            "status": "OBSERVED",
+            "client": {
+              "runtime_ns": 96570687,
+              "runqueue_wait_ns": 4523015,
+              "timeslices": 3002
+            },
+            "database": {
+              "runtime_ns": 1247149884,
+              "runqueue_wait_ns": 2180162,
+              "timeslices": 3006
+            }
+          }
+        },
+        "allQuerySamplesRetained": true
+      }
+    },
+    "rawReport": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-v11-exact-random-aba-2/report.json",
+    "resourceLimits": {
+      "memoryPeakBytes": 9392947.200000001,
+      "writeBytes": 6283468.8,
+      "ratio": 1.05
+    },
+    "rawGCControlledDiagnostic": {
+      "A1": {
+        "gcCollectionsInTimedLoop": [
+          0,
+          0,
+          0
+        ],
+        "prequeryDatabaseDiagnosticsPresent": true
+      },
+      "B": {
+        "gcCollectionsInTimedLoop": [
+          0,
+          0,
+          0
+        ],
+        "prequeryDatabaseDiagnosticsPresent": true
+      },
+      "A2": {
+        "gcCollectionsInTimedLoop": [
+          0,
+          0,
+          0
+        ],
+        "prequeryDatabaseDiagnosticsPresent": true
+      }
+    }
+  },
+  "performanceReport": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-v11-exact-random-aba-2-control/summary.json",
+    "sha256": "8a07ebd3edc299b704b7cb462d5a4e4ea6a4b33ef22e65a68c3f74c50cb499e6"
+  },
+  "rawPerformanceReport": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8r2-native-v11-exact-random-aba-2/report.json",
+    "sha256": "910ba6d49e9a95b3e9bdc3467e46eddf2b2822794c5a673bdacf7cc611435f5e"
+  },
+  "formalStage7Failure": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/STAGE7_AUTHORIZED_FORMAL_OUTCOME.json",
+    "sha256": "00bfb10b049783d392bd5718c50948122a8d193494d18c9fd4f9a2b67d7fb3b4"
+  },
+  "formalTimeoutAttribution": "The local stress reproduces a cache-thrash mechanism; the actual official failing SQL/phase is unavailable, so formal causality is not proven.",
+  "publication": false,
+  "formalPOST": false,
+  "student_technical_responses": [],
+  "limitations": [
+    "One pure-read exact/random timing pair, not five groups or ANN timing.",
+    "No official E, prompt score, rank or hidden-test pass is inferred.",
+    "Native clang++ 14 static ELFs are not byte-identical to historical Docker g++-13 ELFs; all migrated runtime claims use the new proof hashes."
+  ],
+  "R1FailurePreserved": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/STAGE8_HOLD_CLOSURE.json",
+    "sha256": "9f513c7769f7fd75a7b9c769052c9d2bde6cdc3bf18e7c34ad5af34522eddda8"
+  },
+  "DSH43CorrectionReview": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/stage8-dsh43-static-review.json",
+    "sha256": "f5aba77a447003ace0a16ce4decb9146042ec5a211648352c190e19f93509043"
+  },
+  "R2Authorization": {
+    "path": "/home/antigravity/.codex/worktrees/oceanbase-round2-dsh/seekdb/.validation/STAGE8_R2_USER_AUTHORIZATION.json",
+    "sha256": "fcc60c25f35025269366df913518a2b58a79de404cbe235fda9386eae04a82d0"
+  }
+}

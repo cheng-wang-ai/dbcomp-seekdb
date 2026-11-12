@@ -2,7 +2,8 @@
 // with MVDB_STAGE1_TEST_COUNTERS and MVDB_STAGE2_TEST_COUNTERS so routing, IVF
 // eligibility, probe counts, exact-rerank counts and compact extension/stack
 // winner counters can be asserted without changing public JSONL output.
-// Lines are "E <sql>", "A <sql>", "#state" or the opt-in one-shot
+// Lines are "E <sql>", "A <sql>", "#state", "#table <name>",
+// "#budget <bytes>", or the opt-in one-shot
 // "#fail-next-extension-install"/"#fail-next-exact-prep" fault commands;
 // query rows are printed as JSON.
 #include <cstdint>
@@ -61,6 +62,18 @@ extern uint64_t mvdb_stage1_extension_attempts;
 extern uint64_t mvdb_stage1_extension_pre_mutation_rejects;
 extern uint64_t mvdb_stage1_extension_post_install_failures;
 extern int mvdb_stage1_test_extension_install_throw;
+extern uint64_t mvdb_stage1_test_compact_budget;
+extern uint64_t mvdb_stage8_compact_build_attempts;
+extern uint64_t mvdb_stage8_compact_build_successes;
+extern uint64_t mvdb_stage8_compact_build_rejects;
+extern uint64_t mvdb_stage8_compact_topk_successes;
+extern uint64_t mvdb_stage8_topk_delayed;
+extern uint64_t mvdb_stage8_ann_delayed;
+extern uint64_t mvdb_stage8_negative_hits;
+extern uint64_t mvdb_stage8_negative_evictions;
+extern uint64_t mvdb_stage8_known_col_marks;
+extern uint64_t mvdb_stage8_known_col_hits;
+extern uint64_t mvdb_stage8_ivf_peak_rejects;
 extern int mvdb_stage2_test_exact_state();
 extern int mvdb_stage2_ann_heap_oracle();
 }
@@ -106,6 +119,25 @@ void print_state(const mvdb::Database &db) {
               << " compact_valid=" << (db.test_compact_valid() ? 1 : 0)
               << " compact_scalars=" << db.test_compact_scalars()
               << " compact_equality=" << db.test_compact_equality()
+              << " neg_slots=" << db.test_compact_negative_slots()
+              << " known_cols=" << db.test_compact_known_columns()
+              << " compact_build_attempts="
+              << mvdb_stage8_compact_build_attempts
+              << " compact_build_successes="
+              << mvdb_stage8_compact_build_successes
+              << " compact_build_rejects="
+              << mvdb_stage8_compact_build_rejects
+              << " compact_topk=" << mvdb_stage8_compact_topk_successes
+              << " topk_delayed=" << mvdb_stage8_topk_delayed
+              << " ann_delayed=" << mvdb_stage8_ann_delayed
+              << " neg_hits=" << mvdb_stage8_negative_hits
+              << " neg_evictions=" << mvdb_stage8_negative_evictions
+              << " known_marks=" << mvdb_stage8_known_col_marks
+              << " known_hits=" << mvdb_stage8_known_col_hits
+              << " ivf_peak_rejects=" << mvdb_stage8_ivf_peak_rejects
+              << " cache_entries=" << db.test_row_cache_entries()
+              << " cache_hits=" << db.test_row_cache_hits()
+              << " cache_misses=" << db.test_row_cache_misses()
               << " eq_validated="
               << (db.test_compact_equality_validated() ? 1 : 0)
               << " compact_epoch=" << db.test_compact_epoch()
@@ -183,6 +215,18 @@ void print_state(const mvdb::Database &db) {
               << "\n";
 }
 
+void print_table_state(const mvdb::Database &db, const std::string &name) {
+    std::cout << "TSTATE name=" << name
+              << " data_epoch=" << db.test_table_data_epoch(name)
+              << " churn=" << (db.test_table_churn_active(name) ? 1 : 0)
+              << " churn_epoch=" << db.test_table_churn_epoch(name)
+              << " ever_published="
+              << (db.test_table_compact_ever_published(name) ? 1 : 0)
+              << " view_epoch=" << db.test_table_compact_view_epoch(name)
+              << " topk=" << db.test_table_topk_queries(name)
+              << " ann=" << db.test_table_ann_queries(name) << "\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -208,6 +252,17 @@ int main(int argc, char **argv) {
             if (line.empty()) continue;
             if (line == "#state") {
                 print_state(db);
+                continue;
+            }
+            if (line.rfind("#budget ", 0) == 0) {
+                const size_t budget =
+                    static_cast<size_t>(std::stoull(line.substr(8)));
+                db.test_set_compact_budget(budget);
+                std::cout << "HOOK budget=" << budget << "\n";
+                continue;
+            }
+            if (line.rfind("#table ", 0) == 0) {
+                print_table_state(db, line.substr(7));
                 continue;
             }
             if (line == "#fail-next-extension-install") {

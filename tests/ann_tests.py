@@ -1058,11 +1058,16 @@ def test_flat_underfull_complete(runner, base):
 
 
 def test_clustered_truncated_underfull_fallback(runner, base):
-    _, data = clustered_dataset(2048, 8, 16, 1313, spread=0.3)
+    centers, data = clustered_dataset(2048, 8, 16, 1313, spread=0.3)
     values = ["(%d,'%s',%d,'%s')" % (
         row["id"], row["category"], row["grp"],
         vector_text(row["vector"])) for row in data]
-    query = [0.0] * 8
+    # Probe near cluster 0, not the ring origin.  The 64-centroid distances then
+    # have a clear near group, so the weak-centroid guard must retain the
+    # proactive caps.  The id filter still leaves only five matches, so the
+    # shortlist never fills at the initial boundary; the maximum-16 cap must
+    # truncate and force the incomplete-underfull exact fallback asserted below.
+    query = [centers[0][i] + 0.03 for i in range(8)]
     qtext = vector_text(query)
     sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
            f"WHERE id >= 0 AND id < 5 ORDER BY d LIMIT 10;")
@@ -1178,6 +1183,11 @@ def test_flat_lifecycle_and_reuse(runner, base):
     sql_filtered = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
                     f"WHERE grp >= 3 ORDER BY d LIMIT 10;")
     inserted = vector_text([0.01] * dim)
+    # A successful write resets both stability counters.  The first seven ANN
+    # queries stay on the row-cache/exact lane, query eight builds compact, and
+    # only ANN query thirty-two may rebuild the IVF.  Drive the full window and
+    # require every intermediate answer to stay exact-equal.
+    post_insert_ann = ["A " + sql] * 32
     lines = [
         "E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
         "grp BIGINT, v VECTOR(32));",
@@ -1187,7 +1197,7 @@ def test_flat_lifecycle_and_reuse(runner, base):
         "E " + sql_filtered, "A " + sql_filtered, "#state",
         "A " + sql_filtered, "#state",
         "E INSERT INTO t VALUES (1200,'keep',0,'" + inserted + "');",
-        "E " + sql, "A " + sql, "#state",
+        *post_insert_ann, "#state",
         "E CREATE VECTOR INDEX t_v2 ON t(v);",
         "E " + sql, "A " + sql, "#state",
     ]
@@ -1195,8 +1205,8 @@ def test_flat_lifecycle_and_reuse(runner, base):
     steps = first["steps"]
     states = first["states"]
     check(first["errors"] == [], f"flat lifecycle helper errors: {first}")
-    check(len(steps) == 14 and
-          [step["step"] for step in steps] == list(range(1, 15)),
+    check(len(steps) == 44 and
+          [step["step"] for step in steps] == list(range(1, 45)),
           f"unexpected flat lifecycle step layout: {first['stdout']}")
     # Five explicit lifecycle states plus the helper's automatic FINAL state.
     check(len(states) == 5 + 1,
@@ -1207,9 +1217,12 @@ def test_flat_lifecycle_and_reuse(runner, base):
           "first FlatOnly exact/ANN rows differ")
     check(steps[5]["rows"] == steps[6]["rows"] == steps[7]["rows"],
           "filtered FlatOnly exact/ANN/reuse rows differ")
-    check(steps[9]["rows"] == steps[10]["rows"],
-          "post-insert FlatOnly exact/ANN rows differ")
-    check(steps[12]["rows"] == steps[13]["rows"],
+    post_insert_steps = steps[9:41]
+    check(len(post_insert_steps) == 32 and
+          all(step["rows"] == post_insert_steps[0]["rows"]
+              for step in post_insert_steps),
+          "post-insert threshold window changed an intermediate exact answer")
+    check(steps[42]["rows"] == steps[43]["rows"],
           "post-index FlatOnly exact/ANN rows differ")
 
     s0, s1, s2, s3, s4 = states[:5]
@@ -1246,12 +1259,15 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s0["build_rejects"] == 0,
           f"FlatOnly first build epoch/catalog state is unexpected: {s0}")
 
-    check(s1["ivf_mode"] == 1 and s1["builds"] == 2 and
-          s1["flat_builds"] == 2 and s1["cluster_builds"] == 0 and
-          s1["build_attempts"] == 2 and
+    # A scalar-only extension preserves the vector rows/dimension/identity, so
+    # it must keep the already-valid FlatOnly IVF and its charge.
+    check(s1["ivf_mode"] == 1 and s1["builds"] == s0["builds"] and
+          s1["flat_builds"] == s0["flat_builds"] and
+          s1["cluster_builds"] == 0 and
+          s1["build_attempts"] == s0["build_attempts"] and
           s1["compact_epoch"] > s0["compact_epoch"] and
-          s1["index_epoch"] == s0["index_epoch"],
-          f"scalar extension did not rebuild FlatOnly once: {s1}")
+          s1["index_epoch"] == s0["index_epoch"] and s1["ivf_valid"] == 1,
+          f"scalar extension discarded the unchanged IVF: {s1}")
     check(s1["queries"] == 0 and s1["fallbacks"] == 2 and
           s1["contiguous_queries"] == 0 and s1["candidates"] == 0 and
           s1["shortlist"] == 0 and s1["reranks"] == 0 and
@@ -1369,7 +1385,9 @@ def test_equality_validated_publication_lifecycle(runner, base):
         "#state",
         "E INSERT INTO t VALUES (5000,'keep',3,'" + inserted + "');",
         "#state",
-        "E " + filtered,
+        # The first seven eligible TopK queries after a successful mutation
+        # stay exact; query eight rebuilds the certified compact view.
+        *["E " + filtered] * 8,
         "#state",
     ]
     result = runner.helper(base, lines)
@@ -2044,44 +2062,116 @@ def test_lifecycle_extension_and_reopen(runner, base):
              "grp BIGINT, v VECTOR(8));",
              "E INSERT INTO t VALUES " + ",".join(values) + ";",
              "E CREATE VECTOR INDEX t_v ON t(v);",
-             "A " + sql, "#state",
-             # Scalar cache extension after an IVF build must discard/rebuild.
-             "A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
-             "') AS d FROM t WHERE grp >= 0 ORDER BY d LIMIT 9;",
-             "#state",
-             "E INSERT INTO t VALUES (99991,'keep',1,'" +
-             vector_text([0.01] * 8) + "');",
-             "A " + sql, "#state",
-             "E UPDATE t SET v='" + vector_text([0.02] * 8) +
-             "' WHERE id=99991;",
-             "A " + sql, "#state",
-             "E DELETE FROM t WHERE id=99991;",
-             "A " + sql, "#state",
-             "E BEGIN;",
-             "E UPDATE t SET v='" + vector_text([0.03] * 8) +
-             "' WHERE id=0;",
-             "A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
-             "') AS d FROM t WHERE id=0;",
-             "E ROLLBACK;",
-             "A " + sql, "#state",
-             "E BEGIN;",
-             "E INSERT INTO t VALUES (99992,'keep',2,'" +
-             vector_text([0.04] * 8) + "');",
-             "E COMMIT;",
-             "A " + sql,
-             "A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
-             "') AS d FROM t WHERE id=99992;",
-             "#state"]
+             "A " + sql, "#state"]
+    windows = []
+
+    def query_step_count():
+        return sum(1 for entry in lines if entry.startswith(("E ", "A ")))
+
+    def append_truth_window():
+        lines.append("E " + sql)
+        truth_step = query_step_count()
+        lines.extend(["A " + sql] * 32)
+        windows.append((truth_step, truth_step + 1, truth_step + 32))
+
+    filtered = ("A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
+                "') AS d FROM t WHERE grp >= 0 ORDER BY d LIMIT 9;")
+    lines.extend([filtered, "#state"])
+    lines.extend([
+        "E INSERT INTO t VALUES (99991,'keep',1,'" +
+        vector_text([0.01] * 8) + "');", "#state"])
+    append_truth_window()
+    lines.append("#state")
+    lines.extend([
+        "E UPDATE t SET v='" + vector_text([0.02] * 8) +
+        "' WHERE id=99991;", "#state"])
+    append_truth_window()
+    lines.append("#state")
+    lines.extend([
+        "E DELETE FROM t WHERE id=99991;", "#state"])
+    append_truth_window()
+    lines.append("#state")
+    lines.extend([
+        "E BEGIN;",
+        "E UPDATE t SET v='" + vector_text([0.03] * 8) +
+        "' WHERE id=0;",
+        "A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
+        "') AS d FROM t WHERE id=0;",
+        "E ROLLBACK;",
+        "E " + sql,
+    ])
+    rollback_truth = query_step_count()
+    lines.extend(["A " + sql, "#state"])
+    lines.extend([
+        "E BEGIN;",
+        "E INSERT INTO t VALUES (99992,'keep',2,'" +
+        vector_text([0.04] * 8) + "');",
+        "E COMMIT;", "#state"])
+    append_truth_window()
+    # Snapshot the committed threshold state before the read-only point
+    # projection.  The helper's automatic FINAL state is emitted afterwards
+    # and may legitimately advance row-cache read counters.
+    lines.append("#state")
+    lines.extend([
+        "A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
+        "') AS d FROM t WHERE id=99992;",
+    ])
     first = runner.helper(base, lines)
     states = first["states"]
-    check(states[0]["builds"] == 1 and states[0]["queries"] == 1,
-          f"initial IVF build missing: {states[0]}")
-    check(states[1]["builds"] >= 2 and states[1]["ivf_valid"] == 1,
-          f"scalar extension did not discard/rebuild IVF: {states[1]}")
-    check(states[-1]["builds"] > states[1]["builds"],
-          f"row mutations did not invalidate/rebuild: {states[-1]}")
-    check(states[-1]["ivf_valid"] == 1,
-          f"IVF not valid after mutations: {states[-1]}")
+    check(len(states) == 12, f"lifecycle state layout: {states}")
+    s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10 = states[:11]
+    check(s0["builds"] == 1 and s0["queries"] == 1,
+          f"initial IVF build missing: {s0}")
+    # Scalar-only extension preserves the unchanged vector rows and IVF.
+    check(s1["builds"] == s0["builds"] and s1["ivf_valid"] == 1 and
+          s1["compact_valid"] == 1 and
+          s1["compact_scalars"] > s0["compact_scalars"],
+          f"scalar extension did not retain the unchanged IVF: {s1}")
+    for label, state in (("insert", s2), ("update", s4),
+                         ("delete", s6), ("commit", s9)):
+        check(state["compact_valid"] == 0,
+              f"{label} did not invalidate compact before rebuild: {state}")
+    check(s3["builds"] == s1["builds"] + 1 and s3["ivf_valid"] == 1,
+          f"post-insert threshold did not rebuild IVF exactly once: {s3}")
+    check(s5["builds"] == s3["builds"] + 1 and s5["ivf_valid"] == 1,
+          f"post-update threshold did not rebuild IVF exactly once: {s5}")
+    check(s7["builds"] == s5["builds"] + 1 and s7["ivf_valid"] == 1,
+          f"post-delete threshold did not rebuild IVF exactly once: {s7}")
+    check(s8["compact_valid"] == 1 and s8["builds"] == s7["builds"],
+          f"rollback changed activation state: {s8}")
+    check(s10["builds"] == s9["builds"] + 1 and s10["ivf_valid"] == 1,
+          f"post-commit threshold did not rebuild IVF exactly once: {s10}")
+    # The helper's automatic FINAL state is taken after the final point
+    # projection.  That read-only projection may legitimately populate or
+    # consult the row cache, so only its permitted hit/miss counters may move;
+    # every semantic cache/IVF/build/epoch field must remain identical.
+    final_state = states[-1]
+    for key, value in s10.items():
+        if key in ("cache_hits", "cache_misses"):
+            continue
+        check(final_state[key] == value,
+              f"final point projection changed {key}: "
+              f"{value} -> {final_state[key]}")
+    check(final_state["cache_hits"] >= s10["cache_hits"] and
+          final_state["cache_misses"] >= s10["cache_misses"] and
+          final_state["cache_hits"] + final_state["cache_misses"] >
+          s10["cache_hits"] + s10["cache_misses"],
+          f"final point projection was not accounted as a cache read: "
+          f"{s10} -> {final_state}")
+    steps = first["steps"]
+    for truth_step, ann_start, ann_end in windows:
+        truth = next(step for step in steps if step["step"] == truth_step)
+        check(truth["mode"] == "E", truth)
+        for step_number in range(ann_start, ann_end + 1):
+            ann = next(step for step in steps if step["step"] == step_number)
+            check(ann["mode"] == "A" and ann["rows"] == truth["rows"],
+                  f"threshold window step {step_number} changed exact truth")
+    rollback_ann = next(step for step in steps
+                        if step["step"] == rollback_truth + 1)
+    rollback_exact = next(step for step in steps
+                          if step["step"] == rollback_truth)
+    check(rollback_ann["rows"] == rollback_exact["rows"],
+          "rollback ANN output differs from exact")
     # Reopen the same data directory: no stale rows/index and lazy rebuild.
     reopen = runner.helper(
         base, ["E " + sql, "A " + sql,
@@ -2109,7 +2199,11 @@ def test_lifecycle_extension_and_reopen(runner, base):
 
 def test_budget_negative_memo_exact_fallback(runner, base):
     dim = 1024
-    rows = 3900
+    # Raw compact rows stay just under the 16 MiB view budget, while the
+    # remaining bytes cannot admit even the bounded IVF phase-A scratch.  This
+    # makes the allocation-free negative memo deterministic before and after
+    # the write.
+    rows = 4045
     value = 0.5
     vector = "[" + ",".join([repr(value)] * dim) + "]"
     lines = [f"E CREATE TABLE t (id BIGINT PRIMARY KEY, v VECTOR({dim}));"]
@@ -2124,21 +2218,33 @@ def test_budget_negative_memo_exact_fallback(runner, base):
         "A " + query,
         "#state",
         "E INSERT INTO t VALUES (99999,'" + vector + "');",
-        "A " + query,
+        *["A " + query] * 32,
+        "E " + query,
         "#state",
     ])
     result = runner.helper(base, lines, timeout=600)
-    # Both ANN attempts must
-    # return the exact ordered result while the compact view stays valid.
-    ann_steps = [step for step in result["steps"] if step["mode"] == "A"]
-    exact_steps = [step for step in result["steps"] if step["mode"] == "E"
-                   and len(step["rows"]) == 5]
-    check(len(exact_steps) == 1 and len(ann_steps) == 2,
+    # The first-use ANN and the full post-write threshold window must return
+    # the exact ordered result while the compact view stays valid.  Use the
+    # explicit helper step layout; setup INSERT/DDL steps are not query rows.
+    batch_inserts = len(range(0, rows, 32))
+    setup_steps = 1 + batch_inserts + 1
+    initial_exact_step = setup_steps + 1
+    initial_ann_step = setup_steps + 2
+    post_ann_start = setup_steps + 4
+    final_exact_step = post_ann_start + 32
+    steps_by_number = {step["step"]: step for step in result["steps"]}
+    initial_exact = steps_by_number[initial_exact_step]
+    initial_ann = steps_by_number[initial_ann_step]
+    final_exact = steps_by_number[final_exact_step]
+    check(initial_exact["mode"] == "E" and initial_ann["mode"] == "A" and
+          final_exact["mode"] == "E",
           f"unexpected budget test layout: {result['stdout'][-2000:]}")
-    check(exact_steps[0]["rows"] == ann_steps[0]["rows"],
+    check(initial_exact["rows"] == initial_ann["rows"],
           "budget fallback did not match exact result")
-    check(ann_steps[1]["rows"] == exact_steps[0]["rows"],
-          "memo/retry fallback changed result after row mutation")
+    for step_number in range(post_ann_start, post_ann_start + 32):
+        step = steps_by_number[step_number]
+        check(step["mode"] == "A" and step["rows"] == final_exact["rows"],
+              "memo/retry fallback changed result after row mutation")
     state = result["state"]
     check(state["ivf_valid"] == 0 and state["ivf_mode"] == 0 and
           state["flat_builds"] == 0 and state["cluster_builds"] == 0,
@@ -2165,9 +2271,15 @@ def test_radius_units_low_scale_boundary(runner, base):
     than a tie cloud.  The final cluster is a radius-0.5 ring centered two
     units from the query.  The built IVF radius is asserted directly below:
     squared-radius storage would report about 0.25 instead of the required
-    Euclidean ~0.5.  The bounded 12/16-probe cap may not reach the last ring
-    cluster, so this fixture does not claim exact recall; it verifies the
-    stored radius unit and ANN output truth for whatever capped subset runs.
+    Euclidean ~0.5.
+
+    All 64 centroid distances from the origin are weakly separated (the filler
+    clusters sit near 1.8 and the ring near 2.0), so the general weak-centroid
+    guard must evaluate the full existing geometric-bound/certification scan
+    instead of the fixed 12/16 caps.  That path may still fall back
+    conservatively when the near-cutoff gap cannot be certified, so this
+    fixture requires one accounted ANN execution, not a forced successful
+    capped query.
     """
     rng = random.Random(515151)
     dim = 16
@@ -2233,6 +2345,8 @@ def test_radius_units_low_scale_boundary(runner, base):
     check(len(all_step["rows"]) == len(rows),
           f"full exact reference is incomplete: {len(all_step['rows'])}")
     full_distances = {row[0]: row[1] for row in all_step["rows"]}
+    check(exact_step["rows"] == ann_step["rows"],
+          "weak-boundary ANN rows differ from exact truth")
     ordered = [(row[1], row[0]) for row in ann_step["rows"]]
     check(ordered == sorted(ordered),
           f"capped clustered ANN output is not distance/PK ordered: {ann_step}")
@@ -2249,18 +2363,19 @@ def test_radius_units_low_scale_boundary(runner, base):
           f"fixture quality unexpectedly high: {state}")
     check(400000 <= state["max_radius_ppm"] <= 750000,
           f"IVF radius is not in the Euclidean fixture range: {state}")
-    check(state["queries"] == 1 and state["contiguous_queries"] == 0 and
-          state["fallbacks"] == 0,
-          f"capped low-scale query did not complete via clustered ANN: {state}")
-    # The bounded probe cap intentionally makes the top-k approximate.  The
-    # stored radius unit is asserted directly above; the returned rows and
-    # distances are still checked against the full exact map.  The old
-    # all-64-probe route assertion is obsolete under the documented cap.
-    check(12 <= state["nprobe_last"] <= 16 and
-          state["proactive_truncations"] >= 1,
-          f"radius fixture did not exercise the bounded probe cap: {state}")
-    check(state["candidates"] < len(rows),
-          f"radius fixture unexpectedly scanned every row: {state}")
+    # Weak centroid separation must suppress both proactive caps.  The scan
+    # accounts for every cluster either by probing it or by a certified
+    # geometric skip.  A final near-cutoff certification failure is the only
+    # legitimate alternative to ANN success, so exactly one of queries/fallbacks
+    # is recorded; force neither.
+    check((state["queries"], state["fallbacks"]) in ((1, 0), (0, 1)),
+          f"weak-boundary query was not accounted exactly once: {state}")
+    check(state["proactive_truncations"] == 0,
+          f"weak-boundary query unexpectedly used a proactive cap: {state}")
+    check(state["nprobe_last"] + state["skipped"] == 64,
+          f"weak-boundary scan did not examine/certify all 64 clusters: {state}")
+    check(state["contiguous_queries"] == 0,
+          f"clustered weak-boundary query used contiguous full scan: {state}")
 
 
 def test_simd_and_huge_finite_fallback(runner, base):

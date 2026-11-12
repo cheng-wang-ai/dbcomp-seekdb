@@ -59,6 +59,25 @@ uint64_t mvdb_stage1_extension_post_install_failures = 0;
 // extension query; it throws once after the first destination scalar has been
 // moved, exercising the existing catch/invalidate handling.
 int mvdb_stage1_test_extension_install_throw = 0;
+// Stage8-only focused counters.  They are compiled only into the test helper
+// and never affect production output or behavior.
+uint64_t mvdb_stage1_test_compact_budget = 0;
+uint64_t mvdb_stage8_compact_build_attempts = 0;
+uint64_t mvdb_stage8_compact_build_successes = 0;
+uint64_t mvdb_stage8_compact_build_rejects = 0;
+uint64_t mvdb_stage8_compact_topk_successes = 0;
+uint64_t mvdb_stage8_topk_delayed = 0;
+uint64_t mvdb_stage8_ann_delayed = 0;
+uint64_t mvdb_stage8_negative_hits = 0;
+uint64_t mvdb_stage8_negative_evictions = 0;
+uint64_t mvdb_stage8_known_col_marks = 0;
+uint64_t mvdb_stage8_known_col_hits = 0;
+uint64_t mvdb_stage8_ivf_peak_rejects = 0;
+// Stage8 row-I/O/recovery instrumentation.  Compiled only into the test
+// helper; production has no counter state and no output change.
+uint64_t mvdb_stage8_pread_attempts = 0;
+uint64_t mvdb_stage8_row_decodes = 0;
+uint64_t mvdb_stage8_recovery_window_fills = 0;
 }
 #endif
 
@@ -682,6 +701,9 @@ void fsync_directory(const std::string &path) {
 ssize_t pread_retry(int fd, void *buffer, size_t length, uint64_t offset) {
     ssize_t result;
     do {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_pread_attempts;
+#endif
         result = ::pread(fd, buffer, length, static_cast<off_t>(offset));
     } while (result < 0 && errno == EINTR);
     return result;
@@ -735,15 +757,32 @@ void encode_header_into(const Header &header, char *out) {
     put32(20, header.crc);
 }
 
-bool decode_header(const std::string &bytes, Header &header) {
-    if (bytes.size() != kHeaderSize) return false;
-    size_t pos = 0;
-    header.magic = read_u32(bytes, pos);
-    header.type = read_u32(bytes, pos);
-    header.txid = read_u64(bytes, pos);
-    header.payload_length = read_u32(bytes, pos);
-    header.crc = read_u32(bytes, pos);
-    return pos == bytes.size();
+uint32_t load_le_u32(const char *bytes) {
+    uint32_t value = 0;
+    for (int i = 0; i < 4; ++i) {
+        value |= static_cast<uint32_t>(
+                     static_cast<unsigned char>(bytes[i]))
+                 << (8 * i);
+    }
+    return value;
+}
+
+uint64_t load_le_u64(const char *bytes) {
+    uint64_t value = 0;
+    for (int i = 0; i < 8; ++i) {
+        value |= static_cast<uint64_t>(
+                     static_cast<unsigned char>(bytes[i]))
+                 << (8 * i);
+    }
+    return value;
+}
+
+void decode_header_bytes(const char *bytes, Header &header) {
+    header.magic = load_le_u32(bytes);
+    header.type = load_le_u32(bytes + 4);
+    header.txid = load_le_u64(bytes + 8);
+    header.payload_length = load_le_u32(bytes + 16);
+    header.crc = load_le_u32(bytes + 20);
 }
 
 bool valid_record_type(uint32_t type) {
@@ -752,41 +791,133 @@ bool valid_record_type(uint32_t type) {
 
 enum class ReadStatus { Ok, Eof, Invalid };
 
-ReadStatus read_record_from(int fd, uint64_t file_size, uint64_t offset,
-                            RawRecord &record) {
-    if (offset == file_size) return ReadStatus::Eof;
-    if (offset > file_size) return ReadStatus::Invalid;
-    if (file_size - offset < kHeaderSize) return ReadStatus::Invalid;
-    std::string header_bytes(kHeaderSize, '\0');
-    ssize_t got = pread_retry(fd, &header_bytes[0], kHeaderSize, offset);
-    if (got != static_cast<ssize_t>(kHeaderSize)) return ReadStatus::Invalid;
-    Header header;
-    if (!decode_header(header_bytes, header)) return ReadStatus::Invalid;
-    if (header.magic != kLogMagic || !valid_record_type(header.type)) {
-        return ReadStatus::Invalid;
-    }
-    if (header.payload_length > kMaxPayload) return ReadStatus::Invalid;
-    uint64_t end = offset + kHeaderSize + header.payload_length;
-    if (end > file_size || end < offset) return ReadStatus::Invalid;
-    std::string payload(header.payload_length, '\0');
-    if (header.payload_length > 0) {
-        ssize_t payload_got =
-            pread_retry(fd, &payload[0], header.payload_length,
-                        offset + kHeaderSize);
-        if (payload_got != static_cast<ssize_t>(header.payload_length)) {
+// Bounded sequential reader for recovery.  It owns a single 256 KiB window and
+// hands out one raw record at a time; record payloads larger than the window
+// are copied out through the same window.  The reader never grows its window,
+// never maps the file and never materializes the whole log.  The absolute
+// record offsets reported here are the durable offsets stored in the live map.
+class SequentialLogReader {
+public:
+    static constexpr size_t kWindowSize = 256U * 1024U;
+    static_assert(kWindowSize <= 1024U * 1024U,
+                  "recovery window must stay within the bounded limit");
+
+    SequentialLogReader(int fd, uint64_t file_size)
+        : fd_(fd), file_size_(file_size), window_(kWindowSize) {}
+
+    SequentialLogReader(const SequentialLogReader &) = delete;
+    SequentialLogReader &operator=(const SequentialLogReader &) = delete;
+
+    ReadStatus next(RawRecord &record) {
+        if (cursor_ == file_size_) return ReadStatus::Eof;
+        if (cursor_ > file_size_ || file_size_ - cursor_ < kHeaderSize) {
             return ReadStatus::Invalid;
         }
+        if (!ensure_range(cursor_, kHeaderSize)) return ReadStatus::Invalid;
+        Header header;
+        decode_header_bytes(
+            window_.data() + static_cast<size_t>(cursor_ - window_offset_),
+            header);
+        if (header.magic != kLogMagic || !valid_record_type(header.type)) {
+            return ReadStatus::Invalid;
+        }
+        if (header.payload_length > kMaxPayload) return ReadStatus::Invalid;
+        const uint64_t payload_offset = cursor_ + kHeaderSize;
+        if (payload_offset < cursor_ ||
+            header.payload_length > file_size_ - payload_offset) {
+            return ReadStatus::Invalid;
+        }
+        record.type = header.type;
+        record.txid = header.txid;
+        record.offset = cursor_;
+        record.next_offset = payload_offset + header.payload_length;
+        if (header.payload_length == 0) {
+            record.payload.clear();
+        } else if (static_cast<size_t>(header.payload_length) <=
+                   kWindowSize - kHeaderSize) {
+            // Header and payload fit in one window; ensure_range may refill
+            // once when the record straddles the previous window boundary.
+            if (!ensure_range(cursor_, kHeaderSize + header.payload_length)) {
+                return ReadStatus::Invalid;
+            }
+            record.payload.assign(
+                window_.data() +
+                    static_cast<size_t>(payload_offset - window_offset_),
+                header.payload_length);
+        } else {
+            // Reuse the caller's payload capacity; the 256 KiB window bounds
+            // all physical reads while the one-record payload is assembled.
+            record.payload.resize(header.payload_length);
+            if (!copy_out(payload_offset, &record.payload[0],
+                          header.payload_length)) {
+                return ReadStatus::Invalid;
+            }
+        }
+        if (crc32(record.payload.data(), record.payload.size()) != header.crc) {
+            return ReadStatus::Invalid;
+        }
+        cursor_ = record.next_offset;
+        return ReadStatus::Ok;
     }
-    if (crc32(payload.data(), payload.size()) != header.crc) {
-        return ReadStatus::Invalid;
+
+private:
+    bool ensure_range(uint64_t offset, size_t length) {
+        if (length > kWindowSize || offset < window_offset_) return false;
+        const uint64_t end = offset + length;
+        if (end < offset) return false;
+        if (end <= window_offset_ + window_size_) return true;
+        if (offset >= file_size_) return false;
+        fill_window(offset);
+        return end <= window_offset_ + window_size_;
     }
-    record.type = header.type;
-    record.txid = header.txid;
-    record.payload = std::move(payload);
-    record.offset = offset;
-    record.next_offset = end;
-    return ReadStatus::Ok;
-}
+
+    void fill_window(uint64_t offset) {
+        window_offset_ = offset;
+        window_size_ = 0;
+        const uint64_t remaining = file_size_ - offset;
+        const size_t want = remaining < kWindowSize
+                                ? static_cast<size_t>(remaining)
+                                : kWindowSize;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_recovery_window_fills;
+#endif
+        while (window_size_ < want) {
+            ssize_t got = pread_retry(fd_, window_.data() + window_size_,
+                                      want - window_size_,
+                                      offset + window_size_);
+            if (got < 0) {
+                fail("storage_error",
+                     errno_message("read log window during recovery"));
+            }
+            if (got == 0) break;
+            window_size_ += static_cast<size_t>(got);
+        }
+    }
+
+    bool copy_out(uint64_t offset, char *destination, size_t length) {
+        size_t done = 0;
+        while (done < length) {
+            const uint64_t position = offset + done;
+            if (!ensure_range(position, 1)) return false;
+            const size_t available = static_cast<size_t>(
+                window_offset_ + window_size_ - position);
+            const size_t take = std::min(available, length - done);
+            std::memcpy(
+                destination + done,
+                window_.data() + static_cast<size_t>(position - window_offset_),
+                take);
+            done += take;
+        }
+        return true;
+    }
+
+    int fd_ = -1;
+    uint64_t file_size_ = 0;
+    uint64_t cursor_ = 0;
+    uint64_t window_offset_ = 0;
+    size_t window_size_ = 0;
+    std::vector<char> window_;
+};
 
 void append_float_bits(std::string &out, float value) {
     uint32_t bits = 0;
@@ -977,15 +1108,21 @@ void Database::recover() {
     uint64_t last_commit_end = 0;
     uint64_t offset = 0;
     std::unordered_set<uint64_t> committed;
-    while (offset < file_size) {
+    {
+        // Pass 1: bounded sequential verification.  The reader is destroyed
+        // before any truncation, so no prefetched tail bytes can leak into the
+        // replay pass.
+        SequentialLogReader reader(fd_, file_size);
         RawRecord record;
-        ReadStatus status = read_record_from(fd_, file_size, offset, record);
-        if (status != ReadStatus::Ok) break;
-        if (record.type == kCommitRecord) {
-            committed.insert(record.txid);
-            last_commit_end = record.next_offset;
+        while (offset < file_size) {
+            ReadStatus status = reader.next(record);
+            if (status != ReadStatus::Ok) break;
+            if (record.type == kCommitRecord) {
+                committed.insert(record.txid);
+                last_commit_end = record.next_offset;
+            }
+            offset = record.next_offset;
         }
-        offset = record.next_offset;
     }
     if (file_size > last_commit_end) {
         // A torn write or a transaction without a durable commit marker is
@@ -1012,10 +1149,15 @@ void Database::recover() {
 
 void Database::load_metadata_and_rows(
     uint64_t valid_end, const std::unordered_set<uint64_t> &committed) {
+    // Pass 2: replay only the already-verified committed prefix.  A fresh
+    // reader is constructed against the post-truncation size.  Any invalid
+    // record or short read inside that known prefix is fatal; unlike pass 1 it
+    // is never interpreted as a recoverable tail.
+    SequentialLogReader reader(fd_, valid_end);
+    RawRecord record;
     uint64_t offset = 0;
     while (offset < valid_end) {
-        RawRecord record;
-        ReadStatus status = read_record_from(fd_, valid_end, offset, record);
+        ReadStatus status = reader.next(record);
         if (status != ReadStatus::Ok) {
             fail("storage_error", "invalid record inside committed log prefix");
         }
@@ -1101,6 +1243,43 @@ Database::Table &Database::table_by_id(uint32_t id) {
     }
     fail("storage_error", "record references an unknown table id");
 }
+
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+size_t Database::test_compact_negative_slots() const {
+    size_t slots = 0;
+    for (const CompactNegativeEntry &entry : compact_negative_ring_) {
+        if (entry.valid) ++slots;
+    }
+    return slots;
+}
+
+size_t Database::test_compact_known_columns() const {
+    size_t slots = 0;
+    for (const CompactKnownColumn &entry : compact_known_columns_) {
+        if (entry.valid) ++slots;
+    }
+    return slots;
+}
+
+void Database::test_set_compact_budget(size_t budget) {
+    mvdb_stage1_test_compact_budget =
+        budget > std::numeric_limits<uint64_t>::max()
+            ? std::numeric_limits<uint64_t>::max()
+            : static_cast<uint64_t>(budget);
+    // Changing the total budget changes every shape's feasibility.
+    compact_clear_negative_memos();
+}
+
+bool Database::test_read_row_uncached_by_key(const std::string &name,
+                                             int64_t key, Row &row) const {
+    const Table *table = find_table(name);
+    if (table == nullptr) return false;
+    auto live = table->live.find(key);
+    if (live == table->live.end()) return false;
+    row = read_row_uncached(*table, live->second);
+    return true;
+}
+#endif
 
 uint32_t Database::resolve_column(const Table &table,
                                   const std::string &name) const {
@@ -1276,21 +1455,65 @@ std::string Database::encode_delete(uint32_t table_id, int64_t key) const {
 }
 
 Row Database::read_row_uncached(const Table &table, uint64_t offset) const {
-    std::string header_bytes(kHeaderSize, '\0');
-    pread_exact(fd_, &header_bytes[0], kHeaderSize, offset, "read row header");
+    // Common rows fit in one bounded prefix read.  The stack buffer only
+    // holds transient bytes; every decoded string/vector owns its storage.
+    char prefix[4096];
+    ssize_t got = pread_retry(fd_, prefix, sizeof(prefix), offset);
+    if (got < 0) fail("storage_error", errno_message("read row header"));
+    if (got == 0) {
+        fail("storage_error", "unexpected EOF: read row header");
+    }
+    size_t available = static_cast<size_t>(got);
+    // A partial header is completed with bounded positive-progress reads.
+    // A zero-byte pread is EOF and never retried in a loop.
+    while (available < kHeaderSize) {
+        ssize_t more =
+            pread_retry(fd_, prefix + available, kHeaderSize - available,
+                        offset + available);
+        if (more < 0) {
+            fail("storage_error", errno_message("read row header"));
+        }
+        if (more == 0) {
+            fail("storage_error", "unexpected EOF: read row header");
+        }
+        available += static_cast<size_t>(more);
+    }
     Header header;
-    require(decode_header(header_bytes, header), "invalid row header");
+    decode_header_bytes(prefix, header);
     require(header.magic == kLogMagic, "invalid row header magic");
-    require(header.type == kRowPutRecord, "row offset points to wrong record type");
+    require(header.type == kRowPutRecord,
+            "row offset points to wrong record type");
     require(header.payload_length <= kMaxPayload, "row record too large");
-    std::string payload(header.payload_length, '\0');
-    if (header.payload_length > 0) {
-        pread_exact(fd_, &payload[0], header.payload_length, offset + kHeaderSize,
-                    "read row payload");
+    if (offset > std::numeric_limits<uint64_t>::max() - kHeaderSize) {
+        fail("storage_error", "row record offset overflow");
+    }
+    const uint64_t payload_offset = offset + kHeaderSize;
+    if (header.payload_length >
+        std::numeric_limits<uint64_t>::max() - payload_offset) {
+        fail("storage_error", "row record too large");
+    }
+    const size_t prefix_payload = available - kHeaderSize;
+    std::string payload;
+    if (header.payload_length <= prefix_payload) {
+        // The whole target payload was already read by the single prefix
+        // pread.  Read-ahead past next_offset is deliberately ignored: only
+        // the target record bytes participate in the checksum.
+        payload.assign(prefix + kHeaderSize, header.payload_length);
+    } else {
+        // Reuse the already-read payload bytes and issue one bounded completion
+        // read for exactly the remaining target bytes.
+        payload.assign(prefix + kHeaderSize, prefix_payload);
+        payload.resize(header.payload_length);
+        pread_exact(fd_, &payload[prefix_payload],
+                    static_cast<size_t>(header.payload_length) - prefix_payload,
+                    payload_offset + prefix_payload, "read row payload");
     }
     if (crc32(payload.data(), payload.size()) != header.crc) {
         fail("storage_error", "row checksum mismatch");
     }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    ++mvdb_stage8_row_decodes;
+#endif
     size_t pos = 0;
     uint32_t table_id = read_u32(payload, pos);
     require(table_id == table.id, "row belongs to another table");
@@ -1321,9 +1544,10 @@ Row Database::read_row_uncached(const Table &table, uint64_t offset) const {
 }
 
 size_t Database::row_cache_dynamic_limit() const {
-    return (compact_cache_.valid || compact_building_)
-               ? kRowCacheCompactLimitBytes
-               : kRowCacheLimitBytes;
+    // One fixed bound in every phase: compact data is charged separately, so
+    // the combined cap remains 32 MiB + 16 MiB.  Building or publishing
+    // compact data must not evict warm row entries on its own.
+    return kRowCacheLimitBytes;
 }
 
 void Database::row_cache_trim_to(size_t limit) const {
@@ -1395,10 +1619,36 @@ void Database::compact_clear_data() {
     ann_negative_count_ = 0;
 }
 
+void Database::compact_clear_negative_memos() noexcept {
+    // Only the small validity flags are cleared.  The fixed 4096-column
+    // payload arrays are deliberately not memset on this hot lifecycle path;
+    // record/match bind every payload to an epoch.
+    for (CompactNegativeEntry &entry : compact_negative_ring_) {
+        entry.valid = false;
+    }
+    for (CompactKnownColumn &entry : compact_known_columns_) {
+        entry.valid = false;
+    }
+    compact_negative_next_ = 0;
+    compact_known_next_ = 0;
+}
+
 void Database::compact_invalidate() {
+    // Logical invalidation before staging/visibility.  Failed-shape and
+    // known-column memos are deliberately not cleared here: their keys carry
+    // the per-table data/publication generation, so an unrelated table switch
+    // or an invalidation that does not publish a new view cannot make one
+    // table's prior failures disappear (or leak into another table).
     compact_clear_data();
-    compact_negative_valid_ = false;
-    compact_negative_scalar_count_ = 0;
+}
+
+size_t Database::compact_budget_limit() const {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    if (mvdb_stage1_test_compact_budget != 0) {
+        return static_cast<size_t>(mvdb_stage1_test_compact_budget);
+    }
+#endif
+    return kCompactCacheLimitBytes;
 }
 
 bool Database::ann_matching_index(const Table &table,
@@ -1449,33 +1699,187 @@ void Database::ann_record_negative(uint32_t table_id,
 }
 
 void Database::compact_record_negative(
-    uint32_t table_id, uint32_t vector_column,
+    const Table &table, uint32_t vector_column,
     const std::vector<uint32_t> &scalars) noexcept {
-    compact_negative_valid_ = false;
-    compact_negative_scalar_count_ = 0;
     if (scalars.size() > kCompactNegativeShapeMax) return;
-    for (size_t i = 0; i < scalars.size(); ++i) {
-        compact_negative_scalars_[i] = scalars[i];
+    uint32_t canonical[kCompactNegativeShapeMax];
+    size_t canonical_count = scalars.size();
+    for (size_t i = 0; i < canonical_count; ++i) {
+        canonical[i] = scalars[i];
     }
-    compact_negative_scalar_count_ = scalars.size();
-    compact_negative_table_ = table_id;
-    compact_negative_column_ = vector_column;
-    compact_negative_valid_ = true;
+    // Canonical exact set: sorted, duplicate-free.  Sorting a fixed primitive
+    // array is allocation-free, so this noexcept record path cannot throw.
+    std::sort(canonical, canonical + canonical_count);
+    size_t unique = 0;
+    for (size_t i = 0; i < canonical_count; ++i) {
+        if (unique == 0 || canonical[unique - 1] != canonical[i]) {
+            canonical[unique++] = canonical[i];
+        }
+    }
+    for (const CompactNegativeEntry &entry : compact_negative_ring_) {
+        if (entry.valid && entry.table_id == table.id &&
+            entry.vector_column == vector_column &&
+            entry.data_epoch == table.data_epoch &&
+            entry.view_epoch == table.compact_view_epoch &&
+            entry.scalar_count == unique) {
+            bool same = true;
+            for (size_t i = 0; i < unique; ++i) {
+                if (entry.scalars[i] != canonical[i]) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+    }
+    const size_t slot =
+        compact_negative_next_ % kCompactNegativeRingSlots;
+    CompactNegativeEntry &entry = compact_negative_ring_[slot];
+    if (entry.valid) {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_negative_evictions;
+#endif
+    }
+    compact_negative_next_ = (slot + 1) % kCompactNegativeRingSlots;
+    entry.valid = false;
+    entry.table_id = table.id;
+    entry.vector_column = vector_column;
+    entry.data_epoch = table.data_epoch;
+    entry.view_epoch = table.compact_view_epoch;
+    entry.scalar_count = static_cast<uint32_t>(unique);
+    for (size_t i = 0; i < unique; ++i) entry.scalars[i] = canonical[i];
+    entry.valid = true;
 }
 
 bool Database::compact_negative_matches(
-    uint32_t table_id, uint32_t vector_column,
+    const Table &table, uint32_t vector_column,
     const std::vector<uint32_t> &scalars) const noexcept {
-    if (!compact_negative_valid_ ||
-        compact_negative_table_ != table_id ||
-        compact_negative_column_ != vector_column ||
-        compact_negative_scalar_count_ != scalars.size()) {
-        return false;
+    if (scalars.size() > kCompactNegativeShapeMax) return false;
+    for (const CompactNegativeEntry &entry : compact_negative_ring_) {
+        if (!entry.valid || entry.table_id != table.id ||
+            entry.vector_column != vector_column ||
+            entry.data_epoch != table.data_epoch ||
+            entry.view_epoch != table.compact_view_epoch ||
+            entry.scalar_count != scalars.size()) {
+            continue;
+        }
+        bool same = true;
+        for (size_t i = 0; i < scalars.size(); ++i) {
+            if (entry.scalars[i] != scalars[i]) {
+                same = false;
+                break;
+            }
+        }
+        if (same) {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_negative_hits;
+#endif
+            return true;
+        }
     }
-    for (size_t i = 0; i < scalars.size(); ++i) {
-        if (compact_negative_scalars_[i] != scalars[i]) return false;
+    return false;
+}
+
+void Database::compact_record_known_column(const Table &table,
+                                           uint32_t column) noexcept {
+    // An individual column whose own storage alone exceeds the whole total
+    // budget is impossible for unchanged table data, independent of the
+    // current compact view/IVF residency.  Only a data-epoch change (or the
+    // test-only budget change) invalidates this proof.
+    for (const CompactKnownColumn &entry : compact_known_columns_) {
+        if (entry.valid && entry.table_id == table.id &&
+            entry.column == column && entry.data_epoch == table.data_epoch) {
+            return;
+        }
     }
-    return true;
+    const size_t slot = compact_known_next_ % kCompactKnownColumnSlots;
+    CompactKnownColumn &entry = compact_known_columns_[slot];
+    compact_known_next_ = (slot + 1) % kCompactKnownColumnSlots;
+    entry.valid = true;
+    entry.table_id = table.id;
+    entry.column = column;
+    entry.data_epoch = table.data_epoch;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    ++mvdb_stage8_known_col_marks;
+#endif
+}
+
+bool Database::compact_known_column(const Table &table,
+                                    uint32_t column) const noexcept {
+    for (const CompactKnownColumn &entry : compact_known_columns_) {
+        if (entry.valid && entry.table_id == table.id &&
+            entry.column == column && entry.data_epoch == table.data_epoch) {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_known_col_hits;
+#endif
+            return true;
+        }
+    }
+    return false;
+}
+
+void Database::note_successful_data_mutation(
+    Table &table, bool had_effective_compact) noexcept {
+    if (table.data_epoch != std::numeric_limits<uint64_t>::max()) {
+        ++table.data_epoch;
+    }
+    // A table that published a compact view earlier is no longer first-use,
+    // even when another table currently occupies the single global compact
+    // cache.  A never-published table keeps immediate first-use builds.
+    if (had_effective_compact || table.compact_ever_published) {
+        table.churn_active = true;
+    }
+    // Every successful write resets both counters, even while compact is
+    // already invalid/cooling, and churn_epoch always names the latest
+    // successful mutation rather than only the first churn-entry event.
+    if (table.churn_active) table.churn_epoch = table.data_epoch;
+    table.query_epoch = table.data_epoch;
+    table.topk_since_mutation = 0;
+    table.ann_since_mutation = 0;
+}
+
+bool Database::compact_query_delayed(Table &table, bool ann_query,
+                                     bool &allow_ann) noexcept {
+    allow_ann = ann_query;
+    if (!table.churn_active) return false;
+    if (table.query_epoch != table.data_epoch) {
+        table.query_epoch = table.data_epoch;
+        table.topk_since_mutation = 0;
+        table.ann_since_mutation = 0;
+    }
+    if (ann_query) {
+        if (table.ann_since_mutation < kAnnFirstBuildQuery) {
+            if (table.ann_since_mutation !=
+                std::numeric_limits<uint32_t>::max()) {
+                ++table.ann_since_mutation;
+            }
+            allow_ann = false;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_ann_delayed;
+#endif
+        } else {
+            if (table.ann_since_mutation !=
+                std::numeric_limits<uint32_t>::max()) {
+                ++table.ann_since_mutation;
+            }
+            allow_ann = true;
+        }
+    }
+    if (table.topk_since_mutation < kTopkFirstBuildQuery) {
+        if (table.topk_since_mutation !=
+            std::numeric_limits<uint32_t>::max()) {
+            ++table.topk_since_mutation;
+        }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_topk_delayed;
+#endif
+        return true;
+    }
+    if (table.topk_since_mutation !=
+        std::numeric_limits<uint32_t>::max()) {
+        ++table.topk_since_mutation;
+    }
+    return false;
 }
 
 void Database::row_cache_insert(uint64_t offset, uint32_t table_id,
@@ -1526,6 +1930,9 @@ Row Database::read_row(const Table &table, uint64_t offset) const {
     if (cached != row_cache_.end() && cached->second.table_id == table.id) {
         row_cache_lru_.splice(row_cache_lru_.begin(), row_cache_lru_,
                               cached->second.lru_position);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++test_row_cache_hits_;
+#endif
         return cached->second.row;
     }
     if (cached != row_cache_.end()) {
@@ -1533,6 +1940,9 @@ Row Database::read_row(const Table &table, uint64_t offset) const {
         // mismatched entry answer a read.
         row_cache_erase(offset);
     }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    ++test_row_cache_misses_;
+#endif
     Row row = read_row_uncached(table, offset);
     try {
         row_cache_insert(offset, table.id, row);
@@ -1760,6 +2170,11 @@ void Database::apply_staged_put(Table &table, int64_t key, uint64_t offset) {
     if (live == table.live.end()) {
         fail("storage_error", "staged primary key is missing");
     }
+    // A replaced immutable offset is no longer reachable through this table.
+    // Drop only that changed entry; unrelated warm rows remain valid.
+    if (live->second != 0 && live->second != offset) {
+        row_cache_erase(live->second);
+    }
     live->second = offset;
     table.refs.emplace_back(key, offset);
 }
@@ -1931,7 +2346,11 @@ void Database::commit_row_changes(Table &table,
     }
     // Invalidate any compact view before staging live-map nodes.  The staged
     // nodes are internal until the commit marker is durable; on a failed
-    // append (and successful cleanup) they are removed again.
+    // append (and successful cleanup) they are removed again.  Capture whether
+    // this table's effective view is being invalidated, but publish the
+    // successful-mutation bookkeeping only after durable apply.
+    const bool had_effective_compact =
+        compact_cache_.valid && compact_cache_.table_id == table.id;
     compact_invalidate();
     std::vector<int64_t> staged;
     staged.reserve(put_count);
@@ -1985,6 +2404,7 @@ void Database::commit_row_changes(Table &table,
             ++index;
         }
         compact_refs(table);
+        note_successful_data_mutation(table, had_effective_compact);
     } catch (...) {
         fail_stop_after_durable();
         fail("storage_error",
@@ -2417,6 +2837,8 @@ ExecResult Database::execute_insert(const InsertStmt &stmt) {
             }
         }
     }
+    const bool had_effective_compact =
+        compact_cache_.valid && compact_cache_.table_id == table->id;
     compact_invalidate();
     std::vector<int64_t> staged;
     staged.reserve(rows.size());
@@ -2455,6 +2877,7 @@ ExecResult Database::execute_insert(const InsertStmt &stmt) {
         for (size_t i = 0; i < rows.size(); ++i) {
             apply_staged_put(*table, rows[i].pk, offsets[i]);
         }
+        note_successful_data_mutation(*table, had_effective_compact);
     } catch (...) {
         fail_stop_after_durable();
         fail("storage_error",
@@ -2603,8 +3026,20 @@ ExecResult Database::execute_transaction(const TxStmt &stmt) {
     }
     std::vector<ApplyItem> applies;
     std::vector<StagedKey> staged;
+    struct TouchedTable {
+        Table *table = nullptr;
+        bool had_effective_compact = false;
+    };
+    std::vector<TouchedTable> touched;
     applies.reserve(item_count);
     staged.reserve(put_count);
+    touched.reserve(tx_changes_.size());
+    for (const auto &table_entry : tx_changes_) {
+        Table &table = table_by_id(table_entry.first);
+        touched.push_back(TouchedTable{
+            &table,
+            compact_cache_.valid && compact_cache_.table_id == table.id});
+    }
     compact_invalidate();
     try {
         // Reserve all destination capacity and create all new live-map nodes
@@ -2676,6 +3111,10 @@ ExecResult Database::execute_transaction(const TxStmt &stmt) {
             }
         }
         for (Table &table : tables_) compact_refs(table);
+        for (const TouchedTable &entry : touched) {
+            note_successful_data_mutation(*entry.table,
+                                           entry.had_effective_compact);
+        }
     } catch (...) {
         fail_stop_after_durable();
         fail("storage_error",
@@ -3323,7 +3762,102 @@ bool Database::build_equality_indexes(CompactCache &cache, size_t max_bytes,
     return true;
 }
 
-bool Database::compact_build(const Table &table, uint32_t vector_column,
+bool Database::compact_prove_overbudget(
+    const Table &table, uint32_t vector_column, uint32_t expected_dim,
+    const std::vector<uint32_t> &columns, const CompactCache *expected,
+    size_t start_index, std::vector<size_t> &own_costs, size_t budget,
+    const char *pk_error) const {
+    if (own_costs.size() != columns.size()) return false;
+    const size_t max_size = std::numeric_limits<size_t>::max();
+    size_t varchar_columns = 0;
+    size_t proven = 0;
+    for (size_t i = 0; i < columns.size(); ++i) {
+        if (columns[i] >= table.columns.size() ||
+            table.columns[columns[i]].type != ColumnType::Varchar) {
+            continue;
+        }
+        ++varchar_columns;
+        if (own_costs[i] > budget) ++proven;
+    }
+    // BigInt-only or already fully proven failures need no row I/O.
+    if (proven >= varchar_columns) return true;
+    if (expected != nullptr &&
+        (table.live.size() != expected->pks.size() ||
+         expected->pks.size() != expected->offsets.size())) {
+        return false;
+    }
+    auto scan_row = [&](uint64_t offset, int64_t expected_pk) {
+        compact_read_row_borrowed(
+            table, offset, [&](const Row &row) {
+                if (row.pk != expected_pk) {
+                    fail("storage_error", pk_error);
+                }
+                if (expected_dim != 0 &&
+                    row.values[vector_column].vector.size() != expected_dim) {
+                    fail("storage_error",
+                         "compact build vector dimension mismatch");
+                }
+                for (size_t si = 0; si < columns.size(); ++si) {
+                    const uint32_t column_id = columns[si];
+                    if (table.columns[column_id].type != ColumnType::Varchar) {
+                        continue;
+                    }
+                    if (own_costs[si] > budget) continue;
+                    // A real decoded size, never the declared VARCHAR maximum
+                    // and never an allocator capacity, is the proof unit.
+                    const size_t text_size =
+                        row.values[column_id].text.size();
+                    size_t increment = 32;
+                    if (text_size > max_size - increment) {
+                        own_costs[si] = max_size;
+                        ++proven;
+                        continue;
+                    }
+                    increment += text_size;
+                    if (increment > max_size - own_costs[si] ||
+                        own_costs[si] + increment > budget) {
+                        own_costs[si] = max_size;
+                        ++proven;
+                    } else {
+                        own_costs[si] += increment;
+                    }
+                }
+            });
+    };
+    if (expected != nullptr) {
+        // A scalar extension is ordered by the captured compact pks/offsets,
+        // not by unordered_map iteration order.  The prefix was already read
+        // and validated by the failed materialize pass.
+        for (size_t row_index = start_index;
+             row_index < expected->pks.size(); ++row_index) {
+            auto live = table.live.find(expected->pks[row_index]);
+            if (live == table.live.end() ||
+                live->second != expected->offsets[row_index] ||
+                table.live.size() != expected->pks.size()) {
+                return false;
+            }
+            scan_row(expected->offsets[row_index], expected->pks[row_index]);
+            // The proof is complete for every requested VARCHAR; unrelated
+            // later rows/metadata need not be read.
+            if (proven >= varchar_columns) break;
+        }
+        return true;
+    }
+    size_t current_index = 0;
+    for (const auto &entry : table.live) {
+        const size_t row_index = current_index++;
+        // The prefix is already included in own_costs by the failed materialize
+        // pass; only the suffix is read here.
+        if (row_index < start_index) continue;
+        scan_row(entry.second, entry.first);
+        // The proof is complete for every requested VARCHAR; unrelated later
+        // rows/metadata need not be read.
+        if (proven >= varchar_columns) break;
+    }
+    return true;
+}
+
+bool Database::compact_build(Table &table, uint32_t vector_column,
                               const std::vector<uint32_t> &scalar_columns) {
     if (tx_active_ || compact_building_) return false;
     if (vector_column >= table.columns.size() ||
@@ -3344,6 +3878,7 @@ bool Database::compact_build(const Table &table, uint32_t vector_column,
     }
     const uint32_t dim = table.columns[vector_column].parameter;
     const size_t count = table.live.size();
+    const size_t budget = compact_budget_limit();
     const size_t max_size = std::numeric_limits<size_t>::max();
     auto mul = [&](size_t a, size_t b, size_t &out) -> bool {
         if (a != 0 && b > max_size / a) return false;
@@ -3356,9 +3891,44 @@ bool Database::compact_build(const Table &table, uint32_t vector_column,
         return true;
     };
     auto set_negative = [&]() {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_compact_build_rejects;
+#endif
         compact_clear_data();
-        compact_record_negative(table.id, vector_column, scalar_columns);
+        compact_record_negative(table, vector_column, scalar_columns);
     };
+    // A previously proven individually impossible column is rejected before
+    // any row read.  Only a column whose own minimum storage exceeds the whole
+    // budget is memoized; aggregate failures and allocation failures never
+    // poison a feasible narrow subset.
+    for (uint32_t column_id : scalar_columns) {
+        if (compact_known_column(table, column_id)) {
+            compact_record_negative(table, vector_column, scalar_columns);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_compact_build_rejects;
+#endif
+            return false;
+        }
+        const ColumnDef &column = table.columns[column_id];
+        size_t own = sizeof(CompactScalarColumn) + 64;
+        size_t per_row = 0;
+        if (!mul(count,
+                 column.type == ColumnType::BigInt
+                     ? sizeof(int64_t)
+                     : sizeof(std::string),
+                 per_row) ||
+            !add(own, per_row) || own > budget) {
+            compact_record_known_column(table, column_id);
+            compact_record_negative(table, vector_column, scalar_columns);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_compact_build_rejects;
+#endif
+            return false;
+        }
+    }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    ++mvdb_stage8_compact_build_attempts;
+#endif
     size_t base = sizeof(CompactCache) + 512;
     size_t part = 0;
     if (!mul(count, 8, part) || !add(base, part) || !mul(count, 8, part) ||
@@ -3383,7 +3953,7 @@ bool Database::compact_build(const Table &table, uint32_t vector_column,
             return false;
         }
     }
-    if (base > kCompactCacheLimitBytes) {
+    if (base > budget) {
         set_negative();
         return false;
     }
@@ -3437,63 +4007,132 @@ bool Database::compact_build(const Table &table, uint32_t vector_column,
                 return false;
             }
         }
-        if (cost > kCompactCacheLimitBytes) {
+        if (cost > budget) {
             set_negative();
             return false;
         }
+        std::vector<size_t> own_costs(built.scalars.size(), 0);
+        for (size_t si = 0; si < built.scalars.size(); ++si) {
+            const CompactScalarColumn &scalar = built.scalars[si];
+            size_t own = sizeof(CompactScalarColumn) + 64;
+            size_t per_row = 0;
+            if (!mul(count,
+                     scalar.type == ColumnType::BigInt
+                         ? sizeof(int64_t)
+                         : sizeof(std::string),
+                     per_row) ||
+                !add(own, per_row)) {
+                set_negative();
+                return false;
+            }
+            own_costs[si] = own;
+        }
+        auto reject_with_proof = [&](size_t scanned) {
+            const bool view_matches = compact_prove_overbudget(
+                table, vector_column, dim, scalar_columns, nullptr, scanned,
+                own_costs, budget, "compact build PK mismatch");
+            (void)view_matches;
+            for (size_t si = 0; si < scalar_columns.size(); ++si) {
+                if (table.columns[scalar_columns[si]].type ==
+                        ColumnType::Varchar &&
+                    own_costs[si] > budget) {
+                    compact_record_known_column(table, scalar_columns[si]);
+                }
+            }
+            set_negative();
+        };
         bool failed = false;
+        bool known_overbudget = false;
+        bool aggregate_rejected = false;
+        uint32_t known_column = 0;
+        size_t scanned_rows = 0;
         for (const auto &entry : table.live) {
-            Row row = read_row_uncached(table, entry.second);
-            if (row.pk != entry.first) {
-                fail("storage_error", "compact build PK mismatch");
-            }
-            const Value &vector_value = row.values[vector_column];
-            if (vector_value.vector.size() != dim) {
-                fail("storage_error", "compact build vector dimension mismatch");
-            }
-            size_t added = 0;
-            for (const CompactScalarColumn &scalar : built.scalars) {
-                if (scalar.type != ColumnType::Varchar) continue;
-                size_t value_cost = 0;
-                if (!add(value_cost, 32) ||
-                    !add(value_cost,
-                         row.values[scalar.column].text.capacity()) ||
-                    !add(added, value_cost)) {
-                    failed = true;
-                    break;
-                }
-            }
             if (failed) break;
-            if (cost > max_size - added ||
-                cost + added > kCompactCacheLimitBytes) {
-                failed = true;
-                break;
-            }
-            cost += added;
-            built.pks.push_back(row.pk);
-            built.offsets.push_back(entry.second);
-            built.vectors.insert(built.vectors.end(),
-                                 vector_value.vector.begin(),
-                                 vector_value.vector.end());
-            for (CompactScalarColumn &scalar : built.scalars) {
-                const Value &value = row.values[scalar.column];
-                if (scalar.type == ColumnType::BigInt) {
-                    scalar.integers.push_back(value.integer);
-                } else {
-                    scalar.texts.push_back(value.text);
-                }
-            }
+            compact_read_row_borrowed(
+                table, entry.second, [&](const Row &row) {
+                    if (failed) return;
+                    ++scanned_rows;
+                    if (row.pk != entry.first) {
+                        fail("storage_error", "compact build PK mismatch");
+                    }
+                    const Value &vector_value = row.values[vector_column];
+                    if (vector_value.vector.size() != dim) {
+                        fail("storage_error",
+                             "compact build vector dimension mismatch");
+                    }
+                    size_t added = 0;
+                    for (size_t si = 0; si < built.scalars.size(); ++si) {
+                        CompactScalarColumn &scalar = built.scalars[si];
+                        if (scalar.type != ColumnType::Varchar) continue;
+                        const std::string &text =
+                            row.values[scalar.column].text;
+                        size_t own_value = 0;
+                        if (!add(own_value, 32) ||
+                            !add(own_value, text.size()) ||
+                            !add(own_costs[si], own_value)) {
+                            failed = true;
+                            known_overbudget = true;
+                            known_column = scalar.column;
+                            break;
+                        }
+                        size_t value_cost = 0;
+                        if (!add(value_cost, 32) ||
+                            !add(value_cost, text.capacity()) ||
+                            !add(added, value_cost)) {
+                            failed = true;
+                            aggregate_rejected = true;
+                            break;
+                        }
+                        if (own_costs[si] > budget) {
+                            failed = true;
+                            known_overbudget = true;
+                            known_column = scalar.column;
+                            break;
+                        }
+                    }
+                    if (failed) return;
+                    if (cost > max_size - added ||
+                        cost + added > budget) {
+                        failed = true;
+                        aggregate_rejected = true;
+                        return;
+                    }
+                    cost += added;
+                    built.pks.push_back(row.pk);
+                    built.offsets.push_back(entry.second);
+                    built.vectors.insert(built.vectors.end(),
+                                         vector_value.vector.begin(),
+                                         vector_value.vector.end());
+                    for (CompactScalarColumn &scalar : built.scalars) {
+                        const Value &value = row.values[scalar.column];
+                        if (scalar.type == ColumnType::BigInt) {
+                            scalar.integers.push_back(value.integer);
+                        } else {
+                            scalar.texts.push_back(value.text);
+                        }
+                    }
+                });
+        }
+        if (known_overbudget) {
+            compact_record_known_column(table, known_column);
         }
         if (failed || built.pks.size() != count) {
-            set_negative();
+            // Stop staging immediately.  Only the materialized prefix was
+            // charged; the proof scan borrows rows without appending/caching.
+            built = CompactCache();
+            if (!known_overbudget && aggregate_rejected) {
+                reject_with_proof(scanned_rows);
+            } else {
+                set_negative();
+            }
             return false;
         }
         size_t equality_bytes = 0;
-        if (cost > kCompactCacheLimitBytes ||
+        if (cost > budget ||
             !build_equality_indexes(
-                built, kCompactCacheLimitBytes - cost, equality_bytes) ||
+                built, budget - cost, equality_bytes) ||
             !add(cost, equality_bytes) ||
-            cost > kCompactCacheLimitBytes ||
+            cost > budget ||
             !compact_equality_invariants(built)) {
             set_negative();
             return false;
@@ -3504,14 +4143,14 @@ bool Database::compact_build(const Table &table, uint32_t vector_column,
         built.equality_validated = true;
         compact_cache_ = std::move(built);
         compact_building_ = false;
-        // The compact view is now active: cap the coexisting full-row cache
-        // at the distinct 2 MiB bound.  Pure row-cache trimming never frees
-        // the compact view that winner projection may be using.
+        ++table.compact_view_epoch;
+        table.compact_ever_published = true;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_compact_build_successes;
+#endif
+        // The compact view is now active, but the row cache keeps its fixed
+        // 32 MiB bound: warm immutable-offset entries are not cleared.
         row_cache_trim_to(kRowCacheCompactLimitBytes);
-        if (compact_negative_matches(table.id, vector_column,
-                                     scalar_columns)) {
-            compact_negative_valid_ = false;
-        }
         return true;
     } catch (const std::bad_alloc &) {
         set_negative();
@@ -3522,7 +4161,7 @@ bool Database::compact_build(const Table &table, uint32_t vector_column,
     }
 }
 
-bool Database::compact_extend(const Table &table,
+bool Database::compact_extend(Table &table,
                               const std::vector<uint32_t> &new_scalars,
                               const std::vector<uint32_t> &target_scalars) {
 #ifdef MVDB_STAGE1_TEST_COUNTERS
@@ -3532,12 +4171,13 @@ bool Database::compact_extend(const Table &table,
         compact_cache_.table_id != table.id || new_scalars.empty()) {
         return false;
     }
-    // The scalar shape is about to change.  Release the derived IVF and its
-    // compact-budget charge before extending, and let the next eligible ANN
-    // query rebuild it.  The negative memo is retried for the new view shape.
-    if (ivf_.valid || ivf_.bytes != 0) compact_discard_ivf();
-    ann_negative_valid_ = false;
-    ann_negative_count_ = 0;
+    // A scalar-only extension preserves the vector rows, dimension and table
+    // identity.  It must not discard the derived IVF up front: the old view
+    // (including equality certificates) remains in force until publication.
+    // If the final additions cannot fit with the IVF charge but fit after
+    // freeing it, that discard is deferred to the successful publication
+    // point below.  The ANN negative memo stays bound to the old compact/index
+    // epochs and becomes stale naturally only when publication advances them.
     const CompactCache &cache = compact_cache_;
     const uint32_t vector_column = cache.vector_column;
     for (size_t i = 0; i < new_scalars.size(); ++i) {
@@ -3569,15 +4209,18 @@ bool Database::compact_extend(const Table &table,
     };
     auto set_negative_keep = [&]() {
         compact_building_ = false;
-        compact_record_negative(table.id, vector_column, target_scalars);
+        compact_record_negative(table, vector_column, target_scalars);
     };
     auto invalidate_keep_negative = [&]() {
         compact_clear_data();
-        compact_negative_valid_ = false;
-        compact_negative_scalar_count_ = 0;
     };
-    if (cache.bytes > kCompactCacheLimitBytes ||
-        table.live.size() != cache.pks.size()) {
+    const size_t budget = compact_budget_limit();
+    // The existing IVF remains allocated throughout construction, so every
+    // scratch/addition peak below charges its live bytes too.  A shape that
+    // would only fit after releasing the IVF is conservatively rejected here,
+    // preserving the original view/IVF; release can happen only at a safe
+    // successful publication if measured final accounting requires it.
+    if (cache.bytes > budget || table.live.size() != cache.pks.size()) {
         if (table.live.size() != cache.pks.size()) {
             invalidate_keep_negative();
         } else {
@@ -3585,7 +4228,34 @@ bool Database::compact_extend(const Table &table,
         }
         return false;
     }
-    const size_t remaining = kCompactCacheLimitBytes - cache.bytes;
+    const size_t remaining = budget - cache.bytes;
+    // Reject a known-overbudget column before reading any row.  The old valid
+    // view and its IVF are deliberately preserved for narrow/unfiltered reuse.
+    for (uint32_t column_id : new_scalars) {
+        if (compact_known_column(table, column_id)) {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage1_extension_pre_mutation_rejects;
+#endif
+            set_negative_keep();
+            return false;
+        }
+        const ColumnDef &column = table.columns[column_id];
+        size_t own = sizeof(CompactScalarColumn) + 64;
+        size_t per_row = 0;
+        if (!mul(count,
+                 column.type == ColumnType::BigInt
+                     ? sizeof(int64_t)
+                     : sizeof(std::string),
+                 per_row) ||
+            !add(own, per_row) || own > budget) {
+            compact_record_known_column(table, column_id);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage1_extension_pre_mutation_rejects;
+#endif
+            set_negative_keep();
+            return false;
+        }
+    }
     size_t base = sizeof(CompactCache) + 512;
     size_t part = 0;
     if (!mul(new_scalars.size(), sizeof(CompactScalarColumn), part) ||
@@ -3607,6 +4277,15 @@ bool Database::compact_extend(const Table &table,
         }
     }
     if (base > remaining) {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        const size_t ivf_bytes = ivf_.bytes;
+        const size_t raw_base =
+            cache.bytes > ivf_bytes ? cache.bytes - ivf_bytes : 0;
+        if (ivf_bytes != 0 && raw_base <= budget &&
+            base <= budget - raw_base) {
+            ++mvdb_stage8_ivf_peak_rejects;
+        }
+#endif
         set_negative_keep();
         return false;
     }
@@ -3674,56 +4353,135 @@ bool Database::compact_extend(const Table &table,
             set_negative_keep();
             return false;
         }
+        std::vector<size_t> own_costs(additions.size(), 0);
+        for (size_t si = 0; si < additions.size(); ++si) {
+            const CompactScalarColumn &scalar = additions[si];
+            size_t own = sizeof(CompactScalarColumn) + 64;
+            size_t per_row = 0;
+            if (!mul(count,
+                     scalar.type == ColumnType::BigInt
+                         ? sizeof(int64_t)
+                         : sizeof(std::string),
+                     per_row) ||
+                !add(own, per_row)) {
+                set_negative_keep();
+                return false;
+            }
+            own_costs[si] = own;
+        }
+        auto reject_with_proof = [&](size_t scanned) {
+            // Drop private staged scalar data before borrowing table rows.
+            {
+                std::vector<CompactScalarColumn> discard;
+                additions.swap(discard);
+            }
+            const bool view_matches = compact_prove_overbudget(
+                table, vector_column, 0, new_scalars, &cache, scanned,
+                own_costs, budget, "compact extension PK mismatch");
+            if (!view_matches) {
+                invalidate_keep_negative();
+                return;
+            }
+            for (size_t si = 0; si < new_scalars.size(); ++si) {
+                if (table.columns[new_scalars[si]].type ==
+                        ColumnType::Varchar &&
+                    own_costs[si] > budget) {
+                    compact_record_known_column(table, new_scalars[si]);
+                }
+            }
+            set_negative_keep();
+        };
         bool failed = false;
-        for (size_t row = 0; row < count; ++row) {
-            auto live = table.live.find(cache.pks[row]);
+        bool known_overbudget = false;
+        bool aggregate_rejected = false;
+        uint32_t known_column = 0;
+        size_t scanned_rows = 0;
+        for (size_t row_index = 0; row_index < count; ++row_index) {
+            if (failed) break;
+            auto live = table.live.find(cache.pks[row_index]);
             if (live == table.live.end() ||
-                live->second != cache.offsets[row] ||
+                live->second != cache.offsets[row_index] ||
                 table.live.size() != count) {
                 invalidate_keep_negative();
                 return false;
             }
-            Row full = read_row_uncached(table, cache.offsets[row]);
-            if (full.pk != cache.pks[row]) {
-                fail("storage_error", "compact extension PK mismatch");
-            }
-            size_t string_cost = 0;
-            for (const CompactScalarColumn &scalar : additions) {
-                if (scalar.type == ColumnType::Varchar) {
-                    size_t value_cost = 0;
-                    if (!add(value_cost, 32) ||
-                        !add(value_cost,
-                             full.values[scalar.column].text.capacity()) ||
-                        !add(string_cost, value_cost)) {
-                        failed = true;
-                        break;
+            compact_read_row_borrowed(
+                table, cache.offsets[row_index], [&](const Row &full) {
+                    if (failed) return;
+                    ++scanned_rows;
+                    if (full.pk != cache.pks[row_index]) {
+                        fail("storage_error",
+                             "compact extension PK mismatch");
                     }
-                }
-            }
-            if (failed) break;
-            if (added_cost > max_size - string_cost ||
-                scalar_temp_meta > max_size - added_cost - string_cost ||
-                cache.bytes + added_cost + string_cost +
+                    size_t string_cost = 0;
+                    for (size_t si = 0; si < additions.size(); ++si) {
+                        const CompactScalarColumn &scalar = additions[si];
+                        if (scalar.type != ColumnType::Varchar) continue;
+                        const std::string &text =
+                            full.values[scalar.column].text;
+                        size_t own_value = 0;
+                        if (!add(own_value, 32) ||
+                            !add(own_value, text.size()) ||
+                            !add(own_costs[si], own_value)) {
+                            failed = true;
+                            known_overbudget = true;
+                            known_column = scalar.column;
+                            break;
+                        }
+                        size_t value_cost = 0;
+                        if (!add(value_cost, 32) ||
+                            !add(value_cost, text.capacity()) ||
+                            !add(string_cost, value_cost)) {
+                            failed = true;
+                            aggregate_rejected = true;
+                            break;
+                        }
+                        if (own_costs[si] > budget) {
+                            failed = true;
+                            known_overbudget = true;
+                            known_column = scalar.column;
+                            break;
+                        }
+                    }
+                    if (failed) return;
+                    if (added_cost > max_size - string_cost ||
                         scalar_temp_meta >
-                    kCompactCacheLimitBytes) {
-                failed = true;
-                break;
-            }
-            added_cost += string_cost;
-            for (CompactScalarColumn &scalar : additions) {
-                const Value &value = full.values[scalar.column];
-                if (scalar.type == ColumnType::BigInt) {
-                    scalar.integers.push_back(value.integer);
-                } else {
-                    scalar.texts.push_back(value.text);
-                }
-            }
+                            max_size - added_cost - string_cost ||
+                        cache.bytes >
+                            max_size - added_cost - string_cost -
+                                scalar_temp_meta ||
+                        cache.bytes + added_cost + string_cost +
+                                scalar_temp_meta >
+                            budget) {
+                        failed = true;
+                        aggregate_rejected = true;
+                        return;
+                    }
+                    added_cost += string_cost;
+                    for (CompactScalarColumn &scalar : additions) {
+                        const Value &value = full.values[scalar.column];
+                        if (scalar.type == ColumnType::BigInt) {
+                            scalar.integers.push_back(value.integer);
+                        } else {
+                            scalar.texts.push_back(value.text);
+                        }
+                    }
+                });
+        }
+        if (known_overbudget) {
+            compact_record_known_column(table, known_column);
         }
         if (failed) {
 #ifdef MVDB_STAGE1_TEST_COUNTERS
             ++mvdb_stage1_extension_pre_mutation_rejects;
 #endif
-            set_negative_keep();
+            if (!known_overbudget && aggregate_rejected) {
+                reject_with_proof(scanned_rows);
+            } else {
+                std::vector<CompactScalarColumn> discard;
+                additions.swap(discard);
+                set_negative_keep();
+            }
             return false;
         }
         // Admit the temporary equality metadata vector and the destination
@@ -3765,7 +4523,7 @@ bool Database::compact_extend(const Table &table,
             mvdb_stage1_extension_peak_need =
                 cache.bytes + added_cost + live_temp_headroom +
                 reserve_peak_headroom;
-            mvdb_stage1_extension_peak_budget = kCompactCacheLimitBytes;
+            mvdb_stage1_extension_peak_budget = budget;
 #endif
             set_negative_keep();
             return false;
@@ -3789,7 +4547,7 @@ bool Database::compact_extend(const Table &table,
             mvdb_stage1_extension_peak_need =
                 cache.bytes + added_cost + live_temp_headroom +
                 reserve_peak_headroom;
-            mvdb_stage1_extension_peak_budget = kCompactCacheLimitBytes;
+            mvdb_stage1_extension_peak_budget = budget;
 #endif
             set_negative_keep();
             return false;
@@ -3804,7 +4562,7 @@ bool Database::compact_extend(const Table &table,
                 mvdb_stage1_extension_peak_need =
                     cache.bytes + added_cost + live_temp_headroom +
                     reserve_peak_headroom;
-                mvdb_stage1_extension_peak_budget = kCompactCacheLimitBytes;
+                mvdb_stage1_extension_peak_budget = budget;
 #endif
                 set_negative_keep();
                 return false;
@@ -3813,8 +4571,8 @@ bool Database::compact_extend(const Table &table,
             size_t index_bytes = 0;
             if (!build_equality_index(
                     scalar, count, index,
-                    kCompactCacheLimitBytes - cache.bytes - added_cost -
-                        live_temp_headroom - reserve_peak_headroom,
+                    budget - cache.bytes - added_cost - live_temp_headroom -
+                        reserve_peak_headroom,
                     index_bytes)) {
                 set_negative_keep();
                 return false;
@@ -3834,7 +4592,7 @@ bool Database::compact_extend(const Table &table,
             mvdb_stage1_extension_peak_need =
                 cache.bytes + added_cost + live_temp_headroom +
                 reserve_peak_headroom;
-            mvdb_stage1_extension_peak_budget = kCompactCacheLimitBytes;
+            mvdb_stage1_extension_peak_budget = budget;
 #endif
             set_negative_keep();
             return false;
@@ -3851,7 +4609,7 @@ bool Database::compact_extend(const Table &table,
                 // installed; clear the entire view so no capacity is left
                 // outside compact_cache_.bytes accounting.
                 compact_invalidate();
-                compact_record_negative(table.id, vector_column,
+                compact_record_negative(table, vector_column,
                                         target_scalars);
             } else {
                 set_negative_keep();
@@ -3866,7 +4624,7 @@ bool Database::compact_extend(const Table &table,
             if (!mul(new_capacity, sizeof(CompactScalarColumn),
                      actual_scalar_buffer_bytes)) {
                 compact_invalidate();
-                compact_record_negative(table.id, vector_column,
+                compact_record_negative(table, vector_column,
                                         target_scalars);
                 return false;
             }
@@ -3875,7 +4633,7 @@ bool Database::compact_extend(const Table &table,
             if (!mul(new_eq_capacity, sizeof(CompactEqualityIndex),
                      actual_eq_buffer_bytes)) {
                 compact_invalidate();
-                compact_record_negative(table.id, vector_column,
+                compact_record_negative(table, vector_column,
                                         target_scalars);
                 return false;
             }
@@ -3884,12 +4642,12 @@ bool Database::compact_extend(const Table &table,
                               equality_temp_meta;
         if (!add(reserve_peak, actual_scalar_buffer_bytes) ||
             !add(reserve_peak, actual_eq_buffer_bytes) ||
-            reserve_peak > kCompactCacheLimitBytes) {
+            reserve_peak > budget) {
             // The vector reserve transiently held old and full new buffers.
             // Clear atomically rather than publish a view that exceeded the
             // construction allowance even if its final delta would fit.
             compact_invalidate();
-            compact_record_negative(table.id, vector_column,
+            compact_record_negative(table, vector_column,
                                     target_scalars);
             return false;
         }
@@ -3902,14 +4660,17 @@ bool Database::compact_extend(const Table &table,
              !mul(new_eq_capacity - old_eq_capacity,
                   sizeof(CompactEqualityIndex), eq_meta_growth))) {
             compact_invalidate();
-            compact_record_negative(table.id, vector_column,
+            compact_record_negative(table, vector_column,
                                     target_scalars);
             return false;
         }
-        if (cache.bytes + added_cost + meta_growth + eq_meta_growth >
-            kCompactCacheLimitBytes) {
+        if (meta_growth > max_size - cache.bytes - added_cost ||
+            eq_meta_growth >
+                max_size - cache.bytes - added_cost - meta_growth ||
+            cache.bytes + added_cost + meta_growth + eq_meta_growth >
+                budget) {
             compact_invalidate();
-            compact_record_negative(table.id, vector_column,
+            compact_record_negative(table, vector_column,
                                     target_scalars);
             return false;
         }
@@ -3945,23 +4706,39 @@ bool Database::compact_extend(const Table &table,
             ++mvdb_stage1_extension_post_install_failures;
 #endif
             compact_invalidate();
-            compact_record_negative(table.id, vector_column,
+            compact_record_negative(table, vector_column,
                                     target_scalars);
             return false;
         }
         if (!compact_equality_invariants(compact_cache_)) {
             compact_invalidate();
-            compact_record_negative(table.id, vector_column, target_scalars);
+            compact_record_negative(table, vector_column, target_scalars);
             return false;
+        }
+        if (compact_cache_.bytes > budget) {
+            // Defensive measured-final check.  Live-charge admission above
+            // already charges the existing IVF in every scratch/additions peak,
+            // so this should be unreachable; if a measured final delta still
+            // exceeds the budget, release the IVF only now (after all
+            // allocation/validation/destination work succeeded) and only when
+            // the final view without it fits.
+            const size_t ivf_bytes = ivf_.bytes;
+            if (ivf_bytes != 0 && ivf_bytes <= compact_cache_.bytes &&
+                compact_cache_.bytes - ivf_bytes <= budget) {
+                compact_discard_ivf();
+            } else {
+                compact_invalidate();
+                compact_record_negative(table, vector_column,
+                                        target_scalars);
+                return false;
+            }
         }
         compact_cache_.equality_validated = true;
         compact_building_ = false;
         ++compact_epoch_;
+        ++table.compact_view_epoch;
+        table.compact_ever_published = true;
         row_cache_trim_to(kRowCacheCompactLimitBytes);
-        if (compact_negative_matches(table.id, vector_column,
-                                     target_scalars)) {
-            compact_negative_valid_ = false;
-        }
         return true;
     } catch (const std::bad_alloc &) {
         set_negative_keep();
@@ -3996,9 +4773,9 @@ bool Database::ann_build(const Table &table, const CompactCache &cache) {
     };
     size_t cluster_dim = 0;
     if (!mul(clusters, static_cast<size_t>(dim), cluster_dim)) return false;
-    if (compact_cache_.bytes > kCompactCacheLimitBytes) return false;
-    const size_t remaining =
-        kCompactCacheLimitBytes - compact_cache_.bytes;
+    const size_t budget = compact_budget_limit();
+    if (compact_cache_.bytes > budget) return false;
+    const size_t remaining = budget - compact_cache_.bytes;
 
     // Phase A: bounded training scratch only.  No N-sized assignment or
     // posting arrays are allocated until the sample quality decides whether a
@@ -4768,17 +5545,63 @@ bool Database::ann_try_topk(const SelectPlan &plan, const Table &table,
         const size_t initial_probes =
             std::min<size_t>(12, cluster_count);
         const size_t max_probes = std::min<size_t>(16, cluster_count);
+        // The fixed 12/16 proactive caps assume the initial probe boundary is
+        // clearly separated from the near centroid band.  When many centroids
+        // are nearly equidistant, the cap has no geometric footing and a true
+        // winner can sit just beyond it.  Compare squared distances after the
+        // sort, avoiding roots: boundary <= 4 * reference means the first
+        // excluded centroid is at most twice as far as the reference.
+        //
+        // The reference is the lower-quartile distance of the initial probes,
+        // not the absolute nearest.  Freshly inserted rows can become isolated
+        // near centroids of their own; using the nearest distance would then
+        // mistake a ring of genuinely equidistant centroids for a well-separated
+        // one.  The lower quartile remains inside a genuine dense near group
+        // (so local queries keep the fast capped path) while discounting a
+        // small number of isolated outliers.
+        //
+        // Non-finite/negative inputs are treated conservatively as ambiguous.
+        // A zero reference makes the ratio degenerate; only an equally zero
+        // boundary is ambiguous, otherwise the relative separation is
+        // unbounded.  Ambiguity disables both proactive stops and leaves the
+        // existing radius-bound/certification scan in charge.  Well-separated
+        // queries retain the capped fast path unchanged.
+        constexpr size_t kReferenceQuartileDivisor = 4;
+        constexpr double kWeakBoundarySquaredRatio = 4.0;
+        bool weak_probe_boundary = false;
+        if (initial_probes < cluster_count) {
+            const size_t reference_index =
+                initial_probes / kReferenceQuartileDivisor;
+            const double reference_sq =
+                static_cast<double>(order[reference_index].center_distance);
+            const double boundary_sq =
+                static_cast<double>(order[initial_probes].center_distance);
+            if (!std::isfinite(reference_sq) ||
+                !std::isfinite(boundary_sq) ||
+                reference_sq < 0.0 || boundary_sq < 0.0) {
+                weak_probe_boundary = true;
+            } else if (reference_sq == 0.0) {
+                weak_probe_boundary = boundary_sq == 0.0;
+            } else {
+                // Division keeps the comparison bounded for any future wider
+                // squared-distance storage.
+                weak_probe_boundary =
+                    boundary_sq / kWeakBoundarySquaredRatio <= reference_sq;
+            }
+        }
         size_t order_index = 0;
         for (; order_index < cluster_count; ++order_index) {
-            if (heap.size() >= shortlist && probes >= initial_probes) {
-                proactive_truncated = true;
-                coverage_complete = false;
-                break;
-            }
-            if (probes >= max_probes) {
-                proactive_truncated = true;
-                coverage_complete = false;
-                break;
+            if (!weak_probe_boundary) {
+                if (heap.size() >= shortlist && probes >= initial_probes) {
+                    proactive_truncated = true;
+                    coverage_complete = false;
+                    break;
+                }
+                if (probes >= max_probes) {
+                    proactive_truncated = true;
+                    coverage_complete = false;
+                    break;
+                }
             }
             const ClusterProbe &probe = order[order_index];
             const uint32_t cluster = probe.cluster;
@@ -5086,7 +5909,7 @@ std::vector<OutValue> Database::compact_materialize(
     return evaluate_output(plan, full);
 }
 
-bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
+bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
                                 size_t limit, bool allow_ann,
                                 ExecResult &result) {
     if (tx_active_ || compact_building_ || plan.order.empty()) return false;
@@ -5131,8 +5954,17 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
         return true;
     };
     auto negative_matches = [&](const std::vector<uint32_t> &target) {
-        return compact_negative_matches(table.id, vector_column, target);
+        return compact_negative_matches(table, vector_column, target);
     };
+    // Churn-active tables delay the first compact build and, independently,
+    // the first IVF build.  Queries below the TopK threshold return false so
+    // the unchanged exact/borrowed-row lane serves them.  A table that never
+    // published a compact view is not churn-active and keeps immediate
+    // first-use builds.
+    bool allow_ann_now = allow_ann;
+    if (compact_query_delayed(table, allow_ann, allow_ann_now)) {
+        return false;
+    }
     if (compact_cache_.valid &&
         compact_cache_.table_id == table.id &&
         compact_cache_.vector_column == vector_column) {
@@ -5156,8 +5988,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
         if (negative_matches(target)) return false;
         if (compact_cache_.valid) {
             compact_clear_data();
-            compact_negative_valid_ = false;
-            compact_negative_scalar_count_ = 0;
         }
         if (!compact_build(table, vector_column, target)) return false;
     }
@@ -5169,8 +5999,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
         cache.pks.size() != table.live.size() ||
         cache.vectors.size() != cache.pks.size() * cache.vector_dim) {
         compact_clear_data();
-        compact_negative_valid_ = false;
-        compact_negative_scalar_count_ = 0;
         return false;
     }
     for (const CompactScalarColumn &scalar : cache.scalars) {
@@ -5179,8 +6007,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
             (scalar.type == ColumnType::Varchar &&
              scalar.texts.size() != cache.pks.size())) {
             compact_clear_data();
-            compact_negative_valid_ = false;
-            compact_negative_scalar_count_ = 0;
             return false;
         }
     }
@@ -5190,8 +6016,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
     // instead of doing an O(all key rows) scan on the hot path.
     if (!cache.equality_validated) {
         compact_clear_data();
-        compact_negative_valid_ = false;
-        compact_negative_scalar_count_ = 0;
         return false;
     }
     for (const CompactEqualityIndex &index : cache.equality) {
@@ -5213,8 +6037,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
             index.group_offsets.back() != index.postings.size() ||
             index.postings.size() != cache.pks.size()) {
             compact_clear_data();
-            compact_negative_valid_ = false;
-            compact_negative_scalar_count_ = 0;
             return false;
         }
     }
@@ -5242,6 +6064,9 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
     };
     if (limit == 0) {
         result.rows.clear();
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_stage8_compact_topk_successes;
+#endif
         return true;
     }
     // A conjunction can start from the shortest available equality posting
@@ -5290,6 +6115,9 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
             ++mvdb_stage1_eq_absent;
 #endif
             result.rows.clear();
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_compact_topk_successes;
+#endif
             return true;
         }
         const size_t rows = index->group_size(group);
@@ -5298,8 +6126,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
             // invariant failure, not an empty SQL result.  Fall back to the
             // exact scan after atomically dropping the bad view.
             compact_clear_data();
-            compact_negative_valid_ = false;
-            compact_negative_scalar_count_ = 0;
             return false;
         }
         if (eq_index == nullptr || rows < eq_count) {
@@ -5335,7 +6161,7 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
     // historical exact path for <=1500 and extends it to N/4 for larger views.
     const size_t exact_eq_limit =
         std::max<size_t>(1500, total_rows / 4);
-    if (allow_ann && total_rows >= 1024 &&
+    if (allow_ann_now && total_rows >= 1024 &&
         (eq_index == nullptr || eq_count > exact_eq_limit) &&
         ann_matching_index(table, vector_column)) {
         // eq_index is borrowed from cache.equality.  The ANN path may build or
@@ -5426,8 +6252,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
             row = eq_index->postings[posting_start + candidate];
             if (row >= total_rows) {
                 compact_clear_data();
-                compact_negative_valid_ = false;
-                compact_negative_scalar_count_ = 0;
                 return false;
             }
         }
@@ -5499,8 +6323,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
                                 winner.distance);
         if (fallback) {
             compact_clear_data();
-            compact_negative_valid_ = false;
-            compact_negative_scalar_count_ = 0;
             return false;
         }
         selected.push_back(std::move(projected));
@@ -5524,6 +6346,9 @@ bool Database::compact_try_topk(const SelectPlan &plan, const Table &table,
         }
     }
     result.rows = std::move(selected);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    ++mvdb_stage8_compact_topk_successes;
+#endif
     return true;
 }
 
@@ -5575,7 +6400,9 @@ int compare_out_values(const OutValue &a, const OutValue &b) {
 ExecResult Database::execute_select(const SelectStmt &stmt,
                                     const std::string &search_mode) {
     SelectPlan plan = build_select_plan(stmt, search_mode);
-    const Table &table = *plan.table;
+    // The selected plan owns a stable table identity; the mutable reference is
+    // only used for bounded runtime query/churn bookkeeping.
+    Table &table = table_by_id(plan.table->id);
     ExecResult result;
     result.has_columns = true;
     result.columns = plan.columns;

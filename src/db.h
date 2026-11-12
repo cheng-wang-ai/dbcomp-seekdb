@@ -82,6 +82,47 @@ public:
     }
     size_t test_wal_buffer_capacity() const { return wal_buffer_capacity_; }
     size_t test_wal_buffer_size() const { return wal_buffer_size_; }
+    size_t test_row_cache_entries() const { return row_cache_.size(); }
+    uint64_t test_row_cache_hits() const { return test_row_cache_hits_; }
+    uint64_t test_row_cache_misses() const { return test_row_cache_misses_; }
+    bool test_table_churn_active(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table != nullptr && table->churn_active;
+    }
+    uint64_t test_table_data_epoch(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->data_epoch;
+    }
+    uint64_t test_table_churn_epoch(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->churn_epoch;
+    }
+    bool test_table_compact_ever_published(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table != nullptr && table->compact_ever_published;
+    }
+    uint64_t test_table_compact_view_epoch(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->compact_view_epoch;
+    }
+    uint32_t test_table_topk_queries(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->topk_since_mutation;
+    }
+    uint32_t test_table_ann_queries(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->ann_since_mutation;
+    }
+    size_t test_compact_negative_slots() const;
+    size_t test_compact_known_columns() const;
+    // Direct uncached row decode for focused I/O tests.  This deliberately
+    // bypasses the row cache so a neighbour record cannot be read as a side
+    // effect of a SQL full scan.
+    bool test_read_row_uncached_by_key(const std::string &name, int64_t key,
+                                       Row &row) const;
+    // Test-only lowered-budget hook.  Changing the budget changes every
+    // shape's feasibility, so this clears the bounded memos.
+    void test_set_compact_budget(size_t budget);
 #endif
 
 #ifdef MVDB_STAGE2_TEST_COUNTERS
@@ -124,6 +165,28 @@ private:
         std::unordered_map<int64_t, uint64_t> live;
         std::vector<std::pair<int64_t, uint64_t>> refs;
         std::vector<IndexDef> indexes;
+        // Runtime-only data-stability state.  `data_epoch` advances exactly
+        // once per successful INSERT/UPDATE/DELETE (or per touched table in a
+        // durable multi-table COMMIT).  A table enters churn when such an
+        // applied mutation targets a table that ever published a compact view
+        // (or whose view is currently effective).  The two saturating counters
+        // are bound to `query_epoch`; an epoch mismatch restarts them so
+        // counts never leak into newer data.
+        uint64_t data_epoch = 0;
+        uint64_t churn_epoch = 0;
+        bool churn_active = false;
+        // Set only by a successful compact publication for this table.  A
+        // later table switch or cache eviction must not make a previously
+        // published table look like a first-use table again.
+        bool compact_ever_published = false;
+        // Per-table publication generation used by the failed-shape ring.
+        // Failed build attempts do not advance it.  Known-overbudget columns
+        // are bound to the data epoch only, because an individual column that
+        // does not fit the total budget stays impossible across view changes.
+        uint64_t compact_view_epoch = 0;
+        uint64_t query_epoch = 0;
+        uint32_t topk_since_mutation = 0;
+        uint32_t ann_since_mutation = 0;
     };
 
     struct Change {
@@ -226,22 +289,51 @@ private:
     };
 
     static constexpr size_t kRowCacheLimitBytes = 32U * 1024U * 1024U;
-    static constexpr size_t kRowCacheCompactLimitBytes = 2U * 1024U * 1024U;
+    // The same fixed row-cache bound applies while compact data is being built
+    // or is active.  Compact data keeps its own 16 MiB charge, so the combined
+    // upper bound is 48 MiB in every phase.
+    static constexpr size_t kRowCacheCompactLimitBytes = kRowCacheLimitBytes;
     static constexpr size_t kCompactCacheLimitBytes = 16U * 1024U * 1024U;
     static constexpr size_t kRowCacheMaxEntryBytes = 1U * 1024U * 1024U;
     static constexpr size_t kCompactNegativeShapeMax = 4096U;
+    static constexpr size_t kCompactNegativeRingSlots = 8U;
+    static constexpr size_t kCompactKnownColumnSlots = 8U;
+    // The first seven eligible TopK queries after a churn-activating mutation
+    // use the bounded row-cache/exact lane.  Query eight may build compact.
+    // Independently, the first thirty-one ANN queries use that exact compact
+    // lane; ANN query thirty-two may build the IVF.
+    static constexpr uint32_t kTopkFirstBuildQuery = 7U;
+    static constexpr uint32_t kAnnFirstBuildQuery = 31U;
     static constexpr size_t kWalBatchLimitBytes = 1U * 1024U * 1024U;
     mutable std::list<uint64_t> row_cache_lru_;
     mutable std::unordered_map<uint64_t, RowCacheEntry> row_cache_;
     mutable size_t row_cache_bytes_ = 0;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    mutable uint64_t test_row_cache_hits_ = 0;
+    mutable uint64_t test_row_cache_misses_ = 0;
+#endif
     CompactCache compact_cache_;
     bool compact_building_ = false;
-    bool compact_negative_valid_ = false;
-    uint32_t compact_negative_table_ = 0;
-    uint32_t compact_negative_column_ = 0;
-    size_t compact_negative_scalar_count_ = 0;
-    uint32_t compact_negative_scalars_[kCompactNegativeShapeMax] = {};
 
+    struct CompactNegativeEntry {
+        bool valid = false;
+        uint32_t table_id = 0;
+        uint32_t vector_column = 0;
+        uint64_t data_epoch = 0;
+        uint64_t view_epoch = 0;
+        uint32_t scalar_count = 0;
+        uint32_t scalars[kCompactNegativeShapeMax] = {};
+    };
+    struct CompactKnownColumn {
+        bool valid = false;
+        uint32_t table_id = 0;
+        uint32_t column = 0;
+        uint64_t data_epoch = 0;
+    };
+    CompactNegativeEntry compact_negative_ring_[kCompactNegativeRingSlots];
+    size_t compact_negative_next_ = 0;
+    CompactKnownColumn compact_known_columns_[kCompactKnownColumnSlots];
+    size_t compact_known_next_ = 0;
     CompactIvf ivf_;
     uint64_t compact_epoch_ = 0;
     uint64_t index_epoch_ = 0;
@@ -322,11 +414,65 @@ private:
     void row_cache_clear() const;
     void compact_clear_data();
     void compact_invalidate();
-    void compact_record_negative(uint32_t table_id, uint32_t vector_column,
+    void compact_clear_negative_memos() noexcept;
+    size_t compact_budget_limit() const;
+    // Rejection-only completion of the per-column proof.  After an aggregate
+    // compact admission/peak rejection, this borrows rows (never materializes
+    // or seeds the row cache) and accumulates independent lower bounds for
+    // the requested VARCHAR columns.  `start_index` skips the live rows
+    // already reflected in own_costs, so a failed row scan continues with a
+    // bounded suffix pass instead of rereading its prefix.  When `expected` is
+    // non-null, its pks/offsets must still match live rows in order; false is
+    // returned for the caller to invalidate a stale view.  Storage errors are
+    // not suppressed.  A column with own_costs > budget is proven impossible.
+    bool compact_prove_overbudget(
+        const Table &table, uint32_t vector_column, uint32_t expected_dim,
+        const std::vector<uint32_t> &columns, const CompactCache *expected,
+        size_t start_index, std::vector<size_t> &own_costs, size_t budget,
+        const char *pk_error) const;
+    void compact_record_negative(const Table &table, uint32_t vector_column,
                                  const std::vector<uint32_t> &scalars) noexcept;
     bool compact_negative_matches(
-        uint32_t table_id, uint32_t vector_column,
+        const Table &table, uint32_t vector_column,
         const std::vector<uint32_t> &scalars) const noexcept;
+    void compact_record_known_column(const Table &table,
+                                     uint32_t column) noexcept;
+    bool compact_known_column(const Table &table,
+                              uint32_t column) const noexcept;
+    void note_successful_data_mutation(Table &table,
+                                       bool had_effective_compact) noexcept;
+    // Returns true when this eligible TopK query must stay on the exact/row
+    // lane.  `allow_ann` is set to false while the independent ANN counter is
+    // below its first-build threshold.
+    bool compact_query_delayed(Table &table, bool ann_query,
+                               bool &allow_ann) noexcept;
+    // Borrowed cache read for query-local callbacks.  The callback may use the
+    // row reference only until it returns; it must not perform nested database
+    // reads or otherwise mutate/evict the cache.  A cache miss is decoded into
+    // a local row, passed to the callback, and not inserted.  Compact builders
+    // therefore reuse hot entries without seeding a second full row cache.
+    template <typename Callback>
+    void compact_read_row_borrowed(const Table &table, uint64_t offset,
+                                   Callback &&callback) const {
+        auto cached = row_cache_.find(offset);
+        if (cached != row_cache_.end()) {
+            if (cached->second.table_id == table.id) {
+                row_cache_lru_.splice(row_cache_lru_.begin(), row_cache_lru_,
+                                      cached->second.lru_position);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+                ++test_row_cache_hits_;
+#endif
+                callback(cached->second.row);
+                return;
+            }
+            row_cache_erase(offset);
+        }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++test_row_cache_misses_;
+#endif
+        Row row = read_row_uncached(table, offset);
+        callback(row);
+    }
     // Borrowed cache read for query-local callbacks.  The callback may use the
     // row reference only until it returns; it must not perform nested database
     // reads or otherwise mutate/evict the cache.  A cache miss is decoded into
@@ -339,10 +485,16 @@ private:
             if (cached->second.table_id == table.id) {
                 row_cache_lru_.splice(row_cache_lru_.begin(), row_cache_lru_,
                                       cached->second.lru_position);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+                ++test_row_cache_hits_;
+#endif
                 return callback(cached->second.row);
             }
             row_cache_erase(offset);
         }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++test_row_cache_misses_;
+#endif
         Row row = read_row_uncached(table, offset);
         const bool keep_going = callback(row);
         if (!keep_going) return false;
@@ -515,12 +667,12 @@ private:
                               size_t &bytes) const;
     bool build_equality_indexes(CompactCache &cache, size_t max_bytes,
                                 size_t &bytes) const;
-    bool compact_build(const Table &table, uint32_t vector_column,
+    bool compact_build(Table &table, uint32_t vector_column,
                        const std::vector<uint32_t> &scalar_columns);
-    bool compact_extend(const Table &table,
+    bool compact_extend(Table &table,
                         const std::vector<uint32_t> &new_scalars,
                         const std::vector<uint32_t> &target_scalars);
-    bool compact_try_topk(const SelectPlan &plan, const Table &table,
+    bool compact_try_topk(const SelectPlan &plan, Table &table,
                           size_t limit, bool allow_ann, ExecResult &result);
     void compact_discard_ivf() noexcept;
     bool ann_matching_index(const Table &table,

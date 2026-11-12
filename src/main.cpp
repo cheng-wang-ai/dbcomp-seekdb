@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,9 +11,37 @@
 #include "json.h"
 #include "util.h"
 
+#ifdef MVDB_STAGE8_TEST_GETLINE
+// Test-only seam: a specially linked harness replaces only the getline call
+// site so the real EINTR retry branch in main is exercised without signals or
+// LD_PRELOAD.  Production builds never define this macro.
+extern "C" ssize_t mvdb_stage8_test_getline(char **lineptr, size_t *capacity,
+                                            FILE *stream);
+#endif
+
 namespace {
 
 using namespace mvdb;
+
+ssize_t read_request_line(char *&line_buffer, size_t &line_capacity) {
+    for (;;) {
+        errno = 0;
+#ifdef MVDB_STAGE8_TEST_GETLINE
+        const ssize_t got =
+            mvdb_stage8_test_getline(&line_buffer, &line_capacity, stdin);
+#else
+        const ssize_t got = ::getline(&line_buffer, &line_capacity, stdin);
+#endif
+        if (got >= 0) return got;
+        if (!std::feof(stdin) && errno == EINTR) {
+            // A signal interrupted the read before any bytes were consumed.
+            // Clear the stream state and retry the same request.
+            std::clearerr(stdin);
+            continue;
+        }
+        return -1;
+    }
+}
 
 void append_out_value(std::string &out, const OutValue &value) {
     switch (value.kind) {
@@ -158,7 +187,7 @@ int main(int argc, char **argv) {
     JsonRequest request;
     std::string parse_error;
     ssize_t got = 0;
-    while ((got = ::getline(&line_buffer, &line_capacity, stdin)) != -1) {
+    while ((got = read_request_line(line_buffer, line_capacity)) != -1) {
         size_t line_length = static_cast<size_t>(got);
         if (line_length > 0 && line_buffer[line_length - 1] == '\n') {
             --line_length;

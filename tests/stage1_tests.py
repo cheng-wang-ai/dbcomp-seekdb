@@ -484,8 +484,8 @@ def test_postings_candidate_pruning(session, runner):
     first = latest_step(result, 1)
     check(first["CANDIDATES"] == 100,
           f"category bucket candidates {first}")
-    check(first["limit"] == 2 * 1024 * 1024,
-          f"active row-cache cap not applied: {first}")
+    check(first["limit"] == 32 * 1024 * 1024,
+          f"fixed row-cache cap not applied: {first}")
     check(first["valid"] == 1 and first["compact"] <= 16 * 1024 * 1024,
           f"compact accounting: {first}")
     absent = latest_step(result, 2)
@@ -535,14 +535,16 @@ def test_postings_mutation_tx_recovery(session, runner):
         "SELECT id, L2_DISTANCE(v,'[0,0]') AS d FROM p "
         "WHERE category='keep' ORDER BY d LIMIT 3;",
         "UPDATE p SET category='moved' WHERE id=1;",
-        "SELECT id, L2_DISTANCE(v,'[0,0]') AS d FROM p "
-        "WHERE category='keep' ORDER BY d, id LIMIT 3;",
+        # A successful write resets the stability counters.  The first seven
+        # exact TopK queries stay on the row lane; query eight rebuilds compact.
+        *["SELECT id, L2_DISTANCE(v,'[0,0]') AS d FROM p "
+          "WHERE category='keep' ORDER BY d, id LIMIT 3;"] * 8,
         "SELECT id, L2_DISTANCE(v,'[0,0]') AS d FROM p "
         "WHERE category='moved' ORDER BY d, id LIMIT 3;",
     ], setup_lines=setup)
     first = latest_step(result, 1)
-    updated = latest_step(result, 3)
-    moved = latest_step(result, 4)
+    updated = latest_step(result, 10)
+    moved = latest_step(result, 11)
     check(first["valid"] == 1 and first["equality"] == 1, first)
     check(updated["valid"] == 1, updated)
     check(moved["CANDIDATES"] - updated["CANDIDATES"] == 1,
@@ -614,18 +616,25 @@ def test_row_cache_compact_coexistence(session, runner):
                    if line.startswith("STATE ")]
     check(len(state_lines) >= 2, result["stdout"])
     state_before = parse_counter_fields(state_lines[0])
-    # The first state line is the unbounded (no compact) full-row cache.
+    # The row cache keeps the same fixed 32 MiB bound with and without compact.
     check(state_before["limit"] == 32 * 1024 * 1024, state_before)
     check(state_before["row_cache"] > 2 * 1024 * 1024, state_before)
     compact_step = latest_step(result, 2)
-    check(compact_step["limit"] == 2 * 1024 * 1024, compact_step)
+    check(compact_step["limit"] == 32 * 1024 * 1024, compact_step)
     check(compact_step["valid"] == 1, compact_step)
-    check(compact_step["row_cache"] <= 2 * 1024 * 1024, compact_step)
+    check(compact_step["row_cache"] <= 32 * 1024 * 1024, compact_step)
     check(compact_step["compact"] <= 16 * 1024 * 1024, compact_step)
+    # Compacting must reuse the warm immutable-offset rows, not trim or clear
+    # them: the row-cache byte/entry totals survive the build unchanged.
+    check(compact_step["row_cache"] == state_before["row_cache"], compact_step)
+    check(compact_step["cache_entries"] == state_before["cache_entries"],
+          compact_step)
     after_read = latest_step(result, 3)
     check(after_read["valid"] == 1, after_read)
     check(after_read["compact"] == compact_step["compact"], after_read)
-    check(after_read["row_cache"] <= 2 * 1024 * 1024, after_read)
+    check(after_read["row_cache"] == compact_step["row_cache"], after_read)
+    check(after_read["cache_hits"] > compact_step["cache_hits"],
+          f"point read did not hit the retained row cache: {after_read}")
 
 
 def _run_reference(binary, data_dir, requests):
