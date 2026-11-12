@@ -53,6 +53,13 @@ std::string format_int(int64_t value);
 std::string format_double(double value);
 std::string format_float(float value);
 
+// Append the identical textual form directly to an existing buffer.  These
+// use the same std::to_chars overloads, finite checks and error messages as
+// the format_* helpers above.
+void append_int(std::string &out, int64_t value);
+void append_double(std::string &out, double value);
+void append_float(std::string &out, float value);
+
 std::string errno_message(const char *what);
 
 }  // namespace mvdb

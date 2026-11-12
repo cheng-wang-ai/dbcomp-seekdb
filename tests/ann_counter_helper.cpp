@@ -1,7 +1,10 @@
 // Test-only focused ANN harness.  It links the production database sources
-// with MVDB_STAGE2_TEST_COUNTERS so routing, IVF eligibility, probe counts and
-// exact-rerank counts can be asserted without changing public JSONL output.
-// Lines are "E <sql>", "A <sql>" or "#state"; query rows are printed as JSON.
+// with MVDB_STAGE1_TEST_COUNTERS and MVDB_STAGE2_TEST_COUNTERS so routing, IVF
+// eligibility, probe counts, exact-rerank counts and compact extension/stack
+// winner counters can be asserted without changing public JSONL output.
+// Lines are "E <sql>", "A <sql>", "#state" or the opt-in one-shot
+// "#fail-next-extension-install"/"#fail-next-exact-prep" fault commands;
+// query rows are printed as JSON.
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -37,10 +40,29 @@ extern uint64_t mvdb_stage2_ann_flat_builds;
 extern uint64_t mvdb_stage2_ann_cluster_builds;
 extern uint64_t mvdb_stage2_ann_budget_need;
 extern uint64_t mvdb_stage2_ann_budget_limit;
+extern uint64_t mvdb_stage2_ann_heap_stack_queries;
+extern uint64_t mvdb_stage2_ann_heap_vector_queries;
+extern uint64_t mvdb_stage2_ann_heap_replacements;
 extern uint64_t mvdb_stage2_exact_simd_rows;
 extern uint64_t mvdb_stage2_exact_certified_skips;
 extern uint64_t mvdb_stage2_exact_scalar_rechecks;
+extern uint64_t mvdb_stage2_exact_query_prep_stack_queries;
+extern uint64_t mvdb_stage2_exact_query_prep_heap_queries;
+extern uint64_t mvdb_stage2_exact_query_prep_failures;
+extern uint64_t mvdb_stage2_exact_prepared_stack_rows;
+extern uint64_t mvdb_stage2_exact_prepared_heap_rows;
+extern uint64_t mvdb_stage2_exact_float_query_rows;
+extern int mvdb_stage2_test_exact_prep_throw;
+extern uint64_t mvdb_stage1_extension_peak_rejects;
+extern uint64_t mvdb_stage1_extension_peak_need;
+extern uint64_t mvdb_stage1_extension_peak_budget;
+extern uint64_t mvdb_stage1_compact_winner_replacements;
+extern uint64_t mvdb_stage1_extension_attempts;
+extern uint64_t mvdb_stage1_extension_pre_mutation_rejects;
+extern uint64_t mvdb_stage1_extension_post_install_failures;
+extern int mvdb_stage1_test_extension_install_throw;
 extern int mvdb_stage2_test_exact_state();
+extern int mvdb_stage2_ann_heap_oracle();
 }
 
 namespace {
@@ -82,8 +104,26 @@ void print_state(const mvdb::Database &db) {
               << static_cast<uint64_t>(db.test_ann_ivf_max_radius() * 1000000.0)
               << " compact=" << db.test_compact_bytes()
               << " compact_valid=" << (db.test_compact_valid() ? 1 : 0)
+              << " compact_scalars=" << db.test_compact_scalars()
+              << " compact_equality=" << db.test_compact_equality()
+              << " eq_validated="
+              << (db.test_compact_equality_validated() ? 1 : 0)
               << " compact_epoch=" << db.test_compact_epoch()
               << " index_epoch=" << db.test_index_epoch()
+              << " extension_peak_rejects="
+              << mvdb_stage1_extension_peak_rejects
+              << " extension_peak_need=" << mvdb_stage1_extension_peak_need
+              << " extension_peak_budget="
+              << mvdb_stage1_extension_peak_budget
+              << " extension_attempts=" << mvdb_stage1_extension_attempts
+              << " extension_pre_mutation_rejects="
+              << mvdb_stage1_extension_pre_mutation_rejects
+              << " extension_post_install_failures="
+              << mvdb_stage1_extension_post_install_failures
+              << " winner_replacements="
+              << mvdb_stage1_compact_winner_replacements
+              << " extension_failure_armed="
+              << mvdb_stage1_test_extension_install_throw
               << " ann_negative=" << (db.test_ann_negative_valid() ? 1 : 0)
               << " ann_negative_need=" << db.test_ann_negative_need()
               << " ann_negative_budget=" << db.test_ann_negative_budget()
@@ -120,16 +160,42 @@ void print_state(const mvdb::Database &db) {
               << mvdb_stage2_exact_certified_skips
               << " exact_scalar_rechecks="
               << mvdb_stage2_exact_scalar_rechecks
+              << " exact_prep_stack_queries="
+              << mvdb_stage2_exact_query_prep_stack_queries
+              << " exact_prep_heap_queries="
+              << mvdb_stage2_exact_query_prep_heap_queries
+              << " exact_prep_failures="
+              << mvdb_stage2_exact_query_prep_failures
+              << " exact_prepared_stack_rows="
+              << mvdb_stage2_exact_prepared_stack_rows
+              << " exact_prepared_heap_rows="
+              << mvdb_stage2_exact_prepared_heap_rows
+              << " exact_float_query_rows="
+              << mvdb_stage2_exact_float_query_rows
               << " exact_state=" << mvdb_stage2_test_exact_state()
               << " budget_need=" << mvdb_stage2_ann_budget_need
-              << " budget_limit=" << mvdb_stage2_ann_budget_limit << "\n";
+              << " budget_limit=" << mvdb_stage2_ann_budget_limit
+              << " heap_stack_queries="
+              << mvdb_stage2_ann_heap_stack_queries
+              << " heap_vector_queries="
+              << mvdb_stage2_ann_heap_vector_queries
+              << " heap_replacements=" << mvdb_stage2_ann_heap_replacements
+              << "\n";
 }
 
 }  // namespace
 
 int main(int argc, char **argv) {
+    if (argc == 2 && std::string(argv[1]) == "--heap-oracle") {
+        // The shared production storage oracle runs before any Database is
+        // opened and does not touch the on-disk format or JSONL protocol.
+        const int status = mvdb_stage2_ann_heap_oracle();
+        std::cout << "HEAP-ORACLE " << (status == 0 ? "PASS" : "FAIL")
+                  << " status=" << status << "\n";
+        return status == 0 ? 0 : 1;
+    }
     if (argc != 2) {
-        std::cerr << "usage: ann_counter_helper <data-dir>\n";
+        std::cerr << "usage: ann_counter_helper <data-dir>|--heap-oracle\n";
         return 2;
     }
     try {
@@ -142,6 +208,21 @@ int main(int argc, char **argv) {
             if (line.empty()) continue;
             if (line == "#state") {
                 print_state(db);
+                continue;
+            }
+            if (line == "#fail-next-extension-install") {
+                // Test-only one-shot fault injection at the first committed
+                // destination move of the next compact scalar extension.
+                mvdb_stage1_test_extension_install_throw = 1;
+                std::cout << "HOOK extension-install-failure armed\n";
+                continue;
+            }
+            if (line == "#fail-next-exact-prep") {
+                // Test-only one-shot fault injection into the next heap
+                // prepared-query allocation; the production catch must fall
+                // back to the float-query kernel without an SQL error.
+                mvdb_stage2_test_exact_prep_throw = 1;
+                std::cout << "HOOK exact-query-prep-failure armed\n";
                 continue;
             }
             if (line.rfind("E ", 0) == 0 || line.rfind("A ", 0) == 0) {

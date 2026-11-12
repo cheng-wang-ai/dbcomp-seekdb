@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused Stage2 ANN regressions.
+"""Focused ANN and Stage5 compact-view regressions.
 
 These tests use the production SQL semantics through either the normal JSONL
 process interface or a test-only compiled counter helper.  Expected answers are
@@ -17,6 +17,7 @@ import random
 import re
 import selectors
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -179,6 +180,24 @@ class AnnRunner:
 
 def vector_text(values):
     return "[" + ",".join(repr(float(value)) for value in values) + "]"
+
+
+def f32(value):
+    return struct.unpack("<f", struct.pack("<f", float(value)))[0]
+
+
+def l2_f32(values, query):
+    return math.sqrt(sum((f32(a) - f32(b)) ** 2
+                         for a, b in zip(values, query)))
+
+
+def l2_sequential_f32(values, query):
+    """Sequential binary64 truth, independent of Python's sum() strategy."""
+    total = 0.0
+    for a, b in zip(values, query):
+        difference = f32(a) - f32(b)
+        total += difference * difference
+    return math.sqrt(total)
 
 
 def clustered_dataset(rows, dim, clusters, seed, spread=0.25, scale=25.0):
@@ -398,8 +417,12 @@ def test_filters_posting_aliases_and_pk(runner, base):
                   f"expected {expected_count} rows for {sql}: "
                   f"{ann_step['rows']}")
     state = result["state"]
-    check(state["queries"] >= 2, f"filtered ANN queries did not run: {state}")
-    check(state["candidates"] > state["reranks"],
+    check(state["queries"] == 1 and state["fallbacks"] == 1,
+          f"filtered routes did not report one equality-bucket ANN query and "
+          f"one FlatOnly exact fallback: {state}")
+    check(state["shortlist"] == 64 and state["reranks"] == 64,
+          f"equality-bucket shortlist/rerank counters are unexpected: {state}")
+    check(state["candidates"] == 1800 and state["candidates"] > state["reranks"],
           f"ANN did not evaluate more approximate candidates than reranks: "
           f"{state}")
 
@@ -465,8 +488,8 @@ def test_ivf_subset_and_quality_counters(runner, base):
     ann_ids = [row[0] for row in ann_step["rows"]]
     recall = (len(set(exact_ids) & set(ann_ids)) / len(exact_ids)
               if exact_ids else 1.0)
-    check(recall >= 0.985,
-          f"capped clustered ANN recall below 0.985: {recall}")
+    check(recall >= 0.99,
+          f"capped clustered ANN recall below 0.99: {recall}")
     state = result["state"]
     check(state["queries"] == 1, f"clustered ANN did not succeed: {state}")
     check(state["ivf_valid"] == 1 and state["ivf_clusters"] == 64 and
@@ -489,7 +512,7 @@ def test_ivf_subset_and_quality_counters(runner, base):
               f"completed clustered sweep recorded no exclusions: {state}")
         check(state["nprobe_last"] + state["skipped"] == 64,
               f"clustered sweep did not account for all 64 clusters: {state}")
-    check(state["shortlist"] == 256 and state["reranks"] == 256,
+    check(state["shortlist"] == 64 and state["reranks"] == 64,
           f"clustered shortlist/rerank counters are unexpected: {state}")
     check(state["candidates"] < 2048,
           f"clustered probe visited every row: {state}")
@@ -499,10 +522,10 @@ def test_ivf_subset_and_quality_counters(runner, base):
           f"clustered quality unexpectedly high: {state}")
 
     # Uniform high-dimensional data plus a dominant far duplicate cluster
-    # (max cluster fraction >25%) deterministically disables quality-qualified
-    # pruning.  The full-coverage route must traverse raw row indices
-    # contiguously instead of ranking centroids and re-gathering through
-    # posting order, while still applying the scalar predicate and exact rerank.
+    # (max cluster fraction >25%) deterministically publishes FlatOnly.  With
+    # no selected equality span the ANN attempt must return to the outer exact
+    # SIMD lower-bound scanner before allocating a query heap; it must not
+    # attribute contiguous traversal or rerank counters to work it did not do.
     uniform = uniform_dataset(1200, 128, 404)
     for row in uniform[:400]:
         row["vector"] = [100.0] + [0.0] * (len(row["vector"]) - 1)
@@ -526,9 +549,9 @@ def test_ivf_subset_and_quality_counters(runner, base):
     ue_unfiltered, ua_unfiltered = \
         uresult["steps"][-2], uresult["steps"][-1]
     check(ue_unfiltered["rows"] == ua_unfiltered["rows"],
-          "unfiltered contiguous ANN output differs from exact")
+          "unfiltered FlatOnly fallback output differs from exact")
     check(ue_filtered["rows"] == ua_filtered["rows"],
-          "filtered contiguous ANN output differs from exact")
+          "filtered FlatOnly fallback output differs from exact")
     ust = uresult["state"]
     check(ust["allow_pruning"] == 0,
           f"uniform fixture unexpectedly enabled cluster pruning: {ust}")
@@ -538,19 +561,19 @@ def test_ivf_subset_and_quality_counters(runner, base):
     check(ust["ivf_row_count"] == 1200 and ust["ivf_clusters"] == 0 and
           ust["ivf_postings"] == 0,
           f"FlatOnly retained N-sized cluster arrays: {ust}")
-    check(ust["queries"] == 2, f"uniform ANN did not succeed twice: {ust}")
-    check(ust["contiguous_queries"] == 2 and
-          ust["contiguous_rows"] == 2400,
-          f"full-coverage route did not use contiguous traversal: {ust}")
+    check(ust["queries"] == 0 and ust["fallbacks"] == 2,
+          f"FlatOnly queries did not fall back exactly twice: {ust}")
+    check(ust["contiguous_queries"] == 0 and
+          ust["contiguous_rows"] == 0,
+          f"FlatOnly fallback falsely attributed contiguous ANN work: {ust}")
     check(ust["eq_bucket_queries"] == 0 and ust["eq_bucket_rows"] == 0,
           f"range-only full coverage used equality posting traversal: {ust}")
     check(ust["nprobe_last"] == 0 and ust["probes"] == 0 and
           ust["clusters"] == 0 and ust["skipped"] == 0,
           f"full-coverage route still did cluster work: {ust}")
-    check(ust["candidates"] == 2400,
-          f"full-coverage route did not visit every predicate row: {ust}")
-    check(ust["reranks"] >= 512 and ust["reranks"] < 2400,
-          f"uniform shortlist/rerank bound unexpected: {ust}")
+    check(ust["candidates"] == 0 and ust["shortlist"] == 0 and
+          ust["reranks"] == 0,
+          f"FlatOnly fallback falsely attributed candidate/rerank work: {ust}")
 
 
 def test_clustered_positive_proactive_cap(runner, base):
@@ -558,30 +581,32 @@ def test_clustered_positive_proactive_cap(runner, base):
 
     Sixty-four clusters are separated by 10 units on the first coordinate;
     each has 16 points with unique positive offsets 1e-4..1.6e-3 and zeros
-    elsewhere.  The 256-entry shortlist fills after exactly 16 cluster probes
-    of 16 rows each, before any radius exclusion can occur, so the product's
-    proactive cap must stop the sweep.  Expected rows/distances come from the
-    exact query and full exact reference; this is route proof, not a
-    performance or independent-recall certificate.
+    elsewhere.  The grp < 5 predicate leaves five matching rows per cluster:
+    ten probes contribute 50 matches, the thirteenth fills the 64-entry
+    shortlist, and the next loop iteration proactively stops before any radius
+    pruning.  Expected rows/distances come from the exact query and full exact
+    reference; this is route proof, not a performance or independent-recall
+    certificate.
     """
     dim = 8
     rows = []
     for cluster in range(64):
         for offset in range(16):
             value = 10.0 * cluster + (offset + 1) * 1e-4
-            rows.append((cluster * 16 + offset,
+            rows.append((cluster * 16 + offset, offset,
                          [value] + [0.0] * (dim - 1)))
-    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, v VECTOR(8));"]
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, grp BIGINT, "
+             "v VECTOR(8));"]
     for start in range(0, len(rows), 64):
-        values = ["(%d,'%s')" % (row_id, vector_text(vector))
-                  for row_id, vector in rows[start:start + 64]]
+        values = ["(%d,%d,'%s')" % (row_id, grp, vector_text(vector))
+                  for row_id, grp, vector in rows[start:start + 64]]
         lines.append("E INSERT INTO t VALUES " + ",".join(values) + ";")
     query = [0.0] * dim
     qtext = vector_text(query)
     sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
-           f"ORDER BY d LIMIT 10;")
+           f"WHERE grp < 5 ORDER BY d LIMIT 10;")
     all_sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
-               f"ORDER BY d LIMIT 1024;")
+               f"WHERE grp < 5 ORDER BY d LIMIT 1024;")
     lines.extend([
         "E CREATE VECTOR INDEX t_v ON t(v);",
         "E " + sql,
@@ -593,7 +618,7 @@ def test_clustered_positive_proactive_cap(runner, base):
     exact_step = result["steps"][-3]
     ann_step = result["steps"][-2]
     all_step = result["steps"][-1]
-    check(len(all_step["rows"]) == 1024,
+    check(len(all_step["rows"]) == 320,
           f"positive-cap full reference is incomplete: "
           f"{len(all_step['rows'])}")
     full_distances = {row[0]: row[1] for row in all_step["rows"]}
@@ -613,8 +638,8 @@ def test_clustered_positive_proactive_cap(runner, base):
     ann_ids = [row[0] for row in ann_step["rows"]]
     recall = (len(set(exact_ids) & set(ann_ids)) / len(exact_ids)
               if exact_ids else 1.0)
-    check(recall >= 0.985,
-          f"positive-cap ANN recall below 0.985: {recall}")
+    check(recall >= 0.99,
+          f"positive-cap ANN recall below 0.99: {recall}")
     state = result["state"]
     check(state["ivf_mode"] == 2 and state["ivf_clusters"] == 64 and
           state["ivf_row_count"] == 1024 and
@@ -625,11 +650,11 @@ def test_clustered_positive_proactive_cap(runner, base):
           f"positive-cap query did not complete via ANN: {state}")
     check(state["proactive_truncations"] >= 1,
           f"positive-cap route did not record proactive truncation: {state}")
-    check(state["nprobe_last"] == 16 and state["skipped"] == 0,
-          f"positive-cap route did not stop after 16 clean probes: {state}")
-    check(state["candidates"] == 256 and state["candidates"] < 1024,
+    check(state["nprobe_last"] == 13 and state["skipped"] == 0,
+          f"positive-cap route did not stop after 13 clean probes: {state}")
+    check(state["candidates"] == 208 and state["candidates"] < 1024,
           f"positive-cap route did not visit exactly the capped rows: {state}")
-    check(state["shortlist"] == 256 and state["reranks"] == 256,
+    check(state["shortlist"] == 64 and state["reranks"] == 64,
           f"positive-cap shortlist/rerank counters are unexpected: {state}")
     check(state["probes"] == 1 and state["clusters"] == 64,
           f"positive-cap route counters are inconsistent: {state}")
@@ -687,8 +712,279 @@ def test_full_coverage_equality_bucket_locality(runner, base):
           f"equality-bucket full coverage did cluster work: {state}")
     check(state["candidates"] == 2000,
           f"ANN row visits are not the selected bucket cardinality: {state}")
-    check(state["reranks"] >= 256 and state["reranks"] < 2000,
+    check(state["shortlist"] == 64 and state["reranks"] == 64 and
+          state["fallbacks"] == 0,
           f"equality-bucket shortlist/rerank bound unexpected: {state}")
+
+
+def test_multiple_l2_outputs_distance_reuse(runner, base):
+    """Reusing the primary exact distance must not leak into another output."""
+    centers, data = clustered_dataset(2048, 8, 16, 1818, spread=0.22,
+                                      scale=30.0)
+    values = ["(%d,'%s',%d,'%s')" % (
+        row["id"], row["category"], row["grp"],
+        vector_text(row["vector"])) for row in data]
+    q1 = [centers[3][i] + 0.02 for i in range(8)]
+    q2 = [centers[11][i] - 0.015 for i in range(8)]
+    sql = (f"SELECT id, L2_DISTANCE(v,'{vector_text(q1)}') AS d, "
+           f"L2_DISTANCE(v,'{vector_text(q2)}') AS other FROM t "
+           f"ORDER BY other LIMIT 10;")
+    all_sql = (f"SELECT id, L2_DISTANCE(v,'{vector_text(q1)}') AS d, "
+               f"L2_DISTANCE(v,'{vector_text(q2)}') AS other FROM t "
+               f"ORDER BY other LIMIT 2048;")
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
+             "grp BIGINT, v VECTOR(8));",
+             "E INSERT INTO t VALUES " + ",".join(values) + ";",
+             "E CREATE VECTOR INDEX t_v ON t(v);",
+             "E " + sql,
+             "A " + sql,
+             "E " + all_sql,
+             "#state"]
+    result = runner.helper(base, lines)
+    exact_step, ann_step, all_step = (result["steps"][-3],
+                                      result["steps"][-2],
+                                      result["steps"][-1])
+    check(all(len(row) == 3 for row in ann_step["rows"]),
+          f"multiple-L2 ANN rows are not id,d,other triples: "
+          f"{ann_step['rows']}")
+    check(len(all_step["rows"]) == 2048,
+          f"multiple-L2 full reference is incomplete: {len(all_step['rows'])}")
+    truth = {row[0]: (row[1], row[2]) for row in all_step["rows"]}
+    vector_by_id = {row["id"]: row["vector"] for row in data}
+    ordered = [(row[2], row[0]) for row in ann_step["rows"]]
+    check(ordered == sorted(ordered),
+          f"multiple-L2 ANN is not secondary-distance/PK ordered: {ann_step}")
+    for row in ann_step["rows"]:
+        check(row[0] in truth,
+              f"multiple-L2 ANN returned an unknown id: {row}")
+        check(math.isclose(row[1], truth[row[0]][0], rel_tol=1e-12,
+                           abs_tol=1e-12),
+              f"first distance changed for {row[0]}: {row} vs {truth[row[0]]}")
+        check(math.isclose(row[2], truth[row[0]][1], rel_tol=1e-12,
+                           abs_tol=1e-12),
+              f"second distance reused the wrong output/query for "
+              f"{row[0]}: {row} vs {truth[row[0]]}")
+        # Independent float32 truth for each selected output, not just the
+        # same product's full-reference query.
+        expected_first = l2_f32(vector_by_id[row[0]], q1)
+        expected_second = l2_f32(vector_by_id[row[0]], q2)
+        check(math.isclose(row[1], expected_first, rel_tol=1e-12,
+                           abs_tol=1e-12),
+              f"first distance is not q1/f32 truth for {row[0]}: {row} vs "
+              f"{expected_first}")
+        check(math.isclose(row[2], expected_second, rel_tol=1e-12,
+                           abs_tol=1e-12),
+              f"second distance is not q2/f32 truth for {row[0]}: {row} vs "
+              f"{expected_second}")
+    check(exact_step["rows"] == ann_step["rows"],
+          f"multiple-L2 exact/ANN selected rows differ: {exact_step['rows']} "
+          f"vs {ann_step['rows']}")
+    state = result["state"]
+    check(state["queries"] == 1 and state["fallbacks"] == 0,
+          f"multiple-L2 query did not complete through clustered ANN: {state}")
+    check(state["ivf_mode"] == 2 and state["allow_pruning"] == 1 and
+          state["cluster_builds"] == 1,
+          f"multiple-L2 query did not activate clustered ANN: {state}")
+    check(state["shortlist"] == 64 and state["reranks"] == 64 and
+          state["reranks"] > 0,
+          f"multiple-L2 shortlist/rerank counters are unexpected: {state}")
+    check(state["contiguous_queries"] == 0,
+          f"clustered multiple-L2 query used the contiguous lane: {state}")
+
+
+def test_flat_eq_cutoff_ties_and_shortlist_shapes(runner, base):
+    """FlatOnly equality spans cover cutoff ties and 64/limit*6 shapes."""
+    rows = 1600
+    dim = 8
+    vector = vector_text([0.0] * dim)
+    values = ["(%d,'keep',%d,'%s')" % (row_id, row_id % 7, vector)
+              for row_id in range(rows)]
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
+             "grp BIGINT, v VECTOR(8));"]
+    for start in range(0, rows, 64):
+        lines.append("E INSERT INTO t VALUES " +
+                     ",".join(values[start:start + 64]) + ";")
+    where = "category='keep' AND id >= 0 AND id < 100"
+    limits = (1, 10, 63, 64, 65, 300)
+    lines.append("E CREATE VECTOR INDEX t_v ON t(v);")
+    setup_steps = len(lines)
+    for limit in limits:
+        sql = (f"SELECT id, L2_DISTANCE(v,'{vector}') AS d FROM t "
+               f"WHERE {where} ORDER BY d LIMIT {limit};")
+        lines.append("E " + sql)
+        lines.append("A " + sql)
+    lines.append("#state")
+    result = runner.helper(base, lines)
+    steps = [step for step in result["steps"] if step["step"] > setup_steps]
+    check(len(steps) == len(limits) * 2,
+          f"unexpected cutoff/shape step layout: {result['stdout'][-2000:]}")
+    for index, limit in enumerate(limits):
+        exact_step = steps[index * 2]
+        ann_step = steps[index * 2 + 1]
+        expected = list(range(min(limit, 100)))
+        check([row[0] for row in ann_step["rows"]] == expected,
+              f"cutoff/shape ANN id order differs at LIMIT {limit}: "
+              f"{ann_step['rows']}")
+        check([row[1] for row in ann_step["rows"]] ==
+              [0.0] * len(expected),
+              f"cutoff/shape zero distances changed at LIMIT {limit}: "
+              f"{ann_step['rows']}")
+        check(exact_step["rows"] == ann_step["rows"],
+              f"cutoff/shape exact/ANN rows differ at LIMIT {limit}")
+    state = result["state"]
+    check(state["ivf_mode"] == 1 and state["flat_builds"] == 1 and
+          state["cluster_builds"] == 0 and state["builds"] == 1 and
+          state["build_attempts"] == 1,
+          f"cutoff/shape fixture did not publish/reuse FlatOnly: {state}")
+    # LIMIT 1 and 10 fill the 64-entry shortlist and hit an exact cutoff tie;
+    # LIMIT 300 makes limit*6 >= row count and fall back before reranking.
+    check(state["queries"] == 3 and state["fallbacks"] == 3,
+          f"cutoff/shape fallback accounting is unexpected: {state}")
+    check(state["eq_bucket_queries"] == 5 and
+          state["eq_bucket_rows"] == 8000 and
+          state["candidates"] == 8000,
+          f"cutoff/shape equality traversal accounting is unexpected: {state}")
+    check(state["complete_underfulls"] == 3 and
+          state["incomplete_underfulls"] == 0,
+          f"cutoff/shape underfull accounting is unexpected: {state}")
+    # LIMIT 63/64/65 are complete underfulls over the same 100-row span.
+    check(state["shortlist"] == 300 and state["reranks"] == 300,
+          f"cutoff/shape shortlist/rerank counters are unexpected: {state}")
+    check(state["probes"] == 0 and state["clusters"] == 0 and
+          state["skipped"] == 0,
+          f"cutoff/shape FlatOnly lane did cluster work: {state}")
+
+
+def test_bounded_ann_heap_stack_vector_routes(runner, base):
+    """The 256-entry stack shortlist and >256 vector fallback stay ordered.
+
+    The direct helper oracle compares the shared production bounded storage
+    with the former vector heap.  The SQL fixture then proves each route
+    positively while matching exact scalar minima on a >1500-row FlatOnly
+    equality span.
+    """
+    oracle = subprocess.run(
+        [str(runner.counter_helper), "--heap-oracle"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=120,
+        env=clean_env(),
+    )
+    check(oracle.returncode == 0,
+          "bounded-heap oracle failed: " +
+          (oracle.stderr or oracle.stdout)[-2000:])
+    check("HEAP-ORACLE PASS" in oracle.stdout,
+          f"bounded-heap oracle did not report PASS: {oracle.stdout!r}")
+
+    rows = 1600
+    dim = 8
+    # 700 identical far vectors force the deterministic FlatOnly memo
+    # (>25% dominant cluster) while the remaining rows give unique distances.
+    values = []
+    for row_id in range(rows):
+        if row_id < 700:
+            vector = [100.0] + [0.0] * (dim - 1)
+        else:
+            vector = [0.0] * dim
+            vector[1] = float(row_id - 699)
+        values.append("(%d,'keep','%s')" % (row_id, vector_text(vector)))
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
+             "v VECTOR(8));"]
+    for start in range(0, rows, 64):
+        lines.append("E INSERT INTO t VALUES " +
+                     ",".join(values[start:start + 64]) + ";")
+    lines.append("E CREATE VECTOR INDEX t_v ON t(v);")
+    setup_steps = len(lines)
+    lines.append("#state")
+    qtext = vector_text([0.0] * dim)
+    limits = (10, 42, 43)
+    for limit in limits:
+        sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+               f"WHERE category='keep' ORDER BY d LIMIT {limit};")
+        lines.append("E " + sql)
+        lines.append("A " + sql)
+        lines.append("#state")
+    result = runner.helper(base, lines)
+    check(result["errors"] == [],
+          f"heap-route helper reported SQL errors: {result['errors']}")
+    setup = [step for step in result["steps"] if step["step"] <= setup_steps]
+    check(len(setup) == setup_steps and
+          all(step["rows"] == [] for step in setup),
+          f"heap-route setup STEP layout changed: "
+          f"{result['stdout'][-2000:]}")
+    query_steps = [step for step in result["steps"]
+                   if step["step"] > setup_steps]
+    check(len(query_steps) == len(limits) * 2,
+          f"unexpected heap-route step layout: {result['stdout'][-2000:]}")
+    for index, limit in enumerate(limits):
+        exact_step = query_steps[index * 2]
+        ann_step = query_steps[index * 2 + 1]
+        check(len(ann_step["rows"]) == limit,
+              f"heap-route LIMIT {limit} returned {len(ann_step['rows'])} rows")
+        # The exact scalar lane is the authoritative reference; the ANN lane
+        # must return the same ordered rows and independently truthful values.
+        check(exact_step["rows"] == ann_step["rows"],
+              f"heap-route exact/ANN rows differ at LIMIT {limit}: "
+              f"{exact_step['rows']} vs {ann_step['rows']}")
+        check([row[0] for row in ann_step["rows"]] ==
+              sorted(row[0] for row in ann_step["rows"]),
+              f"heap-route LIMIT {limit} is not PK ordered: {ann_step['rows']}")
+        for row in ann_step["rows"]:
+            check(row[0] >= 700 and
+                  math.isclose(row[1], float(row[0] - 699),
+                               rel_tol=0.0, abs_tol=1e-12),
+                  f"heap-route LIMIT {limit} returned a non-minimum row: {row}")
+    states = result["states"]
+    check(len(states) == len(limits) + 2,
+          f"heap-route states missing baseline/automatic final STATE: {states}")
+    baseline, after_10, after_42, after_43, final_state = states
+    check(after_10["queries"] - baseline["queries"] == 1 and
+          after_10["fallbacks"] == baseline["fallbacks"] and
+          after_10["heap_stack_queries"] -
+          baseline["heap_stack_queries"] == 1 and
+          after_10["heap_vector_queries"] ==
+          baseline["heap_vector_queries"] and
+          after_10["heap_replacements"] >
+          baseline["heap_replacements"],
+          f"LIMIT 10 did not use stack storage with replacements: {after_10}")
+    check(after_42["queries"] - baseline["queries"] == 2 and
+          after_42["fallbacks"] == baseline["fallbacks"] and
+          after_42["heap_stack_queries"] -
+          baseline["heap_stack_queries"] == 2 and
+          after_42["heap_vector_queries"] ==
+          baseline["heap_vector_queries"] and
+          after_42["heap_replacements"] > after_10["heap_replacements"],
+          f"LIMIT 42 did not use stack storage with replacements: {after_42}")
+    check(after_43["queries"] - baseline["queries"] == 3 and
+          after_43["fallbacks"] == baseline["fallbacks"] and
+          after_43["heap_stack_queries"] -
+          baseline["heap_stack_queries"] == 2 and
+          after_43["heap_vector_queries"] -
+          baseline["heap_vector_queries"] == 1 and
+          after_43["heap_replacements"] > after_42["heap_replacements"],
+          f"LIMIT 43 did not use vector storage with replacements: {after_43}")
+    check(final_state == after_43,
+          "automatic final STATE changed after the last query")
+    check(final_state["ivf_mode"] == 1 and final_state["flat_builds"] == 1 and
+          final_state["cluster_builds"] == 0 and final_state["builds"] == 1 and
+          final_state["build_attempts"] == 1 and
+          final_state["allow_pruning"] == 0,
+          f"heap-route fixture did not publish FlatOnly: {final_state}")
+    check(final_state["eq_bucket_queries"] == 3 and
+          final_state["eq_bucket_rows"] == rows * 3 and
+          final_state["candidates"] == rows * 3,
+          f"heap-route equality traversal accounting is unexpected: "
+          f"{final_state}")
+    check(final_state["shortlist"] == 64 + 252 + 258 and
+          final_state["reranks"] == 64 + 252 + 258,
+          f"heap-route shortlist/rerank counters are unexpected: {final_state}")
+    check(final_state["complete_underfulls"] == 0 and
+          final_state["incomplete_underfulls"] == 0 and
+          final_state["probes"] == 0 and final_state["clusters"] == 0 and
+          final_state["skipped"] == 0 and
+          final_state["contiguous_queries"] == 0,
+          f"heap-route FlatOnly lane did cluster/underfull work: {final_state}")
 
 
 def test_flat_underfull_complete(runner, base):
@@ -704,19 +1000,22 @@ def test_flat_underfull_complete(runner, base):
         vector_text(row["vector"])) for row in data]
     query = [0.0] * dim
     qtext = vector_text(query)
+    limit = 10
     cases = [
-        ("id < 0", 0, 0),
-        ("id = 777", 1, 1),
-        ("id >= 100 AND id < 105", 5, 5),
-        ("id < 200", 10, 200),
+        ("id < 0", 0),
+        ("id = 777", 1),
+        ("id >= 100 AND id < 105", 5),
+        # Forty rows match, so the complete-underfull rerank guard still sees
+        # all 40; LIMIT 10 means only the closest 10 are returned.
+        ("id >= 100 AND id < 140", 40),
     ]
     lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
              "grp BIGINT, v VECTOR(8));",
              "E INSERT INTO t VALUES " + ",".join(values) + ";",
              "E CREATE VECTOR INDEX t_v ON t(v);"]
-    for where, expected_rows, _ in cases:
+    for where, matching in cases:
         sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
-               f"WHERE category='keep' AND {where} ORDER BY d LIMIT 10;")
+               f"WHERE category='keep' AND {where} ORDER BY d LIMIT {limit};")
         lines.append("E " + sql)
         lines.append("A " + sql)
     raw_sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
@@ -728,30 +1027,31 @@ def test_flat_underfull_complete(runner, base):
     query_steps = [step for step in result["steps"] if step["step"] > 3]
     check(len(query_steps) == (len(cases) + 1) * 2,
           f"unexpected underfull helper layout: {result['stdout']}")
-    expected_counts = [case[1] for case in cases] + [0]
+    expected_returned = [min(limit, matching) for _, matching in cases] + [0]
     for pair in range(0, len(query_steps), 2):
         exact_step = query_steps[pair]
         ann_step = query_steps[pair + 1]
         check(exact_step["rows"] == ann_step["rows"],
               f"underfull complete rows differ at pair {pair // 2}")
-        check(len(ann_step["rows"]) == expected_counts[pair // 2],
-              f"underfull row count differs at pair {pair // 2}: "
+        check(len(ann_step["rows"]) == expected_returned[pair // 2],
+              f"underfull returned row count differs at pair {pair // 2}: "
               f"{ann_step['rows']}")
     state = result["state"]
     check(state["ivf_mode"] == 1 and state["flat_builds"] == 1,
           f"underfull fixture did not publish FlatOnly: {state}")
-    check(state["queries"] == 5 and state["fallbacks"] == 0 and
-          state["complete_underfulls"] == 5 and
+    check(state["queries"] == 4 and state["fallbacks"] == 1 and
+          state["complete_underfulls"] == 4 and
           state["incomplete_underfulls"] == 0,
           f"complete underfull scans fell back instead of reranking: {state}")
     check(state["eq_bucket_queries"] == 4 and
           state["eq_bucket_rows"] == 6400 and
-          state["contiguous_queries"] == 1 and
-          state["contiguous_rows"] == 2000 and
-          state["candidates"] == 8400,
+          state["contiguous_queries"] == 0 and
+          state["contiguous_rows"] == 0 and
+          state["candidates"] == 6400,
           f"underfull scans did not visit the selected raw/EQ rows: {state}")
-    check(state["reranks"] == 206,
-          f"underfull exact-rerank counts are not 0+1+5+200+0: {state}")
+    expected_reranks = sum(matching for _, matching in cases)
+    check(state["reranks"] == expected_reranks,
+          f"underfull exact-rerank counts are not 0+1+5+40: {state}")
     check(state["nprobe_last"] == 0 and state["probes"] == 0 and
           state["clusters"] == 0,
           f"flat underfull scans did cluster work: {state}")
@@ -916,7 +1216,9 @@ def test_flat_lifecycle_and_reuse(runner, base):
     for label, state in (("initial", s0), ("extension", s1),
                          ("reuse", s2), ("insert", s3), ("catalog", s4)):
         check(state["ivf_valid"] == 1 and state["ivf_mode"] == 1 and
-              state["compact_valid"] == 1 and state["ann_negative"] == 0 and
+              state["compact_valid"] == 1 and
+              state["eq_validated"] == 1 and
+              state["ann_negative"] == 0 and
               state["build_rejects"] == 0 and state["allow_pruning"] == 0 and
               state["max_radius_ppm"] == 0 and state["ivf_clusters"] == 0 and
               state["ivf_postings"] == 0 and
@@ -930,10 +1232,11 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s0["builds"] == 1 and s0["flat_builds"] == 1 and
           s0["cluster_builds"] == 0 and s0["build_attempts"] == 1,
           f"FlatOnly first build missing: {s0}")
-    check(s0["queries"] == 1 and s0["contiguous_queries"] == 1 and
-          s0["contiguous_rows"] == 1200 and s0["candidates"] == 1200 and
-          s0["shortlist"] == 256 and s0["reranks"] == 256,
-          f"FlatOnly first-query counters are unexpected: {s0}")
+    check(s0["queries"] == 0 and s0["fallbacks"] == 1 and
+          s0["contiguous_queries"] == 0 and s0["contiguous_rows"] == 0 and
+          s0["candidates"] == 0 and s0["shortlist"] == 0 and
+          s0["reranks"] == 0,
+          f"FlatOnly direct fallback counters are unexpected: {s0}")
     check(s0["ivf_row_count"] == 1200 and s0["ivf_clusters"] == 0 and
           s0["ivf_postings"] == 0 and s0["ivf_bytes"] > 0 and
           s0["allow_pruning"] == 0 and s0["max_radius_ppm"] == 0,
@@ -949,25 +1252,23 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s1["compact_epoch"] > s0["compact_epoch"] and
           s1["index_epoch"] == s0["index_epoch"],
           f"scalar extension did not rebuild FlatOnly once: {s1}")
-    check(s1["queries"] == 2 and s1["contiguous_queries"] == 2 and
-          s1["contiguous_rows"] == 2400 and s1["candidates"] == 2400 and
-          s1["shortlist"] == 512 and s1["reranks"] == 512 and
+    check(s1["queries"] == 0 and s1["fallbacks"] == 2 and
+          s1["contiguous_queries"] == 0 and s1["candidates"] == 0 and
+          s1["shortlist"] == 0 and s1["reranks"] == 0 and
           s1["ivf_row_count"] == 1200,
           f"FlatOnly extension-query counters are unexpected: {s1}")
 
     # Repeating the same filtered ANN query must reuse the positive FlatOnly
-    # memo: no build attempt, no compact/catalog epoch advance, one more query.
+    # memo without a build attempt or epoch change, then fall back exactly.
     check(s2["ivf_mode"] == 1 and s2["builds"] == s1["builds"] and
           s2["flat_builds"] == s1["flat_builds"] and
           s2["build_attempts"] == s1["build_attempts"] and
           s2["compact_epoch"] == s1["compact_epoch"] and
           s2["index_epoch"] == s1["index_epoch"],
           f"identical ANN query retrained or changed epochs: {s2}")
-    check(s2["queries"] == 3 and s2["contiguous_queries"] == 3 and
-          s2["candidates"] == s1["candidates"] + 1200 and
-          s2["contiguous_rows"] == s2["candidates"] and
-          s2["shortlist"] == s1["shortlist"] + 256 and
-          s2["reranks"] == s1["reranks"] + 256,
+    check(s2["queries"] == 0 and s2["fallbacks"] == 3 and
+          s2["contiguous_queries"] == 0 and s2["candidates"] == 0 and
+          s2["shortlist"] == 0 and s2["reranks"] == 0,
           f"FlatOnly positive-memo reuse counters are unexpected: {s2}")
 
     check(s3["ivf_mode"] == 1 and s3["builds"] == s2["builds"] + 1 and
@@ -977,11 +1278,9 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s3["index_epoch"] == s2["index_epoch"] and
           s3["ivf_row_count"] == 1201,
           f"row mutation did not rebuild FlatOnly exactly once: {s3}")
-    check(s3["queries"] == 4 and s3["contiguous_queries"] == 4 and
-          s3["candidates"] == s2["candidates"] + 1201 and
-          s3["contiguous_rows"] == s3["candidates"] and
-          s3["shortlist"] == s2["shortlist"] + 256 and
-          s3["reranks"] == s2["reranks"] + 256,
+    check(s3["queries"] == 0 and s3["fallbacks"] == 4 and
+          s3["contiguous_queries"] == 0 and s3["candidates"] == 0 and
+          s3["shortlist"] == 0 and s3["reranks"] == 0,
           f"post-insert FlatOnly counters are unexpected: {s3}")
 
     # CREATE INDEX is durable DDL: append_transaction invalidates the current
@@ -998,11 +1297,9 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s4["ivf_clusters"] == 0 and s4["ivf_postings"] == 0 and
           s4["ann_negative"] == 0 and s4["build_rejects"] == 0,
           f"catalog change did not invalidate/rebuild FlatOnly cleanly: {s4}")
-    check(s4["queries"] == 5 and s4["contiguous_queries"] == 5 and
-          s4["candidates"] == s3["candidates"] + 1201 and
-          s4["contiguous_rows"] == s4["candidates"] and
-          s4["shortlist"] == s3["shortlist"] + 256 and
-          s4["reranks"] == s3["reranks"] + 256,
+    check(s4["queries"] == 0 and s4["fallbacks"] == 5 and
+          s4["contiguous_queries"] == 0 and s4["candidates"] == 0 and
+          s4["shortlist"] == 0 and s4["reranks"] == 0,
           f"post-index FlatOnly counters are unexpected: {s4}")
 
     reopen = runner.helper(
@@ -1023,12 +1320,362 @@ def test_flat_lifecycle_and_reuse(runner, base):
     check(rs["ivf_mode"] == 1 and rs["ivf_valid"] == 1 and
           rs["builds"] == 1 and rs["flat_builds"] == 1 and
           rs["cluster_builds"] == 0 and rs["ivf_row_count"] == 1201 and
-          rs["queries"] == 1 and rs["contiguous_queries"] == 1 and
-          rs["candidates"] == 1201 and rs["shortlist"] == 256 and
-          rs["reranks"] == 256 and rs["allow_pruning"] == 0 and
+          rs["queries"] == 0 and rs["fallbacks"] == 1 and
+          rs["contiguous_queries"] == 0 and rs["candidates"] == 0 and
+          rs["shortlist"] == 0 and rs["reranks"] == 0 and
+          rs["allow_pruning"] == 0 and
           rs["ivf_clusters"] == 0 and rs["ivf_postings"] == 0 and
-          rs["compact_valid"] == 1 and rs["ann_negative"] == 0,
+          rs["compact_valid"] == 1 and rs["eq_validated"] == 1 and
+          rs["ann_negative"] == 0,
           f"reopen did not rebuild FlatOnly lazily/cleanly: {rs}")
+
+
+def test_equality_validated_publication_lifecycle(runner, base):
+    """The equality sidecar flag is certified only at a complete publication.
+
+    Cold/no-view state is false; a successful scalar build and a later scalar
+    extension publish true; a row mutation invalidates the view and clears the
+    flag before the next query; a fresh build and reopen republish it.  This is
+    lifecycle/flag validity, not a performance claim.
+    """
+    rows = 1300
+    dim = 8
+    data = uniform_dataset(rows, dim, 1701)
+    for index, row in enumerate(data):
+        if index < 500:
+            # >25% dominant duplicate cluster deterministically publishes
+            # FlatOnly, so the unfiltered extended query falls back exactly.
+            row["vector"] = [100.0] + [0.0] * (dim - 1)
+    values = ["(%d,'%s',%d,'%s')" % (
+        row["id"], row["category"], row["grp"],
+        vector_text(row["vector"])) for row in data]
+    query = [0.0] * dim
+    qtext = vector_text(query)
+    filtered = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+                f"WHERE category='keep' ORDER BY d LIMIT 5;")
+    extended = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+                f"WHERE grp >= 3 ORDER BY d LIMIT 5;")
+    inserted = vector_text([0.01] * dim)
+    lines = [
+        "E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
+        "grp BIGINT, v VECTOR(8));",
+        "E INSERT INTO t VALUES " + ",".join(values) + ";",
+        "E CREATE VECTOR INDEX t_v ON t(v);",
+        "#state",
+        "E " + filtered,
+        "#state",
+        "E " + extended,
+        "A " + extended,
+        "#state",
+        "E INSERT INTO t VALUES (5000,'keep',3,'" + inserted + "');",
+        "#state",
+        "E " + filtered,
+        "#state",
+    ]
+    result = runner.helper(base, lines)
+    check(result["errors"] == [], f"flag lifecycle helper errors: {result}")
+    states = result["states"]
+    check(len(states) >= 6, f"flag lifecycle state layout: {states}")
+    cold = states[0]
+    built = states[1]
+    extended_state = states[2]
+    mutated = states[3]
+    rebuilt = states[4]
+    check(cold["compact_valid"] == 0 and cold["eq_validated"] == 0,
+          f"cold view falsely certified equality data: {cold}")
+    check(built["compact_valid"] == 1 and built["eq_validated"] == 1 and
+          built["compact_equality"] > 0,
+          f"build publication did not certify equality data: {built}")
+    check(extended_state["compact_valid"] == 1 and
+          extended_state["eq_validated"] == 1 and
+          extended_state["compact_epoch"] > built["compact_epoch"],
+          f"extension did not republish the certified view: {extended_state}")
+    check(mutated["compact_valid"] == 0 and mutated["eq_validated"] == 0,
+          f"mutation left a stale equality certificate: {mutated}")
+    check(rebuilt["compact_valid"] == 1 and rebuilt["eq_validated"] == 1 and
+          rebuilt["compact_epoch"] > extended_state["compact_epoch"],
+          f"post-mutation rebuild did not recertify: {rebuilt}")
+    exact_step, ann_step = result["steps"][4], result["steps"][5]
+    check(exact_step["rows"] == ann_step["rows"],
+          "flag lifecycle extended query differs between exact and ANN")
+
+    reopen = runner.helper(
+        base, ["E " + filtered, "#state"], reuse=True)
+    rs = reopen["state"]
+    check(rs["compact_valid"] == 1 and rs["eq_validated"] == 1 and
+          rs["compact_equality"] > 0,
+          f"reopen did not republish a certified equality view: {rs}")
+
+
+def test_compact_extension_rejection_preserves_or_clears_view(runner, base):
+    """A scalar extension rejection must never leave a stale certificate.
+
+    The initial compact view stores two large predicate-sidecar text columns
+    near the 16 MiB bound.  The first extra query requests a third large text
+    sidecar; the in-memory row loop rejects it before the destination vectors
+    are mutated, so the certified old view must stay byte-for-byte unchanged.
+    The helper then arms a one-shot test-only failure at the first committed
+    destination move of a small extension.  That exercises the existing
+    post-install catch, which must clear compact_valid/eq_validated and drop
+    the partially mutated view.  Exact output is compared before, between and
+    after both failures and after the rebuild.
+    """
+    rows = 1400
+    dim = 4
+    text_len = 4000
+
+    def pad(prefix, row_id):
+        token = f"{prefix}{row_id:06d}"
+        return token + prefix * (text_len - len(token))
+
+    data = []
+    values = []
+    for row_id in range(rows):
+        row = {
+            "id": row_id,
+            "big1": pad("a", row_id),
+            "big2": pad("b", row_id),
+            "big3": pad("c", row_id),
+            "grp": row_id % 7,
+            "vector": [0.0] * dim,
+        }
+        data.append(row)
+        values.append("(%d,'%s','%s','%s',%d,'%s')" % (
+            row["id"], row["big1"], row["big2"], row["big3"], row["grp"],
+            vector_text(row["vector"])))
+    qtext = vector_text([0.0] * dim)
+    base_where = f"big1='{data[0]['big1']}' AND big2='{data[0]['big2']}'"
+    q1 = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+          f"WHERE {base_where} ORDER BY d LIMIT 1;")
+    q2 = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+          f"WHERE {base_where} AND big3='{data[0]['big3']}' "
+          f"ORDER BY d LIMIT 1;")
+    q3 = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+          f"WHERE {base_where} AND grp={data[0]['grp']} "
+          f"ORDER BY d LIMIT 1;")
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, "
+             "big1 VARCHAR(4000), big2 VARCHAR(4000), big3 VARCHAR(4000), "
+             "grp BIGINT, v VECTOR(4));"]
+    for start in range(0, rows, 32):
+        batch = values[start:start + 32]
+        lines.append("E INSERT INTO t VALUES " + ",".join(batch) + ";")
+    setup_steps = len(lines)
+    lines.extend([
+        "#state",
+        "E " + q1,
+        "#state",
+        "E " + q2,
+        "#state",
+        "E " + q1,
+        "#state",
+        "#fail-next-extension-install",
+        "E " + q3,
+        "#state",
+        "E " + q1,
+        "#state",
+    ])
+    del values
+    result = runner.helper(base, lines, timeout=600)
+    check(result["errors"] == [],
+          f"compact extension rejection helper errors: {result['errors']}")
+    states = result["states"]
+    check(len(states) >= 6,
+          f"compact extension rejection state layout: {len(states)}")
+    cold, built, rejected, old_reuse, partial, rebuilt = states[:6]
+    check(cold["compact_valid"] == 0 and cold["eq_validated"] == 0,
+          f"cold compact view unexpectedly certified: {cold}")
+    check(built["compact_valid"] == 1 and built["eq_validated"] == 1 and
+          built["compact_scalars"] == 2 and built["compact_equality"] == 2,
+          f"initial two-sidecar build is incomplete: {built}")
+    base_bytes = built["compact"]
+    base_epoch = built["compact_epoch"]
+    # q2 rejected the third large sidecar inside the in-memory row loop,
+    # before any destination vector mutation.  The two-column certified view
+    # must therefore remain exactly the same published shape.
+    for label, state in (("pre-mutation rejection", rejected),
+                         ("unchanged-view reuse", old_reuse)):
+        check(state["compact_valid"] == 1 and state["eq_validated"] == 1 and
+              state["compact_scalars"] == 2 and
+              state["compact_equality"] == 2 and
+              state["compact"] == base_bytes and
+              state["compact_epoch"] == base_epoch,
+              f"{label} changed the certified old view: {state}")
+    check(rejected["extension_attempts"] ==
+              built["extension_attempts"] + 1 and
+          rejected["extension_pre_mutation_rejects"] ==
+              built["extension_pre_mutation_rejects"] + 1 and
+          rejected["extension_post_install_failures"] ==
+              built["extension_post_install_failures"],
+          f"pre-mutation extension rejection was not the activated "
+          f"failure path: {rejected}")
+    check(old_reuse["extension_attempts"] == rejected["extension_attempts"],
+          f"unchanged-view reuse retried the rejected extension: {old_reuse}")
+    # The one-shot hook fires after the first destination scalar move.  The
+    # existing install catch must invalidate the whole view and its equality
+    # certificate instead of publishing a shape whose bytes no longer match.
+    check(partial["extension_attempts"] ==
+              old_reuse["extension_attempts"] + 1 and
+          partial["extension_post_install_failures"] ==
+              old_reuse["extension_post_install_failures"] + 1 and
+          partial["extension_pre_mutation_rejects"] ==
+              old_reuse["extension_pre_mutation_rejects"],
+          f"post-install extension failure was not the activated path: "
+          f"{partial}")
+    check(partial["compact_valid"] == 0 and partial["eq_validated"] == 0 and
+          partial["compact"] == 0 and partial["compact_scalars"] == 0 and
+          partial["compact_equality"] == 0 and
+          partial["compact_epoch"] > base_epoch and
+          partial["extension_failure_armed"] == 0,
+          f"post-install failure left a partial certified view: {partial}")
+    check(rebuilt["compact_valid"] == 1 and rebuilt["eq_validated"] == 1 and
+          rebuilt["compact_scalars"] == 2 and
+          rebuilt["compact_equality"] == 2 and
+          rebuilt["compact_epoch"] > partial["compact_epoch"],
+          f"post-rejection rebuild did not recertify the view: {rebuilt}")
+    expected = [[data[0]["id"],
+                 l2_sequential_f32(data[0]["vector"], [0.0] * dim)]]
+    query_steps = [step for step in result["steps"]
+                   if step["step"] > setup_steps]
+    check(len(query_steps) == 5,
+          f"extension rejection SELECT step layout: {len(query_steps)}")
+    for step in query_steps:
+        check(step["rows"] == expected,
+              f"exact output parity changed in extension rejection step "
+              f"{step['step']}: {step['rows']} vs {expected}")
+
+
+def test_limit64_replace_worst_counter(runner, base):
+    """A varied V-shaped LIMIT64 scan must actually replace the worst.
+
+    Distances increase with the absolute distance from the middle row, so an
+    ascending or descending compact encounter order both start with a
+    descending-distance leg.  The fixed stack heap therefore fills with farther
+    rows and replaces its worst row as closer candidates arrive.  The counter
+    delta proves the replacement branch ran; the returned keys/distances are
+    checked against independent float32/sequential-binary64 truth.
+    """
+    rows = 1024
+    dim = 8
+    center = rows // 2
+    weights = [2.0 ** -exponent for exponent in (6, 7, 8, 9, 10, 11, 12, 13)]
+    query = [0.0] * dim
+    data = []
+    values = []
+    for row_id in range(rows):
+        magnitude = float(abs(row_id - center) + 1)
+        vector = [f32(magnitude * weight) for weight in weights]
+        data.append({"id": row_id, "vector": vector})
+        values.append("(%d,'%s')" % (row_id, vector_text(vector)))
+    sql = (f"SELECT id, L2_DISTANCE(v,'{vector_text(query)}') AS d FROM t "
+           f"ORDER BY d LIMIT 64;")
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, v VECTOR(8));"]
+    for start in range(0, rows, 64):
+        batch = values[start:start + 64]
+        lines.append("E INSERT INTO t VALUES " + ",".join(batch) + ";")
+    setup_steps = len(lines)
+    lines.extend(["#state", "E " + sql, "#state"])
+    result = runner.helper(base, lines)
+    check(result["errors"] == [], f"LIMIT64 counter helper errors: {result}")
+    check(len(result["states"]) == 3,
+          f"LIMIT64 counter state layout: {result['states']}")
+    before, after = result["states"][0], result["states"][1]
+    replacements = (after["winner_replacements"] -
+                    before["winner_replacements"])
+    check(replacements >= 1,
+          f"LIMIT64 descending scan did not replace the worst stack winner: "
+          f"{replacements}")
+    query_steps = [step for step in result["steps"]
+                   if step["step"] > setup_steps]
+    check(len(query_steps) == 1,
+          f"LIMIT64 counter SELECT step layout: {len(query_steps)}")
+    query_step = query_steps[0]
+    expected = sorted((l2_sequential_f32(row["vector"], query), row["id"])
+                      for row in data)[:64]
+    check(len(query_step["rows"]) == 64,
+          f"LIMIT64 counter query returned "
+          f"{len(query_step['rows'])} rows")
+    for index, (expected_distance, expected_id) in enumerate(expected):
+        row = query_step["rows"][index]
+        check(row[0] == expected_id and row[1] == expected_distance,
+              f"LIMIT64 counter row {index} differs from truth: "
+              f"{row} vs {(expected_id, expected_distance)}")
+
+
+def test_bound_predicates_selected_condition_only(runner, base):
+    """Bound residual predicates must preserve duplicate/contradictory clauses.
+
+    The shortest equality bucket is generated by one exact condition index.  A
+    scan may skip only that generating Eq for its own verified rows; every
+    same-column duplicate and every range/PK condition still runs in resolved
+    order.  Counts are derived from the fixture and exact responses, and the
+    returned row count is min(LIMIT, matched rows).
+    """
+    rows = 2048
+    dim = 8
+    data = uniform_dataset(rows, dim, 1819)
+    for index, row in enumerate(data):
+        if index < 600:
+            # A >25% dominant duplicate cluster deterministically publishes
+            # FlatOnly, so range-only routes fall back exactly instead of
+            # exercising an approximate clustered subset here.
+            row["vector"] = [100.0] + [0.0] * (dim - 1)
+        row["category"] = ("a" if index < 1900 else
+                           "b" if index < 2000 else "c")
+        row["tag"] = "x" if index % 2 == 0 else "y"
+    values = ["(%d,'%s','%s',%d,'%s')" % (
+        row["id"], row["category"], row["tag"], row["grp"],
+        vector_text(row["vector"])) for row in data]
+    query = [0.0] * dim
+    qtext = vector_text(query)
+    cases = [
+        ("category='a' AND category='b'", 10, lambda row: False),
+        ("category='b' AND category='a'", 10, lambda row: False),
+        ("category='b' AND category='b'", 10,
+         lambda row: row["category"] == "b"),
+        ("category='a' AND category='a'", 10,
+         lambda row: row["category"] == "a"),
+        ("category='b' AND grp=3", 20,
+         lambda row: row["category"] == "b" and row["grp"] == 3),
+        ("category='a' AND tag='x' AND grp>=2", 10,
+         lambda row: row["category"] == "a" and row["tag"] == "x"
+         and row["grp"] >= 2),
+        ("category='a' AND category='a' AND grp=3 AND id>=100", 10,
+         lambda row: row["category"] == "a" and row["grp"] == 3
+         and row["id"] >= 100),
+        ("grp=3 AND id>=1900", 10,
+         lambda row: row["grp"] == 3 and row["id"] >= 1900),
+        ("category='absent' AND grp>=0", 10, lambda row: False),
+    ]
+    lines = ["E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
+             "tag VARCHAR(8), grp BIGINT, v VECTOR(8));",
+             "E INSERT INTO t VALUES " + ",".join(values) + ";",
+             "E CREATE VECTOR INDEX t_v ON t(v);"]
+    for where, limit, _ in cases:
+        sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
+               f"WHERE {where} ORDER BY d LIMIT {limit};")
+        lines.append("E " + sql)
+        lines.append("A " + sql)
+    lines.append("#state")
+    result = runner.helper(base, lines)
+    query_steps = [step for step in result["steps"] if step["step"] > 3]
+    check(len(query_steps) == len(cases) * 2,
+          f"bound-predicate step layout differs: {result['stdout'][-2000:]}")
+    for index, (where, limit, matcher) in enumerate(cases):
+        exact_step = query_steps[index * 2]
+        ann_step = query_steps[index * 2 + 1]
+        check(exact_step["rows"] == ann_step["rows"],
+              f"bound predicate exact/ANN rows differ for {where}: "
+              f"{exact_step['rows']} vs {ann_step['rows']}")
+        matched = sum(1 for row in data if matcher(row))
+        check(len(ann_step["rows"]) == min(limit, matched),
+              f"bound predicate returned count is not min(LIMIT,matched) "
+              f"for {where}: {len(ann_step['rows'])} vs "
+              f"min({limit},{matched})")
+    state = result["state"]
+    check(state["compact_valid"] == 1 and state["eq_validated"] == 1,
+          f"bound-predicate fixture lost its certified compact view: {state}")
+    check(state["queries"] >= 1,
+          f"bound-predicate fixture never activated an ANN route: {state}")
 
 
 def test_exact_simd_screen_counters(runner, base):
@@ -1076,6 +1723,154 @@ def test_exact_simd_screen_counters(runner, base):
               f"disabled exact SIMD path used speculative arithmetic: {state}")
     check(state["queries"] == 0 and state["builds"] == 0,
           f"exact query entered ANN construction: {state}")
+
+
+def test_exact_prepared_query_stack_heap_fallback(runner, base):
+    rows = 1200
+    dims = (128, 129)
+    datasets = {
+        128: uniform_dataset(rows, 128, 0x5157),
+        129: uniform_dataset(rows, 129, 0x5158),
+    }
+    queries = {
+        128: [0.25 * ((i % 9) - 4) for i in range(128)],
+        129: [-0.125 * ((i % 11) - 5) for i in range(129)],
+    }
+    sql = {dim: topk_sql(f"t{dim}", queries[dim], 10) for dim in dims}
+    lines = []
+    for dim in dims:
+        table = f"t{dim}"
+        values = ["(%d,'%s')" % (row["id"], vector_text(row["vector"]))
+                  for row in datasets[dim]]
+        lines.extend([
+            f"E CREATE TABLE {table} (id BIGINT PRIMARY KEY, "
+            f"v VECTOR({dim}));",
+            f"E INSERT INTO {table} VALUES " + ",".join(values) + ";",
+            "#state",
+            "E " + sql[dim],
+            "#state",
+            "E BEGIN;",
+            "E " + sql[dim],
+            "E ROLLBACK;",
+            "#state",
+        ])
+    # One-shot test-only heap-preparation failure for the final dim129 query.
+    lines.extend(["#fail-next-exact-prep", "E " + sql[129], "#state"])
+    result = runner.helper(base, lines)
+    states = result["states"]
+    check(len(states) == 8,
+          f"helper state layout/automatic final STATE changed: "
+          f"{result['stdout']}")
+    # Setup SQL steps are explicit; only the five actual query steps are
+    # compared.  The hook itself is not a STEP.
+    check([step["step"] for step in result["steps"]] == list(range(1, 14)),
+          f"helper step layout differs: {result['stdout'][-2000:]}")
+    setup_steps = [step for step in result["steps"]
+                   if step["step"] in (1, 2, 7, 8)]
+    query_steps = [step for step in result["steps"]
+                   if step["step"] in (3, 5, 9, 11, 13)]
+    check(len(setup_steps) == 4 and all(step["rows"] == []
+                                        for step in setup_steps),
+          f"setup SQL step layout differs: {setup_steps}")
+    check(len(query_steps) == 5,
+          f"explicit exact query step count differs: {query_steps}")
+    check(result["errors"] == [],
+          f"prepared-query fallback raised SQL error: {result['errors']}")
+
+    q128_compact = query_steps[0]["rows"]
+    q128_tx = query_steps[1]["rows"]
+    q129_compact = query_steps[2]["rows"]
+    q129_tx = query_steps[3]["rows"]
+    q129_fail = query_steps[4]["rows"]
+    check(q128_compact == q128_tx,
+          "dim128 compact/noncompact exact JSON differs")
+    check(q129_compact == q129_tx,
+          "dim129 compact/noncompact exact JSON differs")
+    check(q129_fail == q129_compact,
+          f"prep-failure fallback changed exact JSON: "
+          f"{q129_fail} vs {q129_compact}")
+
+    for dim, exact_rows in ((128, q128_compact), (129, q129_compact)):
+        expected = sorted(
+            ((l2_sequential_f32(row["vector"], queries[dim]), row["id"])
+             for row in datasets[dim]),
+            key=lambda item: (item[0], item[1]))[:10]
+        check(len(exact_rows) == 10,
+              f"dim{dim} exact query row count differs: {exact_rows}")
+        check([row[0] for row in exact_rows] ==
+              [pk for _, pk in expected],
+              f"dim{dim} exact prepared PK order differs: {exact_rows}")
+        for row, (distance, _) in zip(exact_rows, expected):
+            check(math.isclose(row[1], distance, rel_tol=1e-12,
+                               abs_tol=1e-12),
+                  f"dim{dim} exact prepared distance differs for id "
+                  f"{row[0]}: {row!r} vs {distance!r}")
+        ordered = [(row[1], row[0]) for row in exact_rows]
+        check(ordered == sorted(ordered),
+              f"dim{dim} exact prepared rows are not ordered: {exact_rows}")
+
+    final_state = states[-1]
+    if final_state.get("exact_state") != 1:
+        check(final_state["exact_prepared_stack_rows"] == 0 and
+              final_state["exact_prepared_heap_rows"] == 0 and
+              final_state["exact_float_query_rows"] == 0,
+              f"disabled exact path computed SIMD rows: {final_state}")
+        return
+
+    def delta(before, after, key):
+        return after[key] - before[key]
+
+    # dim128 compact scan: one stack preparation, prepared rows only.
+    check(delta(states[0], states[1], "exact_prep_stack_queries") == 1 and
+          delta(states[0], states[1], "exact_prepared_stack_rows") > 0,
+          f"dim128 compact scan did not use prepared stack: {states[1]}")
+    check(delta(states[0], states[1], "exact_prep_heap_queries") == 0 and
+          delta(states[0], states[1], "exact_prepared_heap_rows") == 0 and
+          delta(states[0], states[1], "exact_float_query_rows") == 0 and
+          delta(states[0], states[1], "exact_prep_failures") == 0,
+          f"dim128 compact scan used a non-stack path: {states[1]}")
+    check(states[1]["compact_valid"] == 1,
+          f"dim128 compact view was not exercised: {states[1]}")
+    # dim128 explicit transaction bypasses compact: noncompact prepared stack.
+    check(delta(states[1], states[2], "exact_prep_stack_queries") == 1 and
+          delta(states[1], states[2], "exact_prepared_stack_rows") > 0,
+          f"dim128 noncompact scan did not use prepared stack: {states[2]}")
+    check(delta(states[1], states[2], "exact_prep_heap_queries") == 0 and
+          delta(states[1], states[2], "exact_prepared_heap_rows") == 0 and
+          delta(states[1], states[2], "exact_float_query_rows") == 0,
+          f"dim128 noncompact scan used a non-stack path: {states[2]}")
+
+    # dim129 compact scan: one heap preparation, prepared rows only.
+    check(delta(states[3], states[4], "exact_prep_heap_queries") == 1 and
+          delta(states[3], states[4], "exact_prepared_heap_rows") > 0,
+          f"dim129 compact scan did not use prepared heap: {states[4]}")
+    check(delta(states[3], states[4], "exact_prep_stack_queries") == 0 and
+          delta(states[3], states[4], "exact_prepared_stack_rows") == 0 and
+          delta(states[3], states[4], "exact_float_query_rows") == 0 and
+          delta(states[3], states[4], "exact_prep_failures") == 0,
+          f"dim129 compact scan used a non-heap path: {states[4]}")
+    check(states[4]["compact_valid"] == 1,
+          f"dim129 compact view was not exercised: {states[4]}")
+    # dim129 explicit transaction bypasses compact: noncompact prepared heap.
+    check(delta(states[4], states[5], "exact_prep_heap_queries") == 1 and
+          delta(states[4], states[5], "exact_prepared_heap_rows") > 0,
+          f"dim129 noncompact scan did not use prepared heap: {states[5]}")
+    check(delta(states[4], states[5], "exact_prep_stack_queries") == 0 and
+          delta(states[4], states[5], "exact_prepared_stack_rows") == 0 and
+          delta(states[4], states[5], "exact_float_query_rows") == 0,
+          f"dim129 noncompact scan used a non-heap path: {states[5]}")
+
+    # Forced heap allocation failure: no extra SQL error, no prepared rows,
+    # old float-query kernel rows only, and bit-identical JSON above.
+    check(delta(states[5], states[6], "exact_prep_failures") == 1,
+          f"forced prep failure was not observed: {states[6]}")
+    check(delta(states[5], states[6], "exact_prep_heap_queries") == 0 and
+          delta(states[5], states[6], "exact_prepared_heap_rows") == 0 and
+          delta(states[5], states[6], "exact_prepared_stack_rows") == 0 and
+          delta(states[5], states[6], "exact_float_query_rows") > 0,
+          f"prep failure did not fall back to the old kernel: {states[6]}")
+    check(delta(states[5], states[6], "exact_simd_rows") > 0,
+          f"prep-failure fallback never ran the old SIMD kernel: {states[6]}")
 
 
 def evaluate_recall(session, table, queries, k, where, name, total_rows):
@@ -1164,16 +1959,16 @@ def test_recall_uniform_and_clustered(runner, base):
         session.shutdown()
 
     for group in groups:
-        check(group["mean_recall"] >= 0.985,
-              f"local recall below 0.985 for {group}")
+        check(group["mean_recall"] >= 0.99,
+              f"local recall below 0.99 for {group}")
         check(group["min_recall"] >= 0.90,
               f"single local recall outlier for {group}")
     nofilter = [g for g in groups if "nofilter" in g["name"]]
     filtered = [g for g in groups if "filter" in g["name"]]
     for label, selected in (("nofilter", nofilter), ("filtered", filtered)):
         average = sum(g["mean_recall"] for g in selected) / len(selected)
-        check(average >= 0.985,
-              f"aggregate {label} recall below 0.985: {average}")
+        check(average >= 0.99,
+              f"aggregate {label} recall below 0.99: {average}")
     evidence = {
         "local_only": True,
         "independent_root_oracle_unrun": True,
@@ -1183,7 +1978,7 @@ def test_recall_uniform_and_clustered(runner, base):
         "clustered_rows": 2048,
         "clustered_dim": 8,
         "k": 10,
-        "required_mean_recall": 0.985,
+        "required_mean_recall": 0.99,
     }
     (base / "recall.json").write_text(
         json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
@@ -1348,7 +2143,7 @@ def test_budget_negative_memo_exact_fallback(runner, base):
     check(state["ivf_valid"] == 0 and state["ivf_mode"] == 0 and
           state["flat_builds"] == 0 and state["cluster_builds"] == 0,
           f"IVF was published over budget: {state}")
-    check(state["compact_valid"] == 1,
+    check(state["compact_valid"] == 1 and state["eq_validated"] == 1,
           f"raw compact view was corrupted by budget failure: {state}")
     check(state["ann_negative"] == 1,
           f"allocation-free negative memo missing: {state}")
@@ -1365,13 +2160,14 @@ def test_radius_units_low_scale_boundary(runner, base):
     """A Euclidean radius must retain a later cluster's true winner.
 
     Sixty-three directionally separated filler clusters contribute exactly
-    256 distinct shortlist distances near 1.55; all remaining filler points
+    256 distinct near-point distances around 1.55; all remaining filler points
     are beyond 1.95, so the approximate rejection guard has a real gap rather
     than a tie cloud.  The final cluster is a radius-0.5 ring centered two
-    units from the query.  Its 1.5 winner must be probed: using radius squared
-    would form the false lower bound 2-0.25=1.75 and prune it above the ~1.553
-    cutoff.  This is an end-to-end ANN pruning regression, not standalone
-    Python geometry.
+    units from the query.  The built IVF radius is asserted directly below:
+    squared-radius storage would report about 0.25 instead of the required
+    Euclidean ~0.5.  The bounded 12/16-probe cap may not reach the last ring
+    cluster, so this fixture does not claim exact recall; it verifies the
+    stored radius unit and ANN output truth for whatever capped subset runs.
     """
     rng = random.Random(515151)
     dim = 16
@@ -1560,12 +2356,20 @@ TESTS = [
     test_ivf_subset_and_quality_counters,
     test_clustered_positive_proactive_cap,
     test_full_coverage_equality_bucket_locality,
+    test_multiple_l2_outputs_distance_reuse,
+    test_flat_eq_cutoff_ties_and_shortlist_shapes,
+    test_bounded_ann_heap_stack_vector_routes,
     test_flat_underfull_complete,
     test_clustered_truncated_underfull_fallback,
     test_clustered_large_eq_reuses_postings,
     test_selective_eq_avoids_ivf_build,
     test_flat_lifecycle_and_reuse,
+    test_equality_validated_publication_lifecycle,
+    test_compact_extension_rejection_preserves_or_clears_view,
+    test_limit64_replace_worst_counter,
+    test_bound_predicates_selected_condition_only,
     test_exact_simd_screen_counters,
+    test_exact_prepared_query_stack_heap_fallback,
     test_recall_uniform_and_clustered,
     test_ties_signed_pk_duplicates_large_limit,
     test_lifecycle_extension_and_reopen,

@@ -1,9 +1,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iostream>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
 #include <vector>
 
 #include "db.h"
@@ -17,22 +17,22 @@ using namespace mvdb;
 void append_out_value(std::string &out, const OutValue &value) {
     switch (value.kind) {
         case OutValue::Kind::Integer:
-            out += format_int(value.integer);
+            append_int(out, value.integer);
             break;
         case OutValue::Kind::String:
             append_json_string(out, value.text);
             break;
         case OutValue::Kind::Float:
-            out += format_float(value.number);
+            append_float(out, value.number);
             break;
         case OutValue::Kind::Double:
-            out += format_double(value.real);
+            append_double(out, value.real);
             break;
         case OutValue::Kind::Vector:
             out.push_back('[');
             for (size_t i = 0; i < value.vector.size(); ++i) {
                 if (i != 0) out.push_back(',');
-                out += format_float(value.vector[i]);
+                append_float(out, value.vector[i]);
             }
             out.push_back(']');
             break;
@@ -46,25 +46,30 @@ void send_line(const std::string &line) {
     if (std::fflush(stdout) != 0) std::exit(1);
 }
 
-void send_error(const std::string &id_raw, const std::string &code,
-                const std::string &message) {
-    std::string out = "{\"id\":";
-    out += id_raw.empty() ? "null" : id_raw;
+void append_error(std::string &out, std::string_view id_raw,
+                  std::string_view code, std::string_view message) {
+    const std::string_view id =
+        id_raw.empty() ? std::string_view("null") : id_raw;
+    out += "{\"id\":";
+    out.append(id.data(), id.size());
     out += ",\"ok\":false,\"error\":{\"code\":";
-    append_json_string(out, code.empty() ? "internal_error" : code);
+    append_json_string(out,
+                       code.empty() ? std::string_view("internal_error") : code);
     out += ",\"message\":";
     append_json_string(out, message);
     out += "}}\n";
-    send_line(out);
 }
 
-void send_success(const std::string &id_raw, const ExecResult &result) {
-    std::string out = "{\"id\":";
-    out += id_raw.empty() ? "null" : id_raw;
+void append_success(std::string &out, std::string_view id_raw,
+                    const ExecResult &result) {
+    const std::string_view id =
+        id_raw.empty() ? std::string_view("null") : id_raw;
+    out += "{\"id\":";
+    out.append(id.data(), id.size());
     out += ",\"ok\":true";
     if (result.has_affected) {
         out += ",\"affected_rows\":";
-        out += format_int(result.affected);
+        append_int(out, result.affected);
     }
     if (result.has_columns) {
         out += ",\"columns\":[";
@@ -86,8 +91,16 @@ void send_success(const std::string &id_raw, const ExecResult &result) {
         out += ']';
     }
     out += "}\n";
-    send_line(out);
 }
+
+struct LineBufferGuard {
+    explicit LineBufferGuard(char *&buffer) : buffer_(buffer) {}
+    ~LineBufferGuard() {
+        std::free(buffer_);
+        buffer_ = nullptr;
+    }
+    char *&buffer_;
+};
 
 void print_usage(const char *program) {
     std::fprintf(stderr,
@@ -133,44 +146,85 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    send_line("{\"type\":\"ready\"}\n");
+    std::string out_buf;
+    out_buf.reserve(4096);
+    out_buf.assign("{\"type\":\"ready\"}\n");
+    send_line(out_buf);
+    out_buf.clear();
 
-    std::string line;
-    while (std::getline(std::cin, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() > 64U * 1024U * 1024U) {
-            send_error("null", "invalid_request", "request line is too large");
+    char *line_buffer = nullptr;
+    size_t line_capacity = 0;
+    LineBufferGuard line_guard(line_buffer);
+    JsonRequest request;
+    std::string parse_error;
+    ssize_t got = 0;
+    while ((got = ::getline(&line_buffer, &line_capacity, stdin)) != -1) {
+        size_t line_length = static_cast<size_t>(got);
+        if (line_length > 0 && line_buffer[line_length - 1] == '\n') {
+            --line_length;
+        }
+        if (line_length > 0 && line_buffer[line_length - 1] == '\r') {
+            --line_length;
+        }
+        if (line_length > 64U * 1024U * 1024U) {
+            out_buf.clear();
+            append_error(out_buf, "null", "invalid_request",
+                         "request line is too large");
+            send_line(out_buf);
             continue;
         }
-        JsonRequest request;
-        std::string parse_error;
+        std::string_view line(line_buffer, line_length);
         if (!parse_json_request(line, request, parse_error)) {
-            send_error("null", "invalid_request", parse_error);
+            out_buf.clear();
+            append_error(out_buf, "null", "invalid_request", parse_error);
+            send_line(out_buf);
             continue;
         }
-        std::string id_raw = request.has_id ? request.id_raw : "null";
+        std::string_view id_raw = request.has_id
+                                      ? std::string_view(request.id_raw)
+                                      : std::string_view("null");
         try {
             if (request.op == "shutdown") {
                 database.close();
-                send_line("{\"id\":" + id_raw + ",\"ok\":true}\n");
+                out_buf.clear();
+                const std::string_view id =
+                    id_raw.empty() ? std::string_view("null") : id_raw;
+                out_buf += "{\"id\":";
+                out_buf.append(id.data(), id.size());
+                out_buf += ",\"ok\":true}\n";
+                send_line(out_buf);
                 return 0;
             }
             if (request.op != "execute") {
-                send_error(id_raw, "unsupported_op", "unsupported operation");
+                out_buf.clear();
+                append_error(out_buf, id_raw, "unsupported_op",
+                             "unsupported operation");
+                send_line(out_buf);
                 continue;
             }
             if (!request.has_sql) {
-                send_error(id_raw, "invalid_request", "missing sql field");
+                out_buf.clear();
+                append_error(out_buf, id_raw, "invalid_request",
+                             "missing sql field");
+                send_line(out_buf);
                 continue;
             }
-            std::string mode = request.has_mode ? request.search_mode : "exact";
+            static const std::string exact_mode = "exact";
+            const std::string &mode =
+                request.has_mode ? request.search_mode : exact_mode;
             ExecResult result = database.execute(request.sql, mode);
-            send_success(id_raw, result);
+            out_buf.clear();
+            append_success(out_buf, id_raw, result);
+            send_line(out_buf);
         } catch (const DbError &error) {
-            send_error(id_raw, error.code, error.what());
+            out_buf.clear();
+            append_error(out_buf, id_raw, error.code, error.what());
+            send_line(out_buf);
         } catch (const std::exception &error) {
             std::fprintf(stderr, "internal error: %s\n", error.what());
-            send_error(id_raw, "internal_error", error.what());
+            out_buf.clear();
+            append_error(out_buf, id_raw, "internal_error", error.what());
+            send_line(out_buf);
         }
     }
 

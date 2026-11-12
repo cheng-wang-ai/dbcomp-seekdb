@@ -18,7 +18,56 @@ public:
             error = "request must be a JSON object";
             return false;
         }
-        std::set<std::string> seen_keys;
+        uint8_t known_mask = 0;
+        std::vector<std::string> unknown_keys;
+        std::set<std::string> unknown_set;
+        bool unknown_set_active = false;
+        auto mark_key = [&](const std::string &key) -> bool {
+            uint8_t bit = 0;
+            if (key == "id") {
+                bit = 1;
+            } else if (key == "op") {
+                bit = 2;
+            } else if (key == "sql") {
+                bit = 4;
+            } else if (key == "search_mode") {
+                bit = 8;
+            }
+            if (bit != 0) {
+                if ((known_mask & bit) != 0) {
+                    error = "duplicate JSON key";
+                    return false;
+                }
+                known_mask = static_cast<uint8_t>(known_mask | bit);
+                return true;
+            }
+            if (!unknown_set_active) {
+                for (const std::string &seen : unknown_keys) {
+                    if (seen == key) {
+                        error = "duplicate JSON key";
+                        return false;
+                    }
+                }
+                if (unknown_keys.size() >= 16) {
+                    unknown_set.insert(unknown_keys.begin(),
+                                       unknown_keys.end());
+                    unknown_keys.clear();
+                    unknown_set_active = true;
+                    if (!unknown_set.insert(key).second) {
+                        error = "duplicate JSON key";
+                        return false;
+                    }
+                    return true;
+                }
+                unknown_keys.push_back(key);
+                return true;
+            }
+            if (!unknown_set.insert(key).second) {
+                error = "duplicate JSON key";
+                return false;
+            }
+            return true;
+        };
         skip_ws();
         if (peek() == '}') {
             ++pos_;
@@ -29,10 +78,7 @@ public:
             skip_ws();
             std::string key;
             if (!parse_string(key, error)) return false;
-            if (!seen_keys.insert(key).second) {
-                error = "duplicate JSON key";
-                return false;
-            }
+            if (!mark_key(key)) return false;
             skip_ws();
             if (!consume(':')) {
                 error = "expected ':' after JSON key";
@@ -164,16 +210,25 @@ private:
         }
         out.clear();
         while (pos_ < input_.size()) {
-            unsigned char c = static_cast<unsigned char>(input_[pos_++]);
+            const size_t start = pos_;
+            while (pos_ < input_.size()) {
+                const unsigned char safe =
+                    static_cast<unsigned char>(input_[pos_]);
+                if (safe < 0x20 || safe == '"' || safe == '\\') break;
+                ++pos_;
+            }
+            if (pos_ > start) {
+                out.append(input_.data() + start, pos_ - start);
+            }
+            if (pos_ >= input_.size()) break;
+            const unsigned char c =
+                static_cast<unsigned char>(input_[pos_++]);
             if (c == '"') return true;
             if (c < 0x20) {
                 error = "unescaped control character in JSON string";
                 return false;
             }
-            if (c != '\\') {
-                out.push_back(static_cast<char>(c));
-                continue;
-            }
+            // c == '\\'
             if (pos_ >= input_.size()) {
                 error = "truncated JSON escape";
                 return false;
@@ -350,7 +405,15 @@ private:
 
 bool parse_json_request(std::string_view line, JsonRequest &request,
                         std::string &error) {
-    request = JsonRequest();
+    request.has_id = false;
+    request.id_raw.clear();
+    request.has_op = false;
+    request.op.clear();
+    request.has_sql = false;
+    request.sql.clear();
+    request.has_mode = false;
+    request.search_mode.clear();
+    error.clear();
     JsonParser parser(line);
     return parser.parse_request(request, error);
 }

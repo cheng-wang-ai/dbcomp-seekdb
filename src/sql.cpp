@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mvdb {
@@ -15,7 +16,7 @@ enum class TokKind { Identifier, QuotedIdentifier, String, Number, Symbol, End }
 
 struct Token {
     TokKind kind = TokKind::End;
-    std::string text;
+    SqlText text;
     size_t position = 0;
 };
 
@@ -33,100 +34,98 @@ bool ident_continue(unsigned char c) {
     return ident_start(c) || (c >= '0' && c <= '9');
 }
 
+// Incremental lexer.  There is deliberately no token vector: the parser owns a
+// fixed two-slot lookahead ring and pulls one token at a time.  Text that needs
+// no escape decoding is a string_view into the caller's immutable SQL buffer;
+// only folded text is copied into an owned string.
 class Lexer {
 public:
-    explicit Lexer(const std::string &input) : input_(input) {}
-
-    std::vector<Token> run() {
-        std::vector<Token> tokens;
+    explicit Lexer(std::string_view input) : input_(input) {
         if (input_.size() >= 3 &&
             static_cast<unsigned char>(input_[0]) == 0xEF &&
             static_cast<unsigned char>(input_[1]) == 0xBB &&
             static_cast<unsigned char>(input_[2]) == 0xBF) {
             pos_ = 3;
         }
-        while (true) {
-            skip_space_and_comments();
-            if (pos_ >= input_.size()) {
-                tokens.push_back(Token{TokKind::End, "", pos_});
-                break;
-            }
-            size_t start = pos_;
-            unsigned char c = static_cast<unsigned char>(input_[pos_]);
-            if (ident_start(c)) {
-                ++pos_;
-                while (pos_ < input_.size() &&
-                       ident_continue(static_cast<unsigned char>(input_[pos_]))) {
-                    ++pos_;
-                }
-                tokens.push_back(
-                    Token{TokKind::Identifier, input_.substr(start, pos_ - start),
-                          start});
-                continue;
-            }
-            if (c >= '0' && c <= '9') {
-                ++pos_;
-                while (pos_ < input_.size() && input_[pos_] >= '0' &&
-                       input_[pos_] <= '9') {
-                    ++pos_;
-                }
-                tokens.push_back(Token{TokKind::Number,
-                                       input_.substr(start, pos_ - start), start});
-                continue;
-            }
-            if (c == '\'') {
-                tokens.push_back(
-                    Token{TokKind::String, parse_quoted('\'', "string"), start});
-                continue;
-            }
-            if (c == '"') {
-                tokens.push_back(
-                    Token{TokKind::String, parse_quoted('"', "string"), start});
-                continue;
-            }
-            if (c == '`') {
-                tokens.push_back(Token{TokKind::QuotedIdentifier,
-                                       parse_quoted('`', "identifier"), start});
-                continue;
-            }
-            if (c == '=' || c == '(' || c == ')' || c == ',' || c == ';' ||
-                c == '*' || c == '.' || c == '+' || c == '-') {
-                ++pos_;
-                tokens.push_back(
-                    Token{TokKind::Symbol, std::string(1, static_cast<char>(c)),
-                          start});
-                continue;
-            }
-            if (c == '<' || c == '>' || c == '!') {
-                std::string symbol(1, static_cast<char>(c));
-                if (pos_ + 1 < input_.size()) {
-                    char next = input_[pos_ + 1];
-                    if ((c == '<' && (next == '=' || next == '>')) ||
-                        (c == '>' && next == '=') ||
-                        (c == '!' && next == '=')) {
-                        symbol.push_back(next);
-                        pos_ += 2;
-                        tokens.push_back(Token{TokKind::Symbol, symbol, start});
-                        continue;
-                    }
-                }
-                if (c == '!') {
-                    fail("syntax_error", "unexpected '!' in SQL");
-                }
-                ++pos_;
-                tokens.push_back(Token{TokKind::Symbol, symbol, start});
-                continue;
-            }
-            fail("syntax_error",
-                 std::string("unexpected character in SQL: '") +
-                     static_cast<char>(c) + "'");
-        }
-        return tokens;
     }
 
+    Token next() {
+        skip_space_and_comments();
+        if (pos_ >= input_.size()) {
+            return Token{TokKind::End, SqlText(), pos_};
+        }
+        const size_t start = pos_;
+        const unsigned char c = static_cast<unsigned char>(input_[pos_]);
+        if (ident_start(c)) {
+            ++pos_;
+            while (pos_ < input_.size() &&
+                   ident_continue(static_cast<unsigned char>(input_[pos_]))) {
+                ++pos_;
+            }
+            return borrowed(TokKind::Identifier, start, pos_);
+        }
+        if (c >= '0' && c <= '9') {
+            ++pos_;
+            while (pos_ < input_.size() && input_[pos_] >= '0' &&
+                   input_[pos_] <= '9') {
+                ++pos_;
+            }
+            return borrowed(TokKind::Number, start, pos_);
+        }
+        if (c == '\'') {
+            return Token{TokKind::String, parse_quoted('\'', "string"), start};
+        }
+        if (c == '"') {
+            return Token{TokKind::String, parse_quoted('"', "string"), start};
+        }
+        if (c == '`') {
+            return Token{TokKind::QuotedIdentifier,
+                         parse_quoted('`', "identifier"), start};
+        }
+        if (c == '=' || c == '(' || c == ')' || c == ',' || c == ';' ||
+            c == '*' || c == '.' || c == '+' || c == '-') {
+            ++pos_;
+            return borrowed(TokKind::Symbol, start, pos_);
+        }
+        if (c == '<' || c == '>' || c == '!') {
+            if (pos_ + 1 < input_.size()) {
+                const char next = input_[pos_ + 1];
+                if ((c == '<' && (next == '=' || next == '>')) ||
+                    (c == '>' && next == '=') ||
+                    (c == '!' && next == '=')) {
+                    pos_ += 2;
+                    return borrowed(TokKind::Symbol, start, pos_);
+                }
+            }
+            if (c == '!') {
+                lex_fail("syntax_error", "unexpected '!' in SQL");
+            }
+            ++pos_;
+            return borrowed(TokKind::Symbol, start, pos_);
+        }
+        lex_fail("syntax_error",
+                 std::string("unexpected character in SQL: '") +
+                     static_cast<char>(c) + "'");
+    }
+
+    // True once this lexer has reported a lexical error.  The parser uses
+    // this to avoid draining/overwriting an error that already came from the
+    // lexer.
+    bool failed() const { return failed_; }
+
 private:
-    const std::string &input_;
+    std::string_view input_;
     size_t pos_ = 0;
+    bool failed_ = false;
+
+    Token borrowed(TokKind kind, size_t start, size_t end) const {
+        return Token{kind, SqlText(input_.substr(start, end - start)), start};
+    }
+
+    [[noreturn]] void lex_fail(const char *code, const std::string &message) {
+        failed_ = true;
+        fail(code, message);
+    }
 
     void skip_space_and_comments() {
         while (pos_ < input_.size()) {
@@ -156,56 +155,97 @@ private:
                     }
                     ++pos_;
                 }
-                if (!found) fail("syntax_error", "unterminated SQL comment");
+                if (!found) lex_fail("syntax_error", "unterminated SQL comment");
                 continue;
             }
             break;
         }
     }
 
-    std::string parse_quoted(char quote, const char *what) {
+    SqlText parse_quoted(char quote, const char *what) {
+        const bool escapes = quote != '`';
         ++pos_;  // opening quote
-        std::string out;
-        while (pos_ < input_.size()) {
-            char c = input_[pos_++];
-            if (c == quote) {
-                if (pos_ < input_.size() && input_[pos_] == quote) {
-                    out.push_back(quote);
-                    ++pos_;
-                    continue;
-                }
-                return out;
+        const size_t content_start = pos_;
+        std::string owned;
+        bool owning = false;
+        while (true) {
+            const size_t segment_start = pos_;
+            while (pos_ < input_.size() && input_[pos_] != quote &&
+                   !(escapes && input_[pos_] == '\\')) {
+                ++pos_;
             }
-            if (c == '\\' && quote != '`') {
+            if (!owning) {
                 if (pos_ >= input_.size()) {
-                    fail("syntax_error", "truncated escape in SQL string");
+                    lex_fail("syntax_error", std::string("unterminated ") + what);
                 }
-                char esc = input_[pos_++];
-                switch (esc) {
-                    case '0': out.push_back('\0'); break;
-                    case 'n': out.push_back('\n'); break;
-                    case 'r': out.push_back('\r'); break;
-                    case 't': out.push_back('\t'); break;
-                    case 'b': out.push_back('\b'); break;
-                    case 'f': out.push_back('\f'); break;
-                    case '\\': out.push_back('\\'); break;
-                    case '\'': out.push_back('\''); break;
-                    case '"': out.push_back('"'); break;
-                    case '%': out.push_back('%'); break;
-                    case '_': out.push_back('_'); break;
-                    default: out.push_back(esc); break;
+                if (input_[pos_] == quote) {
+                    const size_t close = pos_;
+                    ++pos_;
+                    if (pos_ < input_.size() && input_[pos_] == quote) {
+                        // First fold: copy the prefix exactly once, then
+                        // continue in the owning branch.
+                        owned.assign(input_.data() + content_start,
+                                     close - content_start);
+                        owned.push_back(quote);
+                        owning = true;
+                        ++pos_;
+                        continue;
+                    }
+                    return SqlText(input_.substr(content_start,
+                                                 close - content_start));
                 }
-                continue;
+                // A backslash (non-backtick only) starts the first escape.
+                owned.assign(input_.data() + content_start,
+                             pos_ - content_start);
+                owning = true;
+            } else {
+                // Plain segments after the first fold still belong to the
+                // decoded value; append the one just scanned.
+                if (pos_ > segment_start) {
+                    owned.append(input_.data() + segment_start,
+                                 pos_ - segment_start);
+                }
+                if (pos_ >= input_.size()) {
+                    lex_fail("syntax_error", std::string("unterminated ") + what);
+                }
+                if (input_[pos_] == quote) {
+                    ++pos_;
+                    if (pos_ < input_.size() && input_[pos_] == quote) {
+                        owned.push_back(quote);
+                        ++pos_;
+                        continue;
+                    }
+                    return SqlText(std::move(owned));
+                }
+                // Otherwise this is a backslash escape (the scan above only
+                // stops for a backslash when escapes are enabled).
             }
-            out.push_back(c);
+            ++pos_;  // backslash
+            if (pos_ >= input_.size()) {
+                lex_fail("syntax_error", "truncated escape in SQL string");
+            }
+            const char esc = input_[pos_++];
+            switch (esc) {
+                case '0': owned.push_back('\0'); break;
+                case 'n': owned.push_back('\n'); break;
+                case 'r': owned.push_back('\r'); break;
+                case 't': owned.push_back('\t'); break;
+                case 'b': owned.push_back('\b'); break;
+                case 'f': owned.push_back('\f'); break;
+                case '\\': owned.push_back('\\'); break;
+                case '\'': owned.push_back('\''); break;
+                case '"': owned.push_back('"'); break;
+                case '%': owned.push_back('%'); break;
+                case '_': owned.push_back('_'); break;
+                default: owned.push_back(esc); break;
+            }
         }
-        fail("syntax_error", std::string("unterminated ") + what);
     }
 };
 
 class Parser {
 public:
-    explicit Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
+    explicit Parser(Lexer &lexer) : lexer_(lexer) {}
 
     Statement parse() {
         if (peek().kind == TokKind::End) {
@@ -231,29 +271,60 @@ public:
     }
 
 private:
-    std::vector<Token> tokens_;
-    size_t pos_ = 0;
+    Lexer &lexer_;
 
-    const Token &peek(size_t ahead = 0) const {
-        size_t index = pos_ + ahead;
-        if (index >= tokens_.size()) return tokens_.back();
-        return tokens_[index];
+    // Exactly two slots: current token plus one-token lookahead.  Nothing
+    // retains a reference to a slot across an advance/refill; take() returns a
+    // stable move-owned Token and the End token is never moved or overwritten.
+    Token ring_[2];
+    size_t head_ = 0;
+    size_t count_ = 0;
+    bool end_loaded_ = false;
+    size_t end_slot_ = 0;
+
+    void ensure(size_t wanted) {
+        while (count_ < wanted) {
+            if (end_loaded_) return;
+            const size_t slot = (head_ + count_) % 2;
+            ring_[slot] = lexer_.next();
+            ++count_;
+            if (ring_[slot].kind == TokKind::End) {
+                end_loaded_ = true;
+                end_slot_ = slot;
+            }
+        }
+    }
+
+    const Token &peek(size_t ahead = 0) {
+        ensure(ahead + 1);
+        if (ahead < count_) return ring_[(head_ + ahead) % 2];
+        // Only reachable after End has been loaded; a two-slot ring cannot
+        // provide a token beyond the stable End sentinel.
+        return ring_[end_slot_];
     }
 
     Token take() {
-        Token token = peek();
-        if (token.kind != TokKind::End && pos_ < tokens_.size()) ++pos_;
-        return token;
+        const Token &token = peek();
+        if (token.kind == TokKind::End) {
+            // Preserve an immutable End sentinel for repeated peek/error use;
+            // never move it and never advance past it.
+            return Token{TokKind::End, SqlText(), token.position};
+        }
+        Token result = std::move(ring_[head_]);
+        head_ = (head_ + 1) % 2;
+        --count_;
+        return result;
     }
 
-    bool peek_kw(std::string_view keyword, size_t ahead = 0) const {
+    bool peek_kw(std::string_view keyword, size_t ahead = 0) {
         const Token &token = peek(ahead);
-        return token.kind == TokKind::Identifier && iequals(token.text, keyword);
+        return token.kind == TokKind::Identifier &&
+               iequals(token.text.view(), keyword);
     }
 
     bool accept_kw(std::string_view keyword) {
         if (!peek_kw(keyword)) return false;
-        ++pos_;
+        take();  // one common advancement operation
         return true;
     }
 
@@ -263,14 +334,14 @@ private:
         }
     }
 
-    bool peek_symbol(std::string_view symbol, size_t ahead = 0) const {
+    bool peek_symbol(std::string_view symbol, size_t ahead = 0) {
         const Token &token = peek(ahead);
-        return token.kind == TokKind::Symbol && token.text == symbol;
+        return token.kind == TokKind::Symbol && token.text.view() == symbol;
     }
 
     bool accept_symbol(std::string_view symbol) {
         if (!peek_symbol(symbol)) return false;
-        ++pos_;
+        take();  // one common advancement operation
         return true;
     }
 
@@ -280,7 +351,7 @@ private:
         }
     }
 
-    bool at_end() const { return peek().kind == TokKind::End; }
+    bool at_end() { return peek().kind == TokKind::End; }
 
     void finish() {
         accept_symbol(";");
@@ -298,7 +369,7 @@ private:
             token.kind != TokKind::QuotedIdentifier) {
             fail("syntax_error", std::string("expected ") + what);
         }
-        return token.text;
+        return token.text.into_string();
     }
 
     std::string parse_column_name() {
@@ -316,11 +387,12 @@ private:
         if (token.kind != TokKind::Number) {
             fail("syntax_error", std::string("expected integer for ") + what);
         }
+        const std::string_view text = token.text.view();
         uint64_t value = 0;
-        auto result = std::from_chars(token.text.data(),
-                                      token.text.data() + token.text.size(), value);
+        auto result = std::from_chars(text.data(), text.data() + text.size(),
+                                      value);
         if (result.ec != std::errc() ||
-            result.ptr != token.text.data() + token.text.size()) {
+            result.ptr != text.data() + text.size()) {
             fail("invalid_value", std::string("invalid integer for ") + what);
         }
         return value;
@@ -330,12 +402,13 @@ private:
         if (peek().kind == TokKind::String) {
             Literal lit;
             lit.kind = Literal::Kind::String;
-            lit.text = take().text;
+            Token token = take();
+            lit.text = std::move(token.text);
             return lit;
         }
         bool negative = false;
         if (peek_symbol("+") || peek_symbol("-")) {
-            negative = take().text == "-";
+            negative = take().text.view() == "-";
         }
         if (peek().kind != TokKind::Number) {
             if (peek_kw("NULL")) {
@@ -343,16 +416,36 @@ private:
             }
             fail("syntax_error", "expected SQL literal");
         }
-        std::string digits = take().text;
-        std::string text = negative ? "-" + digits : digits;
-        int64_t value = 0;
-        auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+        Token token = take();
+        const std::string_view digits = token.text.view();
+        uint64_t magnitude = 0;
+        auto result = std::from_chars(digits.data(),
+                                      digits.data() + digits.size(), magnitude);
         if (result.ec == std::errc::result_out_of_range) {
             fail("bigint_out_of_range", "BIGINT literal out of 64-bit range");
         }
         if (result.ec != std::errc() ||
-            result.ptr != text.data() + text.size()) {
+            result.ptr != digits.data() + digits.size()) {
             fail("invalid_value", "invalid BIGINT literal");
+        }
+        const uint64_t min_magnitude =
+            static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1u;
+        int64_t value = 0;
+        if (negative) {
+            if (magnitude > min_magnitude) {
+                fail("bigint_out_of_range", "BIGINT literal out of 64-bit range");
+            }
+            if (magnitude == min_magnitude) {
+                value = std::numeric_limits<int64_t>::min();
+            } else {
+                value = -static_cast<int64_t>(magnitude);
+            }
+        } else {
+            if (magnitude >
+                static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+                fail("bigint_out_of_range", "BIGINT literal out of 64-bit range");
+            }
+            value = static_cast<int64_t>(magnitude);
         }
         Literal lit;
         lit.kind = Literal::Kind::Integer;
@@ -378,12 +471,15 @@ private:
             return true;
         }
         if (peek().kind == TokKind::QuotedIdentifier) {
-            item.alias = take().text;
+            Token token = take();
+            item.alias = std::move(token.text).into_string();
             item.has_alias = true;
             return true;
         }
-        if (peek().kind == TokKind::Identifier && !clause_keyword(peek().text)) {
-            item.alias = take().text;
+        if (peek().kind == TokKind::Identifier &&
+            !clause_keyword(peek().text.view())) {
+            Token token = take();
+            item.alias = std::move(token.text).into_string();
             item.has_alias = true;
             return true;
         }
@@ -411,7 +507,7 @@ private:
         while (true) {
             if (peek_symbol(")")) {
                 if (!saw_item) fail("syntax_error", "empty table definition");
-                ++pos_;
+                take();
                 break;
             }
             if (peek_kw("PRIMARY") && peek_kw("KEY", 1)) {
@@ -435,7 +531,7 @@ private:
                 if (type.kind != TokKind::Identifier) {
                     fail("syntax_error", "expected column type");
                 }
-                std::string type_name = lower_ascii(type.text);
+                std::string type_name = lower_ascii(type.text.view());
                 if (type_name == "bigint") {
                     column.type = SqlType::BigInt;
                 } else if (type_name == "varchar") {
@@ -458,7 +554,9 @@ private:
                     }
                     column.parameter = static_cast<uint32_t>(dim);
                 } else {
-                    fail("unsupported_type", "unsupported column type: " + type.text);
+                    fail("unsupported_type",
+                         "unsupported column type: " +
+                             std::string(type.text.view()));
                 }
                 if (accept_kw("PRIMARY")) {
                     expect_kw("KEY");
@@ -546,9 +644,6 @@ private:
             SelectItem item;
             if (accept_symbol("*")) {
                 item.kind = SelectItem::Kind::Star;
-            } else if (peek().kind == TokKind::Identifier &&
-                       peek_symbol(".", 1) && peek_symbol("*", 2)) {
-                fail("unsupported_sql", "qualified '*' is not supported");
             } else {
                 Token name = take();
                 if (name.kind != TokKind::Identifier &&
@@ -556,16 +651,18 @@ private:
                     fail("unsupported_sql", "unsupported SELECT expression");
                 }
                 if (accept_symbol("(")) {
-                    if (!iequals(name.text, "L2_DISTANCE")) {
+                    if (!iequals(name.text.view(), "L2_DISTANCE")) {
                         fail("unsupported_sql",
-                             "unsupported function in SELECT: " + name.text);
+                             "unsupported function in SELECT: " +
+                                 std::string(name.text.view()));
                     }
                     item.kind = SelectItem::Kind::Distance;
                     auto parse_arg = [&](bool &is_column, std::string &column,
-                                         std::string &literal) {
+                                         SqlText &literal) {
                         if (peek().kind == TokKind::String) {
                             is_column = false;
-                            literal = take().text;
+                            Token token = take();
+                            literal = std::move(token.text);
                         } else {
                             is_column = true;
                             column = parse_column_name();
@@ -575,8 +672,8 @@ private:
                     bool second_col = false;
                     std::string first_col_name;
                     std::string second_col_name;
-                    std::string first_lit;
-                    std::string second_lit;
+                    SqlText first_lit;
+                    SqlText second_lit;
                     parse_arg(first_col, first_col_name, first_lit);
                     expect_symbol(",");
                     parse_arg(second_col, second_col_name, second_lit);
@@ -586,19 +683,27 @@ private:
                              "L2_DISTANCE requires one column and one vector literal");
                     }
                     if (first_col) {
-                        item.name = first_col_name;
-                        item.vector_text = second_lit;
+                        item.name = std::move(first_col_name);
+                        item.vector_text = std::move(second_lit);
                     } else {
-                        item.name = second_col_name;
-                        item.vector_text = first_lit;
+                        item.name = std::move(second_col_name);
+                        item.vector_text = std::move(first_lit);
                     }
                 } else {
                     item.kind = SelectItem::Kind::Column;
-                    item.name = name.text;
                     if (peek_symbol(".")) {
+                        // Only an unquoted identifier has the historical
+                        // distinct qualified-star error.  A quoted qualifier
+                        // keeps the qualified-column error below.
+                        if (name.kind == TokKind::Identifier &&
+                            peek_symbol("*", 1)) {
+                            fail("unsupported_sql",
+                                 "qualified '*' is not supported");
+                        }
                         fail("unsupported_sql",
                              "qualified column names are not supported");
                     }
+                    item.name = std::move(name.text).into_string();
                 }
             }
             parse_alias(item);
@@ -672,17 +777,17 @@ private:
         if (op.kind != TokKind::Symbol) {
             fail("syntax_error", "expected comparison operator");
         }
-        if (op.text == "=") {
+        if (op.text.view() == "=") {
             leaf.op = CompareOp::Eq;
-        } else if (op.text == "<") {
+        } else if (op.text.view() == "<") {
             leaf.op = CompareOp::Lt;
-        } else if (op.text == "<=") {
+        } else if (op.text.view() == "<=") {
             leaf.op = CompareOp::Le;
-        } else if (op.text == ">") {
+        } else if (op.text.view() == ">") {
             leaf.op = CompareOp::Gt;
-        } else if (op.text == ">=") {
+        } else if (op.text.view() == ">=") {
             leaf.op = CompareOp::Ge;
-        } else if (op.text == "!=" || op.text == "<>") {
+        } else if (op.text.view() == "!=" || op.text.view() == "<>") {
             leaf.op = CompareOp::Ne;
         } else {
             fail("unsupported_sql", "unsupported comparison operator");
@@ -782,8 +887,21 @@ private:
 
 Statement parse_sql(const std::string &sql) {
     Lexer lexer(sql);
-    Parser parser(lexer.run());
-    return parser.parse();
+    Parser parser(lexer);
+    try {
+        return parser.parse();
+    } catch (const DbError &) {
+        // A failure already reported by the lexer is the first lexical error;
+        // never drain past it or let a later error replace it.
+        if (lexer.failed()) throw;
+        // The old eager lexer validated the whole input before the parser saw
+        // it.  Reproduce that precedence without materializing a token vector:
+        // drain the remaining stream and let any lexical error supersede the
+        // parser error.  If the drain is clean, rethrow the original error.
+        while (lexer.next().kind != TokKind::End) {
+        }
+        throw;
+    }
 }
 
 }  // namespace mvdb

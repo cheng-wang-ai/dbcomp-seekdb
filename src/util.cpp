@@ -84,6 +84,34 @@ bool is_nonfinite_vector_token(std::string_view token) {
 
 enum class CompatibleDoubleResult { Ok, Invalid, OutOfRange };
 
+// The process starts in the C locale and never calls setlocale(); cache the
+// first-call dot-decimal observation rather than consulting localeconv() for
+// every vector component.
+bool dot_decimal_environment() {
+    static const bool dot_decimal = []() {
+        const std::lconv *locale = std::localeconv();
+        return locale == nullptr || locale->decimal_point == nullptr ||
+               std::string_view(locale->decimal_point) == ".";
+    }();
+    return dot_decimal;
+}
+
+// Only a validated, unsigned, no-exponent mantissa made exclusively of '0'
+// and '.' with at least one '0' may take this path.  It preserves the exact
+// +0.0 bits and leaves signed zero, exponent zero, and nonzero underflow on
+// the historical strtod lane.
+bool positive_literal_zero(std::string_view token) {
+    bool saw_zero = false;
+    for (char c : token) {
+        if (c == '0') {
+            saw_zero = true;
+        } else if (c != '.') {
+            return false;
+        }
+    }
+    return saw_zero;
+}
+
 // The v5 grammar converts a decimal token to double first and only then to
 // float32.  The fast path also targets a double (never strtof), and it is used
 // only for finite normal doubles without a plus sign.  Zero, subnormal and
@@ -91,10 +119,11 @@ enum class CompatibleDoubleResult { Ok, Invalid, OutOfRange };
 // rejection and signed-zero behavior are preserved exactly.
 CompatibleDoubleResult parse_compatible_double(std::string_view token,
                                                double &value) {
-    const std::lconv *locale = std::localeconv();
-    const bool dot_decimal =
-        locale == nullptr || locale->decimal_point == nullptr ||
-        std::string_view(locale->decimal_point) == ".";
+    const bool dot_decimal = dot_decimal_environment();
+    if (dot_decimal && positive_literal_zero(token)) {
+        value = 0.0;
+        return CompatibleDoubleResult::Ok;
+    }
     if (dot_decimal && !token.empty() &&
         (token[0] == '-' || (token[0] >= '0' && token[0] <= '9')) &&
         token.find('+') == std::string_view::npos) {
@@ -392,39 +421,57 @@ std::string read_bytes(const std::string &in, size_t &pos, size_t length) {
     return out;
 }
 
-std::string format_int(int64_t value) {
+void append_int(std::string &out, int64_t value) {
     char buffer[32];
     auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
     if (result.ec != std::errc()) {
         fail("serialization_error", "cannot format integer");
     }
-    return std::string(buffer, result.ptr);
+    out.append(buffer, static_cast<size_t>(result.ptr - buffer));
+}
+
+void append_double(std::string &out, double value) {
+    if (!std::isfinite(value)) {
+        fail("serialization_error", "cannot encode non-finite number");
+    }
+    char buffer[64];
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
+                                std::chars_format::general);
+    if (result.ec != std::errc()) {
+        fail("serialization_error", "cannot format floating point number");
+    }
+    out.append(buffer, static_cast<size_t>(result.ptr - buffer));
+}
+
+void append_float(std::string &out, float value) {
+    if (!std::isfinite(value)) {
+        fail("serialization_error", "cannot encode non-finite number");
+    }
+    char buffer[64];
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
+                                std::chars_format::general);
+    if (result.ec != std::errc()) {
+        fail("serialization_error", "cannot format floating point number");
+    }
+    out.append(buffer, static_cast<size_t>(result.ptr - buffer));
+}
+
+std::string format_int(int64_t value) {
+    std::string out;
+    append_int(out, value);
+    return out;
 }
 
 std::string format_double(double value) {
-    if (!std::isfinite(value)) {
-        fail("serialization_error", "cannot encode non-finite number");
-    }
-    char buffer[64];
-    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
-                                std::chars_format::general);
-    if (result.ec != std::errc()) {
-        fail("serialization_error", "cannot format floating point number");
-    }
-    return std::string(buffer, result.ptr);
+    std::string out;
+    append_double(out, value);
+    return out;
 }
 
 std::string format_float(float value) {
-    if (!std::isfinite(value)) {
-        fail("serialization_error", "cannot encode non-finite number");
-    }
-    char buffer[64];
-    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
-                                std::chars_format::general);
-    if (result.ec != std::errc()) {
-        fail("serialization_error", "cannot format floating point number");
-    }
-    return std::string(buffer, result.ptr);
+    std::string out;
+    append_float(out, value);
+    return out;
 }
 
 std::string errno_message(const char *what) {

@@ -77,6 +77,9 @@ public:
     bool test_compact_valid() const { return compact_cache_.valid; }
     size_t test_compact_scalars() const { return compact_cache_.scalars.size(); }
     size_t test_compact_equality() const { return compact_cache_.equality.size(); }
+    bool test_compact_equality_validated() const {
+        return compact_cache_.equality_validated;
+    }
     size_t test_wal_buffer_capacity() const { return wal_buffer_capacity_; }
     size_t test_wal_buffer_size() const { return wal_buffer_size_; }
 #endif
@@ -172,6 +175,12 @@ private:
 
     struct CompactCache {
         bool valid = false;
+        // Set only at a successful build/extend publication after the complete
+        // equality dictionary invariant has been checked.  It is cleared by
+        // every lifecycle/invalidation path, so a query can trust O(1) shape
+        // checks instead of re-scanning every text key row.  Keeping this
+        // adjacent to `valid` preserves the published CompactCache footprint.
+        bool equality_validated = false;
         uint32_t table_id = 0;
         uint32_t vector_column = 0;
         uint32_t vector_dim = 0;
@@ -450,6 +459,17 @@ private:
         Value literal;
     };
 
+    // Query-local view of one resolved predicate.  The condition pointer and
+    // original index preserve the exact resolved order and identity; the
+    // scalar pointer is null only for the primary-key special case.  Bounds
+    // are built once after the final compact build/extension has published its
+    // scalar storage and are not reused across cache mutations.
+    struct BoundPredicate {
+        const ResolvedCondition *condition = nullptr;
+        const CompactScalarColumn *scalar = nullptr;
+        size_t original_index = 0;
+    };
+
     std::vector<ResolvedCondition> resolve_condition(
         const Table &table, const Condition &condition) const;
     bool evaluate_condition(const std::vector<ResolvedCondition> &condition,
@@ -480,9 +500,15 @@ private:
     bool compact_filter_supported(
         const Table &table,
         const std::vector<ResolvedCondition> &condition) const;
-    bool compact_filter_match(const Table &table, const CompactCache &cache,
-                              const ResolvedCondition &condition,
-                              size_t row) const;
+    bool compact_bind_predicates(
+        const Table &table, const CompactCache &cache,
+        const std::vector<ResolvedCondition> &condition,
+        std::vector<BoundPredicate> &bound) const;
+    bool compact_filter_match_bound(const Table &table,
+                                    const CompactCache &cache,
+                                    const BoundPredicate &predicate,
+                                    size_t row) const;
+    bool compact_equality_invariants(const CompactCache &cache) const;
     const CompactEqualityIndex *compact_equality(uint32_t column) const;
     bool build_equality_index(const CompactScalarColumn &scalar, size_t count,
                               CompactEqualityIndex &index, size_t max_bytes,
@@ -507,13 +533,15 @@ private:
     bool ann_build(const Table &table, const CompactCache &cache);
     bool ann_try_topk(const SelectPlan &plan, const Table &table,
                       const CompactCache &cache,
+                      const std::vector<BoundPredicate> &residual,
                       const CompactEqualityIndex *eq_index,
                       uint32_t eq_group, size_t limit,
                       ExecResult &result);
-    std::vector<OutValue> compact_materialize(const SelectPlan &plan,
-                                              const Table &table,
-                                              const CompactCache &cache,
-                                              size_t row, bool &fallback);
+    std::vector<OutValue> compact_materialize(
+        const SelectPlan &plan, const Table &table, const CompactCache &cache,
+        size_t row, bool &fallback,
+        size_t reused_output_index = static_cast<size_t>(-1),
+        double reused_distance = 0.0);
 
     SelectPlan build_select_plan(const SelectStmt &stmt,
                                  const std::string &search_mode) const;
