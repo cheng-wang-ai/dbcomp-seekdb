@@ -223,6 +223,7 @@ int ObIKFTParserDesc::get_add_word_flag(ObAddWordFlag &flag) const
 int ObIKFTParser::init_dict(const ObFTParserParam &param)
 {
   int ret = OB_SUCCESS;
+  main_dict_memo_eligible_ = false;
 
   if (OB_ISNULL(hub_)) {
     ret = OB_ERR_UNEXPECTED;
@@ -250,9 +251,34 @@ int ObIKFTParser::init_dict(const ObFTParserParam &param)
     // already logged.
   } else if (OB_FAIL(build_dict_from_cache(main_dict_desc, cache_main_, dict_main_))) {
   } else if (OB_FAIL(build_dict_from_cache(quan_dict_desc, cache_quan_, dict_quan_))) {
+  } else {
+    // Bind opt-in to the actual pinned builtin main descriptor and its cache
+    // handles, rather than to a guessed collation.
+    main_dict_memo_eligible_ = !should_read_newest_table()
+        && is_pinned_builtin_main_dict(main_dict_desc, cache_main_);
   }
 
   return ret;
+}
+
+bool ObIKFTParser::is_pinned_builtin_main_dict(
+    const ObFTDictDesc &desc,
+    const ObFTCacheRangeContainer &container)
+{
+  bool eligible = ObFTDictType::DICT_IK_MAIN == desc.type_
+                  && ObCharsetType::CHARSET_UTF8MB4 == desc.charset_
+                  && ObCollationType::CS_TYPE_UTF8MB4_BIN == desc.coll_type_;
+  bool has_handle = false;
+  for (const ObFTCacheRangeHandle *handle : container.get_handles()) {
+    has_handle = true;
+    if (nullptr == handle
+        || nullptr == handle->value_
+        || nullptr == handle->value_->dat_block_) {
+      eligible = false;
+      break;
+    }
+  }
+  return eligible && has_handle;
 }
 
 int ObIKFTParser::init_single_dict(ObFTDictDesc desc, ObFTCacheRangeContainer &container)
@@ -306,7 +332,11 @@ int ObIKFTParser::init_segmenter(const ObFTParserParam &param)
     ret = OB_ALLOCATE_MEMORY_FAILED;
   } else if (OB_ISNULL(dict_main_)) {
     ret = OB_ERR_UNEXPECTED;
-  } else if (OB_ISNULL(cjksg = OB_NEWx(ObIKCJKProcessor, &allocator_, *dict_main_, allocator_))) {
+  } else if (OB_ISNULL(cjksg = OB_NEWx(ObIKCJKProcessor,
+                                      &allocator_,
+                                      *dict_main_,
+                                      allocator_,
+                                      main_dict_memo_eligible_))) {
     ret = OB_ALLOCATE_MEMORY_FAILED;
   } else if (OB_ISNULL(surrogate_seg = OB_NEWx(ObIKSurrogateProcessor, &allocator_))) {
     ret = OB_ALLOCATE_MEMORY_FAILED;
@@ -332,11 +362,14 @@ int ObIKFTParser::init_segmenter(const ObFTParserParam &param)
 
 void ObIKFTParser::reset()
 {
+  main_dict_memo_eligible_ = false;
   if (!OB_ISNULL(ctx_)) {
     ctx_->~TokenizeContext();
     allocator_.free(ctx_);
   }
 
+  // Memo identities point into DAT blocks pinned by cache_main_.  Destroy the
+  // segmenters (memo owners) before releasing those cache handles.
   for (ObIIKProcessor *segmenter : segmenters_) {
     if (!OB_ISNULL(segmenter)) {
       segmenter->~ObIIKProcessor();

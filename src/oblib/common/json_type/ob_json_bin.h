@@ -597,6 +597,8 @@ public:
   }
   
   int get_array_element(uint64_t index, ObIJsonBase *&value) const override;
+  int try_print_string_array(ObJsonBuffer &j_buf, uint64_t depth,
+                             bool is_pretty, bool &handled) const;
   int get_object_value(uint64_t index, ObIJsonBase *&value) const override;
   int get_object_value(const ObString &key, ObIJsonBase *&value) const override;
   int get_object_value(uint64_t index, ObString &key, ObIJsonBase *&value) const override;

@@ -27,13 +27,113 @@ namespace storage
 {
 struct ObFTDAT;
 
+// Optional per-document memo of immutable DAT character-code resolutions.
+// It owns only packed character bytes plus DAT identity; it never retains a
+// source-text pointer.  Unset valid-mask bits mean the slot is unreadable, so
+// constructing/resetting the memo does not clear the 768-byte slot array.
+class FTCharCodeMemo final
+{
+public:
+  static constexpr int32_t SLOT_COUNT = 32;
+
+  FTCharCodeMemo() : valid_mask_(0) {}
+  ~FTCharCodeMemo() = default;
+
+  bool find(const ObFTDAT *identity,
+            const uint64_t key,
+            int &lookup_ret,
+            ObFTWordCode &code) const
+  {
+    bool found = false;
+    if (nullptr != identity && 0 != key) {
+      const int32_t slot_idx = slot_index(key, identity);
+      if (0 != (valid_mask_ & (1U << slot_idx))) {
+        const Slot &slot = slots_[slot_idx];
+        found = slot.key_ == key && slot.identity_ == identity;
+        if (found) {
+          lookup_ret = slot.lookup_ret_;
+          code = slot.code_;
+        }
+      }
+    }
+    return found;
+  }
+
+  void cache(const ObFTDAT *identity,
+             const uint64_t key,
+             const int lookup_ret,
+             const ObFTWordCode code)
+  {
+    if (nullptr != identity
+        && (OB_SUCCESS == lookup_ret || OB_ENTRY_NOT_EXIST == lookup_ret)
+        && 0 != key) {
+      const int32_t slot_idx = slot_index(key, identity);
+      Slot &slot = slots_[slot_idx];
+      slot.key_ = key;
+      slot.identity_ = identity;
+      slot.lookup_ret_ = lookup_ret;
+      slot.code_ = code;
+      valid_mask_ |= (1U << slot_idx);
+    }
+  }
+
+  void reset() { valid_mask_ = 0; }
+
+  static uint64_t packed_key(const ObString &word)
+  {
+    uint64_t key = 0;
+    (void)make_key(word, key);
+    return key;
+  }
+
+private:
+  struct Slot
+  {
+    uint64_t key_;
+    const ObFTDAT *identity_;
+    int32_t lookup_ret_;
+    ObFTWordCode code_;
+  };
+
+  static bool make_key(const ObString &word, uint64_t &key)
+  {
+    bool ok = nullptr != word.ptr() && word.length() > 0 && word.length() <= 4;
+    if (ok) {
+      uint32_t packed = 0;
+      for (int32_t i = 0; i < word.length(); ++i) {
+        packed |= static_cast<uint32_t>(static_cast<uint8_t>(word.ptr()[i])) << (8 * i);
+      }
+      key = (static_cast<uint64_t>(word.length()) << 32) | packed;
+    }
+    return ok;
+  }
+
+  static int32_t slot_index(const uint64_t key, const ObFTDAT *identity)
+  {
+    uint64_t hash = key
+        ^ (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(identity)) >> 3);
+    hash ^= hash >> 33;
+    hash *= 0xff51afd7ed558ccdULL;
+    hash ^= hash >> 33;
+    return static_cast<int32_t>(hash & (SLOT_COUNT - 1));
+  }
+
+  Slot slots_[SLOT_COUNT];
+  uint32_t valid_mask_;
+
+  FTCharCodeMemo(const FTCharCodeMemo &) = delete;
+  FTCharCodeMemo &operator=(const FTCharCodeMemo &) = delete;
+};
+
 class FTSingleWordQuery final
 {
 public:
   static constexpr int32_t RESOLUTION_CACHE_CAPACITY = 4;
 
-  explicit FTSingleWordQuery(const ObString &word)
-      : word_(word), hash_(0), hash_ready_(false), resolution_count_(0)
+  explicit FTSingleWordQuery(const ObString &word, FTCharCodeMemo *memo = nullptr)
+      : word_(word), memo_(memo),
+        memo_key_(nullptr == memo ? 0 : FTCharCodeMemo::packed_key(word)),
+        hash_(0), hash_ready_(false), resolution_count_(0)
   {
   }
 
@@ -50,6 +150,38 @@ public:
 
   bool find_resolution(const ObFTDAT *identity, int &lookup_ret, ObFTWordCode &code) const
   {
+    bool found = find_local_resolution(identity, lookup_ret, code);
+    if (!found && nullptr != memo_) {
+      int memo_ret = OB_SUCCESS;
+      ObFTWordCode memo_code = 0;
+      if (memo_->find(identity, memo_key_, memo_ret, memo_code)) {
+        // Seed the hot per-query cache so active prefixes stay fast, but do not
+        // reinsert into the memo on a hit.
+        cache_local_resolution(identity, memo_ret, memo_code);
+        lookup_ret = memo_ret;
+        code = memo_code;
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  void cache_resolution(const ObFTDAT *identity,
+                        const int lookup_ret,
+                        const ObFTWordCode code) const
+  {
+    cache_local_resolution(identity, lookup_ret, code);
+    if (nullptr != memo_
+        && (OB_SUCCESS == lookup_ret || OB_ENTRY_NOT_EXIST == lookup_ret)) {
+      memo_->cache(identity, memo_key_, lookup_ret, code);
+    }
+  }
+
+private:
+  bool find_local_resolution(const ObFTDAT *identity,
+                             int &lookup_ret,
+                             ObFTWordCode &code) const
+  {
     bool found = false;
     for (int32_t i = 0; !found && i < resolution_count_; ++i) {
       if (resolutions_[i].identity_ == identity) {
@@ -61,9 +193,9 @@ public:
     return found;
   }
 
-  void cache_resolution(const ObFTDAT *identity,
-                        const int lookup_ret,
-                        const ObFTWordCode code) const
+  void cache_local_resolution(const ObFTDAT *identity,
+                              const int lookup_ret,
+                              const ObFTWordCode code) const
   {
     if (resolution_count_ < RESOLUTION_CACHE_CAPACITY
         && (OB_SUCCESS == lookup_ret || OB_ENTRY_NOT_EXIST == lookup_ret)) {
@@ -74,7 +206,6 @@ public:
     }
   }
 
-private:
   struct Resolution final
   {
     const ObFTDAT *identity_;
@@ -83,6 +214,8 @@ private:
   };
 
   ObString word_;
+  FTCharCodeMemo *memo_;
+  uint64_t memo_key_;
   mutable uint64_t hash_;
   mutable bool hash_ready_;
   mutable int32_t resolution_count_;

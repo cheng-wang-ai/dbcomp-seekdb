@@ -46,7 +46,8 @@ int ObIKCJKProcessor::do_process(TokenizeContext &ctx,
   int ret = OB_SUCCESS;
 
   if (ObFTCharUtil::CharType::USELESS != type) {
-    FTSingleWordQuery query({char_len, ch});
+    FTSingleWordQuery query({char_len, ch},
+                            enable_char_code_memo_ ? &char_code_memo_ : nullptr);
     const int64_t active_count = hits_.count();
     int64_t write_count = 0;
     // handle previous hits_ first and then check from this char

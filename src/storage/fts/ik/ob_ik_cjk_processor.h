@@ -30,12 +30,22 @@ class ObFTDictHub;
 class ObIKCJKProcessor : public ObIIKProcessor
 {
 public:
-  ObIKCJKProcessor(const ObIFTDict &dict_main, ObIAllocator &alloc)
-      : dict_main_(dict_main), cjk_start_(-1), cjk_end_(-1)
+  ObIKCJKProcessor(const ObIFTDict &dict_main,
+                   ObIAllocator &alloc,
+                   const bool enable_char_code_memo = false)
+      : dict_main_(dict_main),
+        cjk_start_(-1),
+        cjk_end_(-1),
+        char_code_memo_(),
+        enable_char_code_memo_(enable_char_code_memo)
   {
     (void)alloc;
   }
-  ~ObIKCJKProcessor() override { hits_.reset(); }
+  ~ObIKCJKProcessor() override
+  {
+    hits_.reset();
+    char_code_memo_.reset();
+  }
 
 public:
   int do_process(TokenizeContext &ctx,
@@ -65,6 +75,8 @@ private:
   const ObIFTDict &dict_main_;
   int64_t cjk_start_;
   int64_t cjk_end_;
+  FTCharCodeMemo char_code_memo_;
+  bool enable_char_code_memo_;
 
 private:
   DISALLOW_COPY_AND_ASSIGN(ObIKCJKProcessor);

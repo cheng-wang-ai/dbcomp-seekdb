@@ -37,6 +37,7 @@ public:
   ObIKFTParser(ObIAllocator &allocator, ObFTDictHub *hub)
       : allocator_(allocator),
         is_inited_(false),
+        main_dict_memo_eligible_(false),
         coll_type_(ObCollationType::CS_TYPE_INVALID),
         ctx_(nullptr),
         hub_(hub),
@@ -82,6 +83,9 @@ private:
 
   bool should_read_newest_table() const;
 
+  static bool is_pinned_builtin_main_dict(const ObFTDictDesc &desc,
+                                          const ObFTCacheRangeContainer &container);
+
   int build_dict_from_cache(const ObFTDictDesc &desc,
                             ObFTCacheRangeContainer &container,
                             ObIFTDict *&dict);
@@ -90,6 +94,7 @@ private:
   static constexpr int SEGMENT_LIMIT = 1000;
   ObIAllocator &allocator_;
   bool is_inited_;
+  bool main_dict_memo_eligible_;
 
   ObCollationType coll_type_;
   TokenizeContext *ctx_;
