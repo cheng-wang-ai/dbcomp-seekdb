@@ -445,6 +445,26 @@ static inline bool raw_bitpack_le_read(
           & ((1ULL << bit_width) - 1);
       ok = true;
     }
+  } else if (bit_width >= 26 && bit_width <= 64
+      && bit_offset >= 0 && bit_col_bytes >= 8) {
+    const int64_t byte_offset = bit_offset >> 3;
+    const int64_t bit_in_byte = bit_offset & 7;
+    if (byte_offset + 8 <= bit_col_bytes
+        && (bit_width <= 64 - bit_in_byte
+            || byte_offset + 9 <= bit_col_bytes)) {
+      uint64_t v64 = 0;
+      MEMCPY(&v64, buf + byte_offset, sizeof(v64));
+      uint64_t result = v64 >> bit_in_byte;
+      if (bit_width > 64 - bit_in_byte) {
+        result |= static_cast<uint64_t>(buf[byte_offset + 8])
+            << (64 - bit_in_byte);
+      }
+      if (bit_width < 64) {
+        result &= (1ULL << bit_width) - 1;
+      }
+      value = result;
+      ok = true;
+    }
   }
 #else
   (void)buf;
@@ -500,8 +520,9 @@ int ObRawDecoder::batch_decode_general(
       const int64_t total_bits = data_offset + row_count * bit_width;
       bit_col_bytes = total_bits / CHAR_BIT + (0 != total_bits % CHAR_BIT ? 1 : 0);
     }
-    const bool fast_bitpack = (8 == datum_len
-        && bit_width >= 1 && bit_width <= 25
+    const bool fast_bitpack = ((1 == datum_len || 4 == datum_len
+        || 8 == datum_len)
+        && bit_width >= 1 && bit_width <= 64
         && bit_col_bytes >= 4);
     for (int64_t i = 0; OB_SUCC(ret) && i < row_cap; ++i) {
       if (has_extend && datums[i].is_null()) {

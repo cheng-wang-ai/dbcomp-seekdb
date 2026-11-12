@@ -561,8 +561,8 @@ int ObTextRetrievalDaaTTokenIter::save_docids()
     if (OB_ISNULL(relevance_expr_)
         && inv_scan_domain_id_col_->datum_meta_.type_ == common::ObIntType
         && native_doc_values_.count() >= count_ && native_doc_datums_.count() >= count_
-        && count_ > 0 && OB_NOT_NULL(token_iter_->get_skip())
-        && token_iter_->get_skip()->is_all_false(count_)) {
+        && count_ > 0 && (OB_ISNULL(token_iter_->get_skip())
+        || token_iter_->get_skip()->is_all_false(count_))) {
       bool valid_native_batch = true;
       for (int64_t i = 0; valid_native_batch && i < count_; ++i) {
         const ObDatum &src = *doc_id_datum.at(i);
