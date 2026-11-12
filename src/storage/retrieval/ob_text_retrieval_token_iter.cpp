@@ -417,6 +417,7 @@ ObTextRetrievalDaaTTokenIter::ObTextRetrievalDaaTTokenIter()
     doc_id_(),
     native_doc_values_(),
     native_doc_datums_(),
+    native_datums_initialized_(0),
     native_batch_(false),
     cmp_func_(nullptr),
     is_inited_(false)
@@ -461,6 +462,7 @@ int ObTextRetrievalDaaTTokenIter::init(const ObTextRetrievalScanIterParam &iter_
     if (OB_SUCCESS != init_native_doc_cache()) {
       native_doc_values_.reset();
       native_doc_datums_.reset();
+      native_datums_initialized_ = 0;
     }
   }
   return ret;
@@ -490,6 +492,7 @@ void ObTextRetrievalDaaTTokenIter::reuse()
 void ObTextRetrievalDaaTTokenIter::reset()
 {
   native_batch_ = false;
+  native_datums_initialized_ = 0;
   native_doc_values_.reset();
   native_doc_datums_.reset();
   relevance_.reset();
@@ -570,11 +573,14 @@ int ObTextRetrievalDaaTTokenIter::save_docids()
           valid_native_batch = false;
         } else {
           MEMCPY(&native_doc_values_[i], src.ptr_, sizeof(int64_t));
-          native_doc_datums_[i] = src;
-          native_doc_datums_[i].ptr_ = reinterpret_cast<const char *>(&native_doc_values_[i]);
         }
       }
       if (valid_native_batch) {
+        for (int64_t i = native_datums_initialized_; i < count_; ++i) {
+          native_doc_datums_[i].pack_ = sizeof(int64_t);
+          native_doc_datums_[i].ptr_ = reinterpret_cast<const char *>(&native_doc_values_[i]);
+        }
+        native_datums_initialized_ = OB_MAX(native_datums_initialized_, count_);
         native_batch_ = true;
         return OB_SUCCESS;
       }

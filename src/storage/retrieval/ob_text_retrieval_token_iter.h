@@ -172,6 +172,7 @@ private:
   ObFixedArray<ObDocIdExt, ObIAllocator> doc_id_;
   ObFixedArray<int64_t, ObIAllocator> native_doc_values_;
   ObFixedArray<common::ObDatum, ObIAllocator> native_doc_datums_;
+  int64_t native_datums_initialized_;
   bool native_batch_;
   common::ObDatumCmpFuncType cmp_func_;
   bool is_inited_;
