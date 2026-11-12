@@ -31,6 +31,61 @@ namespace oceanbase
 {
 namespace storage
 {
+namespace
+{
+// Fast path for the two UTF-8 collations whose common ASCII/CJK characters
+// can be classified without decoding again.  Anything else, including
+// malformed or truncated input, keeps the original charset calls.
+bool classify_fast_common_char(const ObCollationType coll_type,
+                               const char *fulltext,
+                               const int64_t cursor,
+                               const int64_t fulltext_len,
+                               int64_t &char_len,
+                               ObFTCharUtil::CharType &char_type)
+{
+  if ((CS_TYPE_UTF8MB4_GENERAL_CI != coll_type && CS_TYPE_UTF8MB4_BIN != coll_type)
+      || nullptr == fulltext || cursor < 0 || cursor >= fulltext_len) {
+    return false;
+  }
+
+  const unsigned char *bytes =
+      reinterpret_cast<const unsigned char *>(fulltext + cursor);
+  const int64_t remain = fulltext_len - cursor;
+  const unsigned char b0 = bytes[0];
+
+  // 0x01..0x7f: unicode.cpp classifies ASCII exactly as below.  NUL is
+  // deliberately left to first_valid_char.
+  if (b0 > 0x00 && b0 < 0x80) {
+    char_len = 1;
+    if ((b0 >= 'A' && b0 <= 'Z') || (b0 >= 'a' && b0 <= 'z')) {
+      char_type = ObFTCharUtil::CharType::ENGLISH_LETTER;
+    } else if (b0 >= '0' && b0 <= '9') {
+      char_type = ObFTCharUtil::CharType::ARABIC_LETTER;
+    } else {
+      char_type = ObFTCharUtil::CharType::USELESS;
+    }
+    return true;
+  }
+
+  if (remain < 3) {
+    return false;
+  }
+  const unsigned char b1 = bytes[1];
+  const unsigned char b2 = bytes[2];
+  const bool cjk_4e00_4fff = 0xE4 == b0 && b1 >= 0xB8 && b1 <= 0xBF;
+  const bool cjk_5000_9fff = b0 >= 0xE5 && b0 <= 0xE9 && b1 >= 0x80 && b1 <= 0xBF;
+  if ((cjk_4e00_4fff || cjk_5000_9fff) && b2 >= 0x80 && b2 <= 0xBF) {
+    // Canonical UTF-8 for U+4E00..U+9FFF.  unicode.cpp is_chinese is true
+    // for this whole range, and its alpha/arabic tests cannot match it.
+    char_len = 3;
+    char_type = ObFTCharUtil::CharType::CHINESE;
+    return true;
+  }
+
+  return false;
+}
+} // namespace
+
 int ObIIKProcessor::process(TokenizeContext &ctx)
 {
   int ret = OB_SUCCESS;
@@ -109,14 +164,21 @@ int TokenizeContext::current_char_type(ObFTCharUtil::CharType &type)
 int TokenizeContext::prepare_next_char()
 {
   int ret = OB_SUCCESS;
-  if (OB_FAIL(ObCharset::first_valid_char(coll_type_,
-                                          fulltext_ + cursor_,
-                                          fulltext_len_ - cursor_,
-                                          next_char_len_))) {
-  } else if (OB_FAIL(ObFTCharUtil::classify_first_char(coll_type_,
-                                                       fulltext_ + cursor_,
-                                                       next_char_len_,
-                                                       next_char_type_))) {
+  if (!classify_fast_common_char(coll_type_,
+                                 fulltext_,
+                                 cursor_,
+                                 fulltext_len_,
+                                 next_char_len_,
+                                 next_char_type_)) {
+    if (OB_FAIL(ObCharset::first_valid_char(coll_type_,
+                                            fulltext_ + cursor_,
+                                            fulltext_len_ - cursor_,
+                                            next_char_len_))) {
+    } else if (OB_FAIL(ObFTCharUtil::classify_first_char(coll_type_,
+                                                         fulltext_ + cursor_,
+                                                         next_char_len_,
+                                                         next_char_type_))) {
+    }
   }
   if (OB_SUCC(ret)) {
     record_char_info(get_cursor(), next_char_len_, next_char_type_);

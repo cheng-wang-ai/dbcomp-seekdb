@@ -126,6 +126,19 @@ bool ObStopWordChecker::fast_check_stopword(
 {
   uint64_t key = 0;
   const int64_t word_len = word.length();
+  if (fast_stopword_enabled_
+      && nullptr != word.ptr()
+      && word_len > FAST_STOPWORD_MAX_LEN) {
+    bool all_lower_ascii = true;
+    for (int64_t i = 0; all_lower_ascii && i < word_len; ++i) {
+      const unsigned char c = static_cast<unsigned char>(word.ptr()[i]);
+      all_lower_ascii = c >= 'a' && c <= 'z';
+    }
+    if (all_lower_ascii) {
+      is_stopword = false;
+      return true;
+    }
+  }
   bool handled = fast_stopword_enabled_
                  && word_len > 0
                  && word_len <= FAST_STOPWORD_MAX_LEN
