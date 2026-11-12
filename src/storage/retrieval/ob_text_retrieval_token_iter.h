@@ -155,6 +155,11 @@ public:
 private:
   int save_relevances_and_docids();
   int save_docids();
+  int init_native_doc_cache();
+  inline const common::ObDatum &cached_doc_id(const int64_t idx) const
+  {
+    return native_batch_ ? native_doc_datums_[idx] : doc_id_[idx].get_datum();
+  }
   ObArenaAllocator *allocator_;
   ObTextRetrievalTokenIter *token_iter_;
   sql::ObEvalCtx *eval_ctx_;
@@ -165,6 +170,9 @@ private:
   int64_t count_;
   ObFixedArray<double, ObIAllocator> relevance_; // when ~ObFixedArray(), wikll destory itself
   ObFixedArray<ObDocIdExt, ObIAllocator> doc_id_;
+  ObFixedArray<int64_t, ObIAllocator> native_doc_values_;
+  ObFixedArray<common::ObDatum, ObIAllocator> native_doc_datums_;
+  bool native_batch_;
   common::ObDatumCmpFuncType cmp_func_;
   bool is_inited_;
   DISALLOW_COPY_AND_ASSIGN(ObTextRetrievalDaaTTokenIter);

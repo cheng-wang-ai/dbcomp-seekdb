@@ -83,6 +83,7 @@ ObSRDaaTIterImpl::ObSRDaaTIterImpl()
     buffered_relevances_(),
     next_round_iter_idxes_(),
     next_round_cnt_(0),
+    small_native_active_(0),
     set_datum_func_(nullptr)
 {
 }
@@ -135,6 +136,7 @@ int ObSRDaaTIterImpl::init(
 
     if (OB_SUCC(ret)) {
       next_round_cnt_ = dim_iters.count();
+      small_native_active_ = 0;
       input_row_cnt_ = 0;
       output_row_cnt_ = 0;
       is_inited_ = true;
@@ -159,6 +161,7 @@ void ObSRDaaTIterImpl::reset()
   buffered_relevances_.reset();
   next_round_iter_idxes_.reset();
   next_round_cnt_ = 0;
+  small_native_active_ = 0;
   input_row_cnt_ = 0;
   output_row_cnt_ = 0;
   is_inited_ = false;
@@ -166,6 +169,7 @@ void ObSRDaaTIterImpl::reset()
 
 void ObSRDaaTIterImpl::reuse(const bool switch_tablet)
 {
+  small_native_active_ = 0;
   if (OB_NOT_NULL(dim_iters_)) {
     if (OB_NOT_NULL(merge_heap_)) {
       merge_heap_->reuse();
@@ -272,6 +276,15 @@ int ObSRDaaTIterImpl::do_native_count_window(
     const int64_t capacity,
     int64_t &count)
 {
+  if (iter_param_->cardinality_only_ && iter_param_->cached_run_enabled_
+      && iter_param_->id_proj_expr_->datum_meta_.type_ == common::ObIntType
+      && iter_param_->minimum_should_match_ >= 0 && iter_param_->minimum_should_match_ <= 1
+      && !iter_param_->need_filter() && !iter_param_->need_pushdown_topk()
+      && OB_ISNULL(iter_param_->relevance_expr_) && !iter_param_->need_project_relevance()
+      && iter_param_->limit_param_->offset_ == 0
+      && dim_iters_->count() > 0 && dim_iters_->count() <= 4) {
+    return do_small_native_count_window(capacity, count);
+  }
   int ret = OB_SUCCESS;
   static const int64_t MAX_WINDOW_WIDTH = 1024;
   static const int64_t BITMAP_WORD_CNT = MAX_WINDOW_WIDTH / 64;
@@ -356,6 +369,128 @@ int ObSRDaaTIterImpl::do_native_count_window(
         output_row_cnt_ += unique_count;
         if (global_iter_end
             || (limit_param->is_valid() && output_row_cnt_ >= limit_param->limit_)) {
+          ret = OB_ITER_END;
+        }
+      }
+    }
+  }
+  return ret;
+}
+
+// Cardinality-only small-k streams retain their heads directly; no heap entry
+// survives this mode. init/reuse schedule every dimension before its first use.
+int ObSRDaaTIterImpl::refill_small_native_heads()
+{
+  int ret = OB_SUCCESS;
+  for (int64_t i = 0; OB_SUCC(ret) && i < next_round_cnt_; ++i) {
+    const int64_t idx = next_round_iter_idxes_[i];
+    ObISRDaaTDimIter *dim = nullptr;
+    double score = 0.0;
+    if (OB_UNLIKELY(idx < 0 || idx >= dim_iters_->count())) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_ISNULL(dim = dim_iters_->at(idx))) {
+      ret = OB_ERR_UNEXPECTED;
+    } else if (OB_FAIL(dim->get_next_row())) {
+      if (OB_ITER_END == ret) {
+        ret = OB_SUCCESS;
+        small_native_active_ &= ~(1ULL << idx);
+        iter_domain_ids_[idx] = nullptr;
+      }
+    } else if (OB_FAIL(dim->get_curr_score(score))) {
+    } else if (OB_FAIL(dim->get_curr_id(iter_domain_ids_[idx]))) {
+    } else if (OB_ISNULL(iter_domain_ids_[idx])) {
+      ret = OB_ERR_UNEXPECTED;
+    } else {
+      small_native_active_ |= 1ULL << idx;
+    }
+  }
+  if (OB_SUCC(ret)) {
+    next_round_cnt_ = 0;
+    if (0 == small_native_active_) {
+      ret = OB_ITER_END;
+    }
+  }
+  return ret;
+}
+
+int ObSRDaaTIterImpl::do_small_native_count_window(
+    const int64_t capacity, int64_t &count)
+{
+  int ret = OB_SUCCESS;
+  static const int64_t MAX_WINDOW_WIDTH = 1024;
+  static const int64_t WORD_CNT = MAX_WINDOW_WIDTH / 64;
+  uint64_t bits[WORD_CNT] = {0};
+  const common::ObLimitParam *limit = iter_param_->limit_param_;
+  int64_t width = capacity - count;
+  if (limit->is_valid()) {
+    width = MIN(width, limit->limit_ - output_row_cnt_);
+  }
+  width = MIN(width, MAX_WINDOW_WIDTH);
+  bool global_end = false;
+  if (OB_UNLIKELY(width <= 0)) {
+    ret = OB_ITER_END;
+  } else if (OB_FAIL(refill_small_native_heads())) {
+  } else {
+    bool have_base = false;
+    uint64_t base = 0;
+    bool complete = false;
+    while (OB_SUCC(ret) && !complete) {
+      int64_t selected = -1;
+      uint64_t key = 0;
+      for (int64_t i = 0; i < dim_iters_->count(); ++i) {
+        if (small_native_active_ & (1ULL << i)) {
+          const uint64_t candidate = static_cast<uint64_t>(iter_domain_ids_[i]->get_int())
+              ^ (1ULL << 63);
+          if (selected < 0 || candidate < key) {
+            selected = i;
+            key = candidate;
+          }
+        }
+      }
+      if (OB_UNLIKELY(selected < 0)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        if (!have_base) {
+          base = key;
+          have_base = true;
+        }
+        if (OB_UNLIKELY(key < base)) {
+          ret = OB_ERR_UNEXPECTED;
+        } else if (key - base >= static_cast<uint64_t>(width)) {
+          complete = true;
+        } else {
+          const uint64_t offset = key - base;
+          bits[offset >> 6] |= 1ULL << (offset & 63);
+          int64_t consumed = 0;
+          ObISRDaaTDimIter *dim = dim_iters_->at(selected);
+          next_round_iter_idxes_[0] = selected;
+          next_round_cnt_ = 1;
+          if (OB_FAIL(dim->consume_cached_native_window(base, width, bits, WORD_CNT, consumed))) {
+          } else if (OB_UNLIKELY(consumed < 0)) {
+            ret = OB_ERR_UNEXPECTED;
+          } else if (OB_FAIL(refill_small_native_heads())) {
+            if (OB_ITER_END == ret) {
+              ret = OB_SUCCESS;
+              global_end = true;
+              complete = true;
+            }
+          }
+        }
+      }
+    }
+    if (OB_SUCC(ret)) {
+      int64_t unique_count = 0;
+      for (int64_t i = 0; i < WORD_CNT; ++i) {
+        unique_count += __builtin_popcountll(bits[i]);
+      }
+      if (OB_UNLIKELY(unique_count <= 0 || unique_count > width
+          || unique_count > capacity - count)) {
+        ret = OB_ERR_UNEXPECTED;
+      } else {
+        count += unique_count;
+        input_row_cnt_ += unique_count;
+        output_row_cnt_ += unique_count;
+        if (global_end || (limit->is_valid() && output_row_cnt_ >= limit->limit_)) {
           ret = OB_ITER_END;
         }
       }

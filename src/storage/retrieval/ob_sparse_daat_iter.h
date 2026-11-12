@@ -87,6 +87,8 @@ protected:
   virtual int pre_process();
   virtual int do_one_merge_round(int64_t &count);
   int do_native_count_window(const int64_t capacity, int64_t &count);
+  int do_small_native_count_window(const int64_t capacity, int64_t &count);
+  int refill_small_native_heads();
   int do_one_merge_round_with_cached_run(const int64_t capacity, int64_t &count);
   virtual int fill_merge_heap();
   virtual int collect_dims_by_id(const ObDatum *&id_datum, double &relevance, bool &got_valid_id);
@@ -145,6 +147,7 @@ protected:
   ObFixedArray<double, ObIAllocator> buffered_relevances_;
   ObFixedArray<int64_t, ObIAllocator> next_round_iter_idxes_;
   int64_t next_round_cnt_;
+  uint64_t small_native_active_;
   void (*set_datum_func_)(ObDatum &, const ObDocIdExt &);
 private:
   DISALLOW_COPY_AND_ASSIGN(ObSRDaaTIterImpl);

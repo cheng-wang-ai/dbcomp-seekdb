@@ -424,6 +424,38 @@ int ObRawDecoder::batch_decode_fast(
   return ret;
 }
 
+static inline bool raw_bitpack_le_read(
+    const unsigned char *buf,
+    const int64_t bit_offset,
+    const int64_t bit_width,
+    const int64_t bit_col_bytes,
+    uint64_t &value)
+{
+  bool ok = false;
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) \
+    && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+  if (bit_width >= 1 && bit_width <= 25
+      && bit_offset >= 0 && bit_col_bytes >= 4) {
+    const int64_t byte_offset = bit_offset >> 3;
+    const int64_t bit_in_byte = bit_offset & 7;
+    if (byte_offset <= bit_col_bytes - 4) {
+      uint32_t v32 = 0;
+      MEMCPY(&v32, buf + byte_offset, sizeof(v32));
+      value = (static_cast<uint64_t>(v32) >> bit_in_byte)
+          & ((1ULL << bit_width) - 1);
+      ok = true;
+    }
+  }
+#else
+  (void)buf;
+  (void)bit_offset;
+  (void)bit_width;
+  (void)bit_col_bytes;
+  (void)value;
+#endif
+  return ok;
+}
+
 // private call, not check parameters
 int ObRawDecoder::batch_decode_general(
     const ObColumnDecoderCtx &ctx,
@@ -455,24 +487,41 @@ int ObRawDecoder::batch_decode_general(
     int64_t row_id = 0;
     uint32_t datum_len = 0;
     uint64_t value = 0;
+    const int64_t bit_width = ctx.col_header_->length_;
+    const bool has_extend = ctx.has_extend_value();
+    const int64_t row_count = ctx.micro_block_header_->row_count_;
+    int64_t bit_col_bytes = 0;
     if (OB_FAIL(get_uint_data_datum_len(
         ObDatum::get_obj_datum_map_type(ctx.col_header_->get_store_obj_type()),
         datum_len))) {
     }
+    if (bit_width > 0 && bit_width <= 64 && row_count >= 0 && data_offset >= 0
+        && row_count <= (INT64_MAX - data_offset) / bit_width) {
+      const int64_t total_bits = data_offset + row_count * bit_width;
+      bit_col_bytes = total_bits / CHAR_BIT + (0 != total_bits % CHAR_BIT ? 1 : 0);
+    }
+    const bool fast_bitpack = (8 == datum_len
+        && bit_width >= 1 && bit_width <= 25
+        && bit_col_bytes >= 4);
     for (int64_t i = 0; OB_SUCC(ret) && i < row_cap; ++i) {
-      if (ctx.has_extend_value() && datums[i].is_null()) {
+      if (has_extend && datums[i].is_null()) {
         // Do nothing
       } else {
         row_id = row_ids[i];
         datums[i].pack_ = datum_len;
         value = 0;
-        if (OB_FAIL(ObBitStream::get(
+        if (fast_bitpack
+            && raw_bitpack_le_read(col_data,
+                data_offset + row_id * bit_width,
+                bit_width, bit_col_bytes, value)) {
+          MEMCPY(const_cast<char *>(datums[i].ptr_), &value, datum_len);
+        } else if (OB_FAIL(ObBitStream::get(
             col_data,
-            data_offset + row_id * ctx.col_header_->length_,
-            ctx.col_header_->length_,
+            data_offset + row_id * bit_width,
+            bit_width,
             value))) {
         } else {
-            MEMCPY(const_cast<char *>(datums[i].ptr_), &value, datum_len);
+          MEMCPY(const_cast<char *>(datums[i].ptr_), &value, datum_len);
         }
       }
     }

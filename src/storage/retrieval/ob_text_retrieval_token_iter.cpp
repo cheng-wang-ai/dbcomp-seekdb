@@ -415,6 +415,9 @@ ObTextRetrievalDaaTTokenIter::ObTextRetrievalDaaTTokenIter()
     count_(0),
     relevance_(),
     doc_id_(),
+    native_doc_values_(),
+    native_doc_datums_(),
+    native_batch_(false),
     cmp_func_(nullptr),
     is_inited_(false)
 {
@@ -452,11 +455,33 @@ int ObTextRetrievalDaaTTokenIter::init(const ObTextRetrievalScanIterParam &iter_
       }
     }
   }
+  if (OB_SUCC(ret) && eval_ctx_->is_vectorized() && OB_ISNULL(relevance_expr_)
+      && inv_scan_domain_id_col_->datum_meta_.type_ == common::ObIntType) {
+    // The optional compact cache must not add an allocation failure to the scan.
+    if (OB_SUCCESS != init_native_doc_cache()) {
+      native_doc_values_.reset();
+      native_doc_datums_.reset();
+    }
+  }
+  return ret;
+}
+
+int ObTextRetrievalDaaTTokenIter::init_native_doc_cache()
+{
+  int ret = OB_SUCCESS;
+  native_doc_values_.set_allocator(allocator_);
+  native_doc_datums_.set_allocator(allocator_);
+  if (OB_FAIL(native_doc_values_.init(max_batch_size_))) {
+  } else if (OB_FAIL(native_doc_values_.prepare_allocate(max_batch_size_))) {
+  } else if (OB_FAIL(native_doc_datums_.init(max_batch_size_))) {
+  } else if (OB_FAIL(native_doc_datums_.prepare_allocate(max_batch_size_))) {
+  }
   return ret;
 }
 
 void ObTextRetrievalDaaTTokenIter::reuse()
 {
+  native_batch_ = false;
   cur_idx_ = -1;
   count_ = 0;
   token_iter_->reuse();
@@ -464,6 +489,9 @@ void ObTextRetrievalDaaTTokenIter::reuse()
 
 void ObTextRetrievalDaaTTokenIter::reset()
 {
+  native_batch_ = false;
+  native_doc_values_.reset();
+  native_doc_datums_.reset();
   relevance_.reset();
   doc_id_.reset();
   token_iter_->reset();
@@ -501,6 +529,7 @@ int ObTextRetrievalDaaTTokenIter::get_next_row() {
 
 int ObTextRetrievalDaaTTokenIter::save_relevances_and_docids()
 {
+  native_batch_ = false;
   int ret = OB_SUCCESS;
   if (OB_ISNULL(relevance_expr_) || OB_ISNULL(inv_scan_domain_id_col_)) {
     ret = OB_INVALID_ARGUMENT;
@@ -523,11 +552,33 @@ int ObTextRetrievalDaaTTokenIter::save_relevances_and_docids()
 int ObTextRetrievalDaaTTokenIter::save_docids()
 {
   int ret = OB_SUCCESS;
+  native_batch_ = false;
   if (OB_ISNULL(inv_scan_domain_id_col_)) {
     ret = OB_INVALID_ARGUMENT;
   } else {
     cur_idx_ = 0;
     const ObDatumVector &doc_id_datum = inv_scan_domain_id_col_->locate_expr_datumvector(*eval_ctx_);
+    if (OB_ISNULL(relevance_expr_)
+        && inv_scan_domain_id_col_->datum_meta_.type_ == common::ObIntType
+        && native_doc_values_.count() >= count_ && native_doc_datums_.count() >= count_
+        && count_ > 0 && OB_NOT_NULL(token_iter_->get_skip())
+        && token_iter_->get_skip()->is_all_false(count_)) {
+      bool valid_native_batch = true;
+      for (int64_t i = 0; valid_native_batch && i < count_; ++i) {
+        const ObDatum &src = *doc_id_datum.at(i);
+        if (src.is_null() || sizeof(int64_t) != src.pack_ || OB_ISNULL(src.ptr_)) {
+          valid_native_batch = false;
+        } else {
+          MEMCPY(&native_doc_values_[i], src.ptr_, sizeof(int64_t));
+          native_doc_datums_[i] = src;
+          native_doc_datums_[i].ptr_ = reinterpret_cast<const char *>(&native_doc_values_[i]);
+        }
+      }
+      if (valid_native_batch) {
+        native_batch_ = true;
+        return OB_SUCCESS;
+      }
+    }
     for (int64_t i = 0; OB_SUCC(ret) && i < count_; ++i) {
       if (OB_FAIL(doc_id_[i].from_datum(*doc_id_datum.at(i)))) {
       }
@@ -557,7 +608,7 @@ int ObTextRetrievalDaaTTokenIter::consume_cached_rows_before(
         && candidate_idx + 1 < count_ && consumed < max_rows) {
       int cmp_ret = 0;
       if (OB_NOT_NULL(exclusive_upper_bound)
-          && OB_FAIL(cmp_func_(doc_id_[candidate_idx + 1].get_datum(),
+          && OB_FAIL(cmp_func_(cached_doc_id(candidate_idx + 1),
                               *exclusive_upper_bound, cmp_ret, nullptr))) {
       } else if (OB_NOT_NULL(exclusive_upper_bound) && cmp_ret >= 0) {
         before_bound = false;
@@ -593,8 +644,9 @@ int ObTextRetrievalDaaTTokenIter::consume_cached_native_window(
   } else {
     bool in_window = true;
     while (OB_SUCC(ret) && in_window && candidate_idx + 1 < count_) {
-      const uint64_t key = static_cast<uint64_t>(
-          doc_id_[candidate_idx + 1].get_datum().get_int()) ^ (1ULL << 63);
+      const uint64_t key = static_cast<uint64_t>(native_batch_
+          ? native_doc_values_[candidate_idx + 1]
+          : cached_doc_id(candidate_idx + 1).get_int()) ^ (1ULL << 63);
       if (OB_UNLIKELY(key < base)) {
         ret = OB_ERR_UNEXPECTED;
       } else {
@@ -629,7 +681,7 @@ int ObTextRetrievalDaaTTokenIter::advance_to(const ObDatum &id_datum)
   while (OB_SUCC(ret) && !find) {
     if (cur_idx_ < count_) {
       if (OB_FAIL(cmp_func_(
-              id_datum, doc_id_[cur_idx_].get_datum(), result, nullptr))) {
+              id_datum, cached_doc_id(cur_idx_), result, nullptr))) {
       } else if (result <= 0) {
         find = true;
       } else {
@@ -644,7 +696,7 @@ int ObTextRetrievalDaaTTokenIter::advance_to(const ObDatum &id_datum)
     } else if (cur_idx_ != 0) {
       ret = OB_ERR_UNEXPECTED;
     } else if (OB_FAIL(cmp_func_(
-                   id_datum, doc_id_[cur_idx_].get_datum(), result, nullptr))) {
+                   id_datum, cached_doc_id(cur_idx_), result, nullptr))) {
     } else if (result <= 0) {
       find = true;
     } else {
@@ -671,7 +723,7 @@ int ObTextRetrievalDaaTTokenIter::get_curr_id(const ObDatum *&id_datum) const
   if (OB_UNLIKELY(cur_idx_ >= count_)) {
     ret = OB_ARRAY_OUT_OF_RANGE;
   } else {
-    id_datum = &doc_id_[cur_idx_].get_datum();
+    id_datum = &cached_doc_id(cur_idx_);
   }
   return ret;
 }
