@@ -21,6 +21,7 @@
 #define USING_LOG_PREFIX STORAGE_FTS
 
 #include "storage/fts/ob_fts_parser_helper.h"
+#include "storage/fts/ob_fts_token_array.h"
 
 #include "common/json_type/ob_json_tree.h"
 #include "common/json_type/ob_json_bin.h"
@@ -507,26 +508,24 @@ int ObFTParseHelper::make_detail_json(
   return ret;
 }
 
-int ObFTParseHelper::make_token_array_json(
+int make_token_array_binary(
     const ObFTWordMap &words,
-    common::ObIJsonBase *&json_root)
+    common::ObIAllocator &allocator,
+    common::ObString &binary)
 {
   int ret = OB_SUCCESS;
   const int64_t count = words.size();
   int64_t actual_count = 0;
   ObString *items = nullptr;
-  json_root = nullptr;
 
-  if (OB_UNLIKELY(OB_ISNULL(allocator_))) {
-    ret = OB_NOT_INIT;
-  } else if (OB_UNLIKELY(count < 0)) {
+  if (OB_UNLIKELY(count < 0)) {
     ret = OB_ERR_UNEXPECTED;
   } else if (count > 0) {
     if (OB_UNLIKELY(count > INT64_MAX / static_cast<int64_t>(sizeof(ObString)))) {
       ret = OB_SIZE_OVERFLOW;
     } else {
       const int64_t alloc_size = count * static_cast<int64_t>(sizeof(ObString));
-      if (OB_ISNULL(items = static_cast<ObString *>(allocator_->alloc(alloc_size)))) {
+      if (OB_ISNULL(items = static_cast<ObString *>(allocator.alloc(alloc_size)))) {
         ret = OB_ALLOCATE_MEMORY_FAILED;
       } else {
         for (ObFTWordMap::const_iterator it = words.begin();
@@ -546,18 +545,30 @@ int ObFTParseHelper::make_token_array_json(
     ret = OB_ERR_UNEXPECTED;
   }
   if (OB_FAIL(ret)) {
+  } else if (OB_FAIL(common::serialize_json_string_array(&allocator, items, actual_count, binary))) {
+  }
+  return ret;
+}
+
+int ObFTParseHelper::make_token_array_json(
+    const ObFTWordMap &words,
+    common::ObIJsonBase *&json_root)
+{
+  int ret = OB_SUCCESS;
+  common::ObString binary;
+  json_root = nullptr;
+
+  if (OB_UNLIKELY(OB_ISNULL(allocator_))) {
+    ret = OB_NOT_INIT;
+  } else if (OB_FAIL(make_token_array_binary(words, *allocator_, binary))) {
   } else {
-    common::ObString binary;
-    if (OB_FAIL(common::serialize_json_string_array(allocator_, items, actual_count, binary))) {
+    ObJsonBin *json_bin = nullptr;
+    if (OB_ISNULL(json_bin = OB_NEWx(ObJsonBin, allocator_, allocator_))) {
+      ret = OB_ALLOCATE_MEMORY_FAILED;
+    } else if (OB_FAIL(json_bin->reset(binary, 0, nullptr))) {
+      OB_DELETEx(ObJsonBin, allocator_, json_bin);
     } else {
-      ObJsonBin *json_bin = nullptr;
-      if (OB_ISNULL(json_bin = OB_NEWx(ObJsonBin, allocator_, allocator_))) {
-        ret = OB_ALLOCATE_MEMORY_FAILED;
-      } else if (OB_FAIL(json_bin->reset(binary, 0, nullptr))) {
-        OB_DELETEx(ObJsonBin, allocator_, json_bin);
-      } else {
-        json_root = json_bin;
-      }
+      json_root = json_bin;
     }
   }
   return ret;

@@ -59,7 +59,7 @@ private:
     static constexpr const char *ADDITIONAL_ARGS_STR = "additional_args";
 
   public:
-    TokenizeParam();
+    explicit TokenizeParam(common::ObArenaAllocator &allocator);
 
     int parse_json_param(const ObIJsonBase *obj);
 
@@ -68,8 +68,8 @@ private:
     int try_load_dictionary_for_ik();
 
   public:
-    // for property and tmp json string
-    mutable ObArenaAllocator allocator_;
+    // for property and tmp json string; borrowed from eval_tokenize's TempAllocGuard.
+    common::ObArenaAllocator &allocator_;
     char parser_name_buf_[storage::OB_FT_PARSER_NAME_LENGTH];
     ObString parser_name_;
     ObString properties_;
@@ -100,7 +100,8 @@ private:
   static int tokenize_fulltext(const TokenizeParam &param,
                                TokenizeParam::OUTPUT_MODE mode,
                                common::ObIAllocator &allocator,
-                               ObIJsonBase *&result);
+                               ObIJsonBase *&result,
+                               common::ObString &raw_binary);
 
   static int construct_ft_parser_inner_name(const ObString &input_str, TokenizeParam &param);
 

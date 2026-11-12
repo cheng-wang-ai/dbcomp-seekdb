@@ -350,80 +350,120 @@ int ObJsonBin::try_print_string_array(ObJsonBuffer &j_buf, uint64_t depth,
                    && !is_inline_vertype()
                    && J_ARRAY_V0 == get_vertype());
   const uint64_t count = element_count();
+  const int64_t actual_len = eligible ? cursor_->get_length() : 0;
+  const uint64_t actual_len_u = actual_len > 0 ? static_cast<uint64_t>(actual_len) : 0;
 
-  for (uint64_t i = 0; eligible && i < count; ++i) {
-    uint64_t value_offset = 0;
-    uint8_t value_type = 0;
-    int8_t type = 0;
-    int64_t type_offset = 0;
-    int64_t data_offset = 0;
-    int64_t str_len = 0;
-    ObString str;
-    if (OB_FAIL(get_value_entry(i, value_offset, value_type))) {
+  if (eligible) {
+    // get_value_entry() takes an int index, and every probe/fetch offset is checked
+    // against the real cursor length before the unchecked cursor read APIs are used.
+    if (count > static_cast<uint64_t>(INT_MAX)
+        || actual_len <= 0
+        || pos_ < 0
+        || static_cast<uint64_t>(pos_) >= actual_len_u) {
       eligible = false;
-    } else if (J_STRING_V0 != value_type) {
-      eligible = false;
-    } else if (pos_ < 0 || value_offset >= static_cast<uint64_t>(INT64_MAX - pos_)) {
+    }
+  }
+
+  uint64_t entry_width = 0;
+  if (eligible && count > 0) {
+    const uint64_t width = static_cast<uint64_t>(entry_var_size());
+    if (width != 1 && width != 2 && width != 4 && width != 8) {
       eligible = false;
     } else {
-      type_offset = pos_ + static_cast<int64_t>(value_offset);
-      data_offset = type_offset + static_cast<int64_t>(sizeof(uint8_t));
-      if (OB_FAIL(cursor_->read_i8(type_offset, &type))) {
+      entry_width = width;
+      const uint64_t pos_u = static_cast<uint64_t>(pos_);
+      const uint64_t entry_rel = get_value_entry_offset(0);
+      // The entry array starts at parent pos + get_value_entry_offset(0); each
+      // record is width offset bytes plus one type byte. Use subtraction and
+      // division so count * (width + 1) cannot overflow and the table is known
+      // to fit before the first get_value_entry() call.
+      if (entry_rel > actual_len_u - pos_u) {
         eligible = false;
-      } else if (static_cast<int8_t>(J_STRING_V0) != type) {
-        eligible = false;
-      } else if (OB_FAIL(cursor_->decode_vi64(data_offset, &str_len))) {
-        eligible = false;
-      } else if (str_len < 0) {
-        eligible = false;
-      } else if (OB_FAIL(cursor_->get(data_offset, str_len, str))) {
-        eligible = false;
-      } else if (str_len > 0 && OB_ISNULL(str.ptr())) {
-        eligible = false;
+      } else {
+        const uint64_t entry_start = pos_u + entry_rel;
+        if (count > (actual_len_u - entry_start) / (entry_width + 1)) {
+          eligible = false;
+        }
       }
-    }
-    if (!eligible) {
-      ret = OB_SUCCESS;
     }
   }
 
   if (OB_SUCC(ret) && eligible) {
+    const uint64_t original_length = j_buf.length();
     if (OB_FAIL(j_buf.append("["))) {
-    } else {
-      for (uint64_t i = 0; OB_SUCC(ret) && i < count; ++i) {
+      return ret;
+    }
+
+    for (uint64_t i = 0; OB_SUCC(ret) && eligible && i < count; ++i) {
+      if (i > 0 && OB_FAIL(ObJsonBaseUtil::append_comma(j_buf, is_pretty))) {
+      } else if (is_pretty
+                 && OB_FAIL(ObJsonBaseUtil::append_newline_and_indent(j_buf, depth))) {
+      } else {
         uint64_t value_offset = 0;
         uint8_t value_type = 0;
+        int8_t type = 0;
         int64_t type_offset = 0;
         int64_t data_offset = 0;
         int64_t str_len = 0;
         ObString str;
-        if (i > 0 && OB_FAIL(ObJsonBaseUtil::append_comma(j_buf, is_pretty))) {
-        } else if (is_pretty
-                   && OB_FAIL(ObJsonBaseUtil::append_newline_and_indent(j_buf, depth))) {
-        } else if (OB_FAIL(get_value_entry(i, value_offset, value_type))) {
-        } else if (J_STRING_V0 != value_type
-                   || pos_ < 0 || value_offset >= static_cast<uint64_t>(INT64_MAX - pos_)) {
-          ret = OB_ERR_UNEXPECTED;
+
+        if (OB_FAIL(get_value_entry(static_cast<int>(i), value_offset, value_type))) {
+          eligible = false;
+        } else if (J_STRING_V0 != value_type) {
+          eligible = false;
+        } else if (pos_ < 0 || value_offset >= static_cast<uint64_t>(INT64_MAX - pos_)) {
+          eligible = false;
         } else {
           type_offset = pos_ + static_cast<int64_t>(value_offset);
-          data_offset = type_offset + static_cast<int64_t>(sizeof(uint8_t));
-          if (OB_FAIL(cursor_->decode_vi64(data_offset, &str_len))) {
-          } else if (OB_FAIL(cursor_->get(data_offset, str_len, str))) {
-          } else if (0 == str_len) {
-            if (OB_FAIL(j_buf.append("\"\"", 2, 0))) {
+          if (type_offset < 0
+              || static_cast<uint64_t>(type_offset) >= actual_len_u) {
+            eligible = false;
+          } else if (OB_FAIL(cursor_->read_i8(type_offset, &type))) {
+            eligible = false;
+          } else if (static_cast<int8_t>(J_STRING_V0) != type) {
+            eligible = false;
+          } else {
+            data_offset = type_offset + 1;
+            if (data_offset < 0
+                || static_cast<uint64_t>(data_offset) >= actual_len_u) {
+              eligible = false;
+            } else if (OB_FAIL(cursor_->decode_vi64(data_offset, &str_len))) {
+              eligible = false;
+            } else if (data_offset < 0 || data_offset > actual_len
+                       || str_len < 0 || str_len > actual_len - data_offset) {
+              eligible = false;
+            } else if (OB_FAIL(cursor_->get(data_offset, str_len, str))) {
+              eligible = false;
+            } else if (str_len > 0 && OB_ISNULL(str.ptr())) {
+              eligible = false;
             }
-          } else if (OB_FAIL(ObJsonBaseUtil::append_string(j_buf, true, str.ptr(), str_len))) {
           }
         }
-      }
 
-      if (OB_SUCC(ret)) {
-        if (is_pretty && count > 0
-            && OB_FAIL(ObJsonBaseUtil::append_newline_and_indent(j_buf, depth - 1))) {
-        } else if (OB_FAIL(j_buf.append("]"))) {
-        } else {
-          handled = true;
+        if (!eligible) {
+          // Unsupported element: remove only the freshly appended prefix and
+          // leave the caller's generic printer to handle the array.
+          ret = j_buf.set_length(original_length);
+          handled = false;
+          return ret;
         }
+
+        if (0 == str_len) {
+          if (OB_FAIL(j_buf.append("\"\"", 2, 0))) {
+            return ret;
+          }
+        } else if (OB_FAIL(ObJsonBaseUtil::append_string(j_buf, true, str.ptr(), str_len))) {
+          return ret;
+        }
+      }
+    }
+
+    if (OB_SUCC(ret)) {
+      if (is_pretty && count > 0
+          && OB_FAIL(ObJsonBaseUtil::append_newline_and_indent(j_buf, depth - 1))) {
+      } else if (OB_FAIL(j_buf.append("]"))) {
+      } else {
+        handled = true;
       }
     }
   }
