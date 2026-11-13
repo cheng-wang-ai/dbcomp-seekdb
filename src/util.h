@@ -30,6 +30,7 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
                           std::string &error, size_t dimension_hint = 0);
 
 bool utf8_validate(std::string_view text);
+bool utf8_validate_and_count(std::string_view text, size_t &codepoints);
 bool utf8_decode(std::string_view text, std::vector<char32_t> &out);
 size_t utf8_char_count(std::string_view text);
 int compare_utf8(std::string_view a, std::string_view b);

@@ -75,11 +75,14 @@ bool validate_number_token(std::string_view token) {
 }
 
 bool is_nonfinite_vector_token(std::string_view token) {
-    return iequals(token, "nan") || iequals(token, "+nan") ||
-           iequals(token, "-nan") || iequals(token, "inf") ||
-           iequals(token, "+inf") || iequals(token, "-inf") ||
-           iequals(token, "infinity") || iequals(token, "+infinity") ||
-           iequals(token, "-infinity");
+    if (token.size() < 3 || token.size() > 9) return false;
+    const std::string_view body =
+        (token[0] == '+' || token[0] == '-') ? token.substr(1) : token;
+    if (body.size() < 3) return false;
+    const char c0 = body[0];
+    if (c0 != 'n' && c0 != 'N' && c0 != 'i' && c0 != 'I') return false;
+    return iequals(body, "nan") || iequals(body, "inf") ||
+           iequals(body, "infinity");
 }
 
 enum class CompatibleDoubleResult { Ok, Invalid, OutOfRange };
@@ -120,7 +123,9 @@ bool positive_literal_zero(std::string_view token) {
 CompatibleDoubleResult parse_compatible_double(std::string_view token,
                                                double &value) {
     const bool dot_decimal = dot_decimal_environment();
-    if (dot_decimal && positive_literal_zero(token)) {
+    if (dot_decimal && !token.empty() &&
+        (token[0] == '0' || token[0] == '.') &&
+        positive_literal_zero(token)) {
         value = 0.0;
         return CompatibleDoubleResult::Ok;
     }
@@ -139,12 +144,24 @@ CompatibleDoubleResult parse_compatible_double(std::string_view token,
             return CompatibleDoubleResult::Ok;
         }
     }
-    std::string copy(token);
+    char stack_buf[64];
+    std::string heap_copy;
+    const char *cstr = nullptr;
+    if (token.size() < sizeof(stack_buf)) {
+        if (!token.empty()) {
+            std::memcpy(stack_buf, token.data(), token.size());
+        }
+        stack_buf[token.size()] = '\0';
+        cstr = stack_buf;
+    } else {
+        heap_copy.assign(token);
+        cstr = heap_copy.c_str();
+    }
     errno = 0;
     char *end_ptr = nullptr;
-    const double parsed = std::strtod(copy.c_str(), &end_ptr);
+    const double parsed = std::strtod(cstr, &end_ptr);
     if (end_ptr == nullptr ||
-        static_cast<size_t>(end_ptr - copy.c_str()) != copy.size()) {
+        static_cast<size_t>(end_ptr - cstr) != token.size()) {
         return CompatibleDoubleResult::Invalid;
     }
     value = parsed;
@@ -253,71 +270,109 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
     return true;
 }
 
+namespace {
+
+bool utf8_next_codepoint(std::string_view text, size_t &i, char32_t &cp) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if (c <= 0x7F) {
+        cp = c;
+        ++i;
+        return true;
+    }
+    size_t extra = 0;
+    if ((c & 0xE0) == 0xC0) {
+        cp = c & 0x1F;
+        extra = 1;
+    } else if ((c & 0xF0) == 0xE0) {
+        cp = c & 0x0F;
+        extra = 2;
+    } else if ((c & 0xF8) == 0xF0) {
+        cp = c & 0x07;
+        extra = 3;
+    } else {
+        return false;
+    }
+    if (i + extra >= text.size()) return false;
+    for (size_t k = 1; k <= extra; ++k) {
+        const unsigned char cc = static_cast<unsigned char>(text[i + k]);
+        if ((cc & 0xC0) != 0x80) return false;
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    if (extra == 1 && cp < 0x80) return false;
+    if (extra == 2 && cp < 0x800) return false;
+    if (extra == 3 && cp < 0x10000) return false;
+    if (cp >= 0xD800 && cp <= 0xDFFF) return false;
+    if (cp > 0x10FFFF) return false;
+    i += extra + 1;
+    return true;
+}
+
+}  // namespace
+
 bool utf8_decode(std::string_view text, std::vector<char32_t> &out) {
     out.clear();
     out.reserve(text.size());
     size_t i = 0;
     while (i < text.size()) {
-        unsigned char c = static_cast<unsigned char>(text[i]);
         char32_t cp = 0;
-        size_t extra = 0;
-        if (c <= 0x7F) {
-            cp = c;
-            extra = 0;
-        } else if ((c & 0xE0) == 0xC0) {
-            cp = c & 0x1F;
-            extra = 1;
-        } else if ((c & 0xF0) == 0xE0) {
-            cp = c & 0x0F;
-            extra = 2;
-        } else if ((c & 0xF8) == 0xF0) {
-            cp = c & 0x07;
-            extra = 3;
-        } else {
-            return false;
-        }
-        if (i + extra >= text.size()) return false;
-        for (size_t k = 1; k <= extra; ++k) {
-            unsigned char cc = static_cast<unsigned char>(text[i + k]);
-            if ((cc & 0xC0) != 0x80) return false;
-            cp = (cp << 6) | (cc & 0x3F);
-        }
-        if (extra == 1 && cp < 0x80) return false;
-        if (extra == 2 && cp < 0x800) return false;
-        if (extra == 3 && cp < 0x10000) return false;
-        if (cp >= 0xD800 && cp <= 0xDFFF) return false;
-        if (cp > 0x10FFFF) return false;
+        if (!utf8_next_codepoint(text, i, cp)) return false;
         out.push_back(cp);
-        i += extra + 1;
+    }
+    return true;
+}
+
+bool utf8_validate_and_count(std::string_view text, size_t &codepoints) {
+    codepoints = 0;
+    size_t i = 0;
+    const size_t n = text.size();
+    while (i < n) {
+        while (i < n && static_cast<unsigned char>(text[i]) <= 0x7F) {
+            ++i;
+            ++codepoints;
+        }
+        if (i >= n) break;
+        char32_t cp = 0;
+        if (!utf8_next_codepoint(text, i, cp)) return false;
+        ++codepoints;
     }
     return true;
 }
 
 bool utf8_validate(std::string_view text) {
-    std::vector<char32_t> decoded;
-    return utf8_decode(text, decoded);
+    size_t codepoints = 0;
+    return utf8_validate_and_count(text, codepoints);
 }
 
 size_t utf8_char_count(std::string_view text) {
-    std::vector<char32_t> decoded;
-    if (!utf8_decode(text, decoded)) return std::numeric_limits<size_t>::max();
-    return decoded.size();
+    size_t codepoints = 0;
+    if (!utf8_validate_and_count(text, codepoints)) {
+        return std::numeric_limits<size_t>::max();
+    }
+    return codepoints;
 }
 
 int compare_utf8(std::string_view a, std::string_view b) {
-    std::vector<char32_t> da;
-    std::vector<char32_t> db;
-    if (!utf8_decode(a, da) || !utf8_decode(b, db)) {
+    size_t ca = 0;
+    size_t cb = 0;
+    if (!utf8_validate_and_count(a, ca) || !utf8_validate_and_count(b, cb)) {
         int cmp = a.compare(b);
         return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
     }
-    size_t n = std::min(da.size(), db.size());
-    for (size_t i = 0; i < n; ++i) {
-        if (da[i] < db[i]) return -1;
-        if (da[i] > db[i]) return 1;
+    size_t pa = 0;
+    size_t pb = 0;
+    while (pa < a.size() && pb < b.size()) {
+        char32_t cpa = 0;
+        char32_t cpb = 0;
+        if (!utf8_next_codepoint(a, pa, cpa) ||
+            !utf8_next_codepoint(b, pb, cpb)) {
+            int cmp = a.compare(b);
+            return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
+        }
+        if (cpa < cpb) return -1;
+        if (cpa > cpb) return 1;
     }
-    if (da.size() < db.size()) return -1;
-    if (da.size() > db.size()) return 1;
+    if (pa < a.size()) return 1;
+    if (pb < b.size()) return -1;
     return 0;
 }
 

@@ -1,0 +1,814 @@
+{
+  "scope": "Local optimization of current best/submit-repo; no online submission or official hidden-test/score claim",
+  "decision": "Retain second candidate: all required available local checks pass; three predeclared valid latency comparisons improve over both baseline runs.",
+  "baseline": {
+    "git_head": "23ecb6fcdc053c3f8c1986d3539237348740dc41",
+    "pre_existing_patch_sha256": "a20e59f229fa0b1563924166614d6074b901e195b8695115645af776227741ba",
+    "source_snapshot": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/baseline",
+    "binary_sha256": "a81613a240310b00fd76cbb809210df5550a2a2f0f0501fafbdf0c289d6a5829",
+    "note": "Includes all uncommitted changes present at task start, not a clean HEAD rebuild."
+  },
+  "implementation": {
+    "files": [
+      "src/db.cpp",
+      "tests/exact_float_screen_helper.cpp"
+    ],
+    "behavior": "Conservative float32 lower-bound screen for 32..4096 dimensions; ambiguous/unsupported results use existing float64 SIMD bounds; disable coarse pass after 16 consecutive misses per query. Exact ordered-double distance, PK ordering and outputs remain unchanged. No cross-query state or new allocation.",
+    "proof_location": "src/db.cpp: exact_screen_float_lower_bound",
+    "preserved_pre_existing_sources": [
+      "src/db.h",
+      "src/json.cpp",
+      "src/json.h",
+      "src/main.cpp",
+      "src/sql.cpp",
+      "src/sql.h",
+      "src/util.cpp",
+      "src/util.h",
+      "Makefile"
+    ]
+  },
+  "correctness": {
+    "native_functional_cases": 69,
+    "adversarial_checks": 45,
+    "native_numeric_helpers": {
+      "legacy_exact_checks": 583,
+      "next_down_checks": 89,
+      "new_bound_and_selector_cases": 46080,
+      "accelerated_input_pairs": 4508,
+      "fallback_input_pairs": 7012,
+      "floating_environment_guards": 5
+    },
+    "asan_ubsan": {
+      "functional_cases": 33,
+      "adversarial_checks": 45,
+      "numeric_helpers": "Both exact_simd_helper and exact_float_screen_helper passed; leak detection enabled."
+    },
+    "all_10000_benchmark_queries": "ID order and float64 output bits equal to both baseline runs, including 1000 near-tie queries."
+  },
+  "docker": {
+    "image": "minivectordb:optimization-20261113-r2",
+    "image_id": "sha256:97b732b7aaf9ba1214d5e6156d41512cdfe5c6e57c2840b24e352823f799f6f5",
+    "runtime_elf_sha256": "49f590d846fa018cadf91844b6cdb9c78f6adf7120ce6b1809deb16e03a5b855",
+    "public_cases_passed": 20,
+    "resource_config": "Unmodified protocol_check/config.json: 2 CPU, 2 GiB, 128 PIDs; network disabled, read-only root, isolated data",
+    "result": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-public/result.json",
+    "runtime_elf_additional_checks": "stage4, stage5, filtered ANN, ANN cap, adversarial numeric suites all exit 0",
+    "limitation": "These are all 20 supplied public cases. Hidden official tests and official scoring are not available through this local suite."
+  },
+  "performance": {
+    "exact128": {
+      "queries_per_run": 3000,
+      "all_ids_and_distance_bits_equal": true,
+      "measurement_valid": true,
+      "baseline_drift_pct": 4.539499204833583,
+      "gain_pct": [
+        13.043594806030123,
+        8.908496739865356
+      ]
+    },
+    "ann128": {
+      "queries_per_run": 3000,
+      "all_ids_and_distance_bits_equal": true,
+      "measurement_valid": true,
+      "baseline_drift_pct": 3.6328777979062323,
+      "gain_pct": [
+        14.577436836820146,
+        11.357150435562268
+      ]
+    },
+    "exact256": {
+      "queries_per_run": 3000,
+      "all_ids_and_distance_bits_equal": true,
+      "measurement_valid": true,
+      "baseline_drift_pct": 0.5005336988161405,
+      "gain_pct": [
+        13.466819730566037,
+        13.897790305512281
+      ]
+    },
+    "near-tie": {
+      "queries_per_run": 1000,
+      "all_ids_and_distance_bits_equal": true,
+      "measurement_valid": false,
+      "baseline_drift_pct": 12.327703329477082,
+      "gain_pct": [
+        16.78106547156981,
+        5.079554558526844
+      ]
+    }
+  },
+  "rejected_or_inconclusive_evidence": [
+    {
+      "candidate": "first coarse-screen candidate",
+      "decision": "REJECTED",
+      "reason": "ANN mixed 128D query time increased 21.04%..26.24% in valid comparison. Exact-only gains did not justify retaining it.",
+      "evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/bench-ann128/report.json"
+    },
+    {
+      "check": "first near-tie diagnostic",
+      "decision": "FAILED_HARNESS",
+      "reason": "Timed runs printed but report assembly failed with missing config key; no accepted comparison claimed or unchanged rerun.",
+      "evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/near-tie-diagnostic-failed.txt"
+    },
+    {
+      "check": "second candidate near-tie timing",
+      "decision": "UNUSABLE_FOR_PERFORMANCE",
+      "reason": "A1/A2 drift 12.3277% exceeds fixed 5% gate; results are bitwise correct but no speedup claim.",
+      "evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/bench-near-tie/report.json"
+    },
+    {
+      "check": "first sanitizer execution",
+      "decision": "ENVIRONMENT_FAILURE",
+      "reason": "LeakSanitizer cannot operate under sandbox ptrace; kept failing log and reran outside sandbox with leak detection still enabled.",
+      "evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-exact_simd_helper.log"
+    }
+  ],
+  "source_sha256": {
+    "src/db.cpp": "65be93dabec6939eb61821a970f0d0e097fec17936871abdf4d8dc607a523023",
+    "src/db.h": "8b4b9174dcf8f49ed1b8394267e74a2626dff600b8801392e18213b084046871",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "e6c3fce89ab9be760f5189de4a3b4c8c8a34b2ffc2a4433972823d89973c4727",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "Makefile": "9fb2e1be10c945c6239a138119978712b064e0cb36885549f317da0acef8edcf",
+    "Dockerfile": "3a8fbb0b1087d1c44f4e990181a602a6ec6508cb8815f78d63dee9a445559640",
+    "tests/exact_float_screen_helper.cpp": "ca851be86067b8878d9c354ce5e197b08cd8b410756d21b60c78b0c0f5bee165"
+  },
+  "commands": [
+    {
+      "name": "final-build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0039745190006215125
+    },
+    {
+      "name": "build-exact_simd_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/exact_simd_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6156175910000456
+    },
+    {
+      "name": "build-exact_float_screen_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/exact_float_screen_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/exact_float_screen_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.41516772899922216
+    },
+    {
+      "name": "build-ann_counter_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/ann_counter_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6658500470002764
+    },
+    {
+      "name": "build-stage1_counter_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/stage1_counter_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/counters/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/stage1_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6154606209966005
+    },
+    {
+      "name": "exact-simd",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.01629938399855746
+    },
+    {
+      "name": "float-screen-final",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/exact_float_screen_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.1645809090041439
+    },
+    {
+      "name": "no-simd-build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13",
+        "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS -DMVDB_STAGE2_TEST_NO_SIMD",
+        "BUILD_DIR=/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/nosimd"
+      ],
+      "exit_code": 0,
+      "duration_s": 10.8884407489968
+    },
+    {
+      "name": "build-nosimd-helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/ann_counter_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/nosimd/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/nosimd/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/nosimd/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/nosimd/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_nosimd"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6658858860027976
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4651266540022334
+    },
+    {
+      "name": "cache_tests",
+      "command": [
+        "python3",
+        "tests/cache_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-cache_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.16439134100073716
+    },
+    {
+      "name": "compact_v4_tests",
+      "command": [
+        "python3",
+        "tests/compact_v4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-compact_v4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.16461554499983322
+    },
+    {
+      "name": "topk_v3_tests",
+      "command": [
+        "python3",
+        "tests/topk_v3_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-topk_v3_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06418411699996796
+    },
+    {
+      "name": "stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-stage4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.1142126089980593
+    },
+    {
+      "name": "stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-stage5_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.2646860809982172
+    },
+    {
+      "name": "ann_tests",
+      "command": [
+        "python3",
+        "tests/ann_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-ann_tests",
+        "--counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_helper",
+        "--nosimd-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_nosimd"
+      ],
+      "exit_code": 0,
+      "duration_s": 3.270760457999131
+    },
+    {
+      "name": "stage8_tests",
+      "command": [
+        "python3",
+        "tests/stage8_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-stage8_tests",
+        "--ann-counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_helper",
+        "--stage1-counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/stage1_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.314552197996818
+    },
+    {
+      "name": "ann_filter_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_filter_adversarial_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-ann_filter_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6156251440042979
+    },
+    {
+      "name": "ann_cap_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_cap_adversarial_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-ann_cap_adversarial_tests",
+        "--counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4651738070024294
+    },
+    {
+      "name": "ann_numeric_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_numeric_adversarial_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/validation-ann_numeric_adversarial_tests",
+        "--counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/ann_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.669507626997074
+    },
+    {
+      "name": "public-native",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--command",
+        "[\"/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/build/minivectordb\", \"--data-dir\", \"{data_dir}\"]",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/public-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.26482339200447313
+    },
+    {
+      "name": "asan-build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13",
+        "BUILD_DIR=/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan",
+        "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+        "CXXFLAGS=-std=c++17 -O1 -g -Wall -Wextra -Wpedantic -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie",
+        "LDFLAGS=-no-pie"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0037312560016289353
+    },
+    {
+      "name": "asan-build-exact_simd_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-fno-pie",
+        "-no-pie",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "tests/exact_simd_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.0662019260053057
+    },
+    {
+      "name": "asan-exact_simd_helper",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11406764000275871
+    },
+    {
+      "name": "asan-build-exact_float_screen_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-fno-pie",
+        "-no-pie",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "tests/exact_float_screen_helper.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/db.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/sql.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/json.o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/util.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-exact_float_screen_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.7155572609990486
+    },
+    {
+      "name": "asan-exact_float_screen_helper",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-exact_float_screen_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.7153401129980921
+    },
+    {
+      "name": "asan-run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.9159353290015133
+    },
+    {
+      "name": "asan-cache_tests",
+      "command": [
+        "python3",
+        "tests/cache_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-cache_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.21444836199952988
+    },
+    {
+      "name": "asan-topk_v3_tests",
+      "command": [
+        "python3",
+        "tests/topk_v3_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-topk_v3_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.1144582420020015
+    },
+    {
+      "name": "asan-compact_v4_tests",
+      "command": [
+        "python3",
+        "tests/compact_v4_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-compact_v4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.21420862899685744
+    },
+    {
+      "name": "asan-stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-stage4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.21445881099498365
+    },
+    {
+      "name": "asan-stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-stage5_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4651523130014539
+    },
+    {
+      "name": "asan-ann_filter_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_filter_adversarial_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-ann_filter_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.2663948839981458
+    },
+    {
+      "name": "asan-ann_cap_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_cap_adversarial_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-ann_cap_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6149512629999663
+    },
+    {
+      "name": "asan-ann_numeric_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_numeric_adversarial_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/asan-host/asan-ann_numeric_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.9692870829967433
+    },
+    {
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/minivectordb-docker",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-elf-stage4_tests"
+      ],
+      "exit_code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/minivectordb-docker",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-elf-stage5_tests"
+      ],
+      "exit_code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "tests/ann_filter_adversarial_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/minivectordb-docker",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-elf-ann_filter_adversarial_tests"
+      ],
+      "exit_code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "tests/ann_cap_adversarial_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/minivectordb-docker",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-elf-ann_cap_adversarial_tests"
+      ],
+      "exit_code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "tests/ann_numeric_adversarial_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/minivectordb-docker",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-elf-ann_numeric_adversarial_tests"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "docker_commands": [
+    {
+      "command": "/home/wangzhengzhuo/.local/bin/docker build -t minivectordb:optimization-20261113-r2 .",
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-build.log"
+    },
+    {
+      "command": "PATH=/home/wangzhengzhuo/.local/bin:/usr/local/bin:/usr/bin:/bin TMPDIR=/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-tmp python3 protocol_check/run.py --image minivectordb:optimization-20261113-r2 --output /home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-public",
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r2/docker-public.log"
+    }
+  ],
+  "benchmark_commands": [
+    {
+      "name": "exact128",
+      "command": [
+        "python3",
+        "tests/benchmark_vector.py",
+        ".validation/optimization-20261113/baseline/build/minivectordb",
+        "build/minivectordb",
+        "--rows",
+        "10000",
+        "--dim",
+        "128",
+        "--queries",
+        "3000",
+        "--search-mode",
+        "exact",
+        "--seed",
+        "20260214",
+        "--warmup-queries",
+        "100",
+        "--cross-check-queries",
+        "5",
+        "--work-dir",
+        ".validation/optimization-20261113-r2/bench-exact128"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "ann128",
+      "command": [
+        "python3",
+        "tests/benchmark_vector.py",
+        ".validation/optimization-20261113/baseline/build/minivectordb",
+        "build/minivectordb",
+        "--rows",
+        "10000",
+        "--dim",
+        "128",
+        "--queries",
+        "3000",
+        "--search-mode",
+        "ann",
+        "--seed",
+        "20260214",
+        "--warmup-queries",
+        "100",
+        "--cross-check-queries",
+        "5",
+        "--work-dir",
+        ".validation/optimization-20261113-r2/bench-ann128"
+      ],
+      "exit_code": 0
+    },
+    {
+      "name": "exact256",
+      "command": [
+        "python3",
+        "tests/benchmark_vector.py",
+        ".validation/optimization-20261113/baseline/build/minivectordb",
+        "build/minivectordb",
+        "--rows",
+        "10000",
+        "--dim",
+        "256",
+        "--queries",
+        "3000",
+        "--search-mode",
+        "exact",
+        "--seed",
+        "20261113",
+        "--warmup-queries",
+        "100",
+        "--cross-check-queries",
+        "5",
+        "--work-dir",
+        ".validation/optimization-20261113-r2/bench-exact256"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "remaining_gaps": [
+    "Near-tie timing does not meet noise gate.",
+    "No official hidden tests or online evaluation triggered.",
+    "Performance numbers measure local native wall-clock query latency, not official E, rank, cgroup memory or disk-I/O scores."
+  ]
+}

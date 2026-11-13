@@ -682,6 +682,8 @@ private:
     std::string encode_index(uint32_t table_id, const IndexDef &index) const;
     IndexDef decode_index(const std::string &payload, uint32_t *table_id) const;
     std::string encode_put(const Table &table, const Row &row) const;
+    void encode_put_into(const Table &table, const Row &row, char *dst,
+                         size_t payload_size) const;
     std::string encode_delete(uint32_t table_id, int64_t key) const;
     size_t encoded_put_payload_size(const Table &table, const Row &row) const;
 
@@ -689,6 +691,8 @@ private:
     void wal_begin(size_t reserve_hint);
     void wal_flush();
     uint64_t wal_append_record(uint32_t type, const std::string &payload);
+    uint64_t wal_append_put_row(const Table &table, const Row &row,
+                                size_t payload_size);
     uint64_t wal_append_record_impl(uint32_t type,
                                     const std::string &payload,
                                     bool count_item);

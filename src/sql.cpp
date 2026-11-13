@@ -457,9 +457,8 @@ private:
         static const char *words[] = {
             "FROM",  "WHERE", "ORDER", "LIMIT", "AND",  "OR",
             "ASC",   "DESC",  "SET",   "VALUES", "GROUP", "HAVING"};
-        std::string lower = lower_ascii(text);
         for (const char *word : words) {
-            if (lower == lower_ascii(word)) return true;
+            if (iequals(text, word)) return true;
         }
         return false;
     }
@@ -622,6 +621,13 @@ private:
         do {
             expect_symbol("(");
             std::vector<Literal> row;
+            const size_t value_reserve =
+                !stmt.columns.empty()
+                    ? stmt.columns.size()
+                    : (stmt.rows.empty() ? 0 : stmt.rows[0].size());
+            if (value_reserve > 0) {
+                row.reserve(std::min<size_t>(value_reserve, 64));
+            }
             if (accept_symbol(")")) {
                 fail("syntax_error", "empty INSERT row");
             }

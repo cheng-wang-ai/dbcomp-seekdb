@@ -47,6 +47,8 @@ extern uint64_t mvdb_stage2_ann_heap_replacements;
 extern uint64_t mvdb_stage2_exact_simd_rows;
 extern uint64_t mvdb_stage2_exact_certified_skips;
 extern uint64_t mvdb_stage2_exact_scalar_rechecks;
+extern uint64_t mvdb_stage2_exact_screen_backoff_rows;
+extern uint64_t mvdb_stage2_exact_screen_recoveries;
 extern uint64_t mvdb_stage2_exact_query_prep_stack_queries;
 extern uint64_t mvdb_stage2_exact_query_prep_heap_queries;
 extern uint64_t mvdb_stage2_exact_query_prep_failures;
@@ -54,6 +56,8 @@ extern uint64_t mvdb_stage2_exact_prepared_stack_rows;
 extern uint64_t mvdb_stage2_exact_prepared_heap_rows;
 extern uint64_t mvdb_stage2_exact_float_query_rows;
 extern int mvdb_stage2_test_exact_prep_throw;
+extern uint64_t mvdb_stage1_candidate_rows;
+extern uint64_t mvdb_stage1_full_scan_rows;
 extern uint64_t mvdb_stage1_extension_peak_rejects;
 extern uint64_t mvdb_stage1_extension_peak_need;
 extern uint64_t mvdb_stage1_extension_peak_budget;
@@ -155,6 +159,8 @@ void print_state(const mvdb::Database &db) {
               << mvdb_stage1_extension_pre_mutation_rejects
               << " extension_post_install_failures="
               << mvdb_stage1_extension_post_install_failures
+              << " exact_candidates=" << mvdb_stage1_candidate_rows
+              << " exact_full_scan_rows=" << mvdb_stage1_full_scan_rows
               << " winner_replacements="
               << mvdb_stage1_compact_winner_replacements
               << " extension_failure_armed="
@@ -195,6 +201,10 @@ void print_state(const mvdb::Database &db) {
               << mvdb_stage2_exact_certified_skips
               << " exact_scalar_rechecks="
               << mvdb_stage2_exact_scalar_rechecks
+              << " exact_screen_backoff_rows="
+              << mvdb_stage2_exact_screen_backoff_rows
+              << " exact_screen_recoveries="
+              << mvdb_stage2_exact_screen_recoveries
               << " exact_prep_stack_queries="
               << mvdb_stage2_exact_query_prep_stack_queries
               << " exact_prep_heap_queries="

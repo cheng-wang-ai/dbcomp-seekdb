@@ -1,0 +1,428 @@
+{
+  "date": "2026-11-13",
+  "scope": "Local r5 heap replacement experiment; no online evaluation",
+  "decision": {
+    "decision": "Reject both heap implementations; restore verified r4 production source. Retain independent high-churn and tie SQL regression tests.",
+    "baseline": "r4 filtered dispatch",
+    "inline": [
+      {
+        "name": "candidate-churn8k64",
+        "valid": true,
+        "drift": 0.03312104314122364,
+        "gain_A1": 0.060758686515765103,
+        "gain_A2": 0.09087001981059817,
+        "cold_A1": 0.011691080995660741,
+        "cold_B": 0.010576610999123659,
+        "cold_A2": 0.011255306999373715
+      },
+      {
+        "name": "candidate-churn32k64",
+        "valid": true,
+        "drift": 0.0348079687085883,
+        "gain_A1": 0.05540020935617174,
+        "gain_A2": 0.08717383397939749,
+        "cold_A1": 0.011302557999442797,
+        "cold_B": 0.010711650997109246,
+        "cold_A2": 0.01168990800215397
+      },
+      {
+        "name": "candidate-random8k64",
+        "valid": false,
+        "drift": 0.2818500564497333,
+        "gain_A1": -0.02037565726170132,
+        "gain_A2": 0.20398204756664173,
+        "cold_A1": 0.012356696999631822,
+        "cold_B": 0.011720898000930902,
+        "cold_A2": 0.011135756998555735
+      },
+      {
+        "name": "candidate-random128",
+        "valid": true,
+        "drift": 0.02509305449125176,
+        "gain_A1": -0.05918017010192478,
+        "gain_A2": -0.08644232660502715,
+        "cold_A1": 0.0216597999969963,
+        "cold_B": 0.021628886999678798,
+        "cold_A2": 0.02219866800442105
+      },
+      {
+        "name": "candidate-ann8k43",
+        "valid": false,
+        "drift": 0.09732708221572733,
+        "gain_A1": 0.004885972504503622,
+        "gain_A2": 0.09314729981314407,
+        "cold_A1": 0.01501940400339663,
+        "cold_B": 0.01568132000102196,
+        "cold_A2": 0.014509412998449989
+      },
+      {
+        "name": "candidate-filtered128",
+        "valid": true,
+        "drift": 0.04735626596332547,
+        "gain_A1": 0.07199855423408275,
+        "gain_A2": 0.02586726536933126,
+        "cold_A1": 0.021551591002207715,
+        "cold_B": 0.02206582500366494,
+        "cold_A2": 0.022254508003243245
+      }
+    ],
+    "noinline": [
+      {
+        "name": "noinline-churn8k64",
+        "valid": true,
+        "drift": 0.01980432791297214,
+        "gain_A1": 0.08974397992425143,
+        "gain_A2": 0.10742090893202427,
+        "cold_A1": 0.012225851001858246,
+        "cold_B": 0.009912484005326405,
+        "cold_A2": 0.012952676996064838
+      },
+      {
+        "name": "noinline-churn32k64",
+        "valid": false,
+        "drift": 0.06365636442287013,
+        "gain_A1": -0.03152288993513852,
+        "gain_A2": 0.03021039083911936,
+        "cold_A1": 0.012464178005757276,
+        "cold_B": 0.015192899998510256,
+        "cold_A2": 0.011184081995452289
+      },
+      {
+        "name": "noinline-random8k64",
+        "valid": false,
+        "drift": 0.3065625918569532,
+        "gain_A1": -0.033893947048410755,
+        "gain_A2": 0.20869160536810705,
+        "cold_A1": 0.009138357003394049,
+        "cold_B": 0.009706873002869543,
+        "cold_A2": 0.009671218002040405
+      },
+      {
+        "name": "noinline-random128",
+        "valid": true,
+        "drift": 0.028506594280193302,
+        "gain_A1": -0.08935289811603009,
+        "gain_A2": -0.059159857772638214,
+        "cold_A1": 0.022206255998753477,
+        "cold_B": 0.022585459002584685,
+        "cold_A2": 0.023846162999689113
+      },
+      {
+        "name": "noinline-ann8k43",
+        "valid": false,
+        "drift": 0.11040142375445598,
+        "gain_A1": -0.018519831704525203,
+        "gain_A2": 0.08274628443762566,
+        "cold_A1": 0.014575525005056988,
+        "cold_B": 0.01688623799418565,
+        "cold_A2": 0.01615025300270645
+      },
+      {
+        "name": "noinline-filtered128",
+        "valid": false,
+        "drift": 0.1129536688112851,
+        "gain_A1": 0.08583077836164066,
+        "gain_A2": -0.030576633368515793,
+        "cold_A1": 0.022357358000590466,
+        "cold_B": 0.021668403001967818,
+        "cold_A2": 0.0222614899976179
+      }
+    ],
+    "reason": "Both variants regress the random 128D exact workload with A1/A2 drift <=5%. Stress-only gains do not justify this tradeoff. No favorable retiming or relaxation of drift gate.",
+    "correctness": "All 120000 candidate measured queries across both variants matched both baselines in IDs and binary64 distance bits. Both preliminary high-churn SQL tests passed."
+  },
+  "research": [
+    {
+      "title": "Faiss heap_replace_top",
+      "url": "https://raw.githubusercontent.com/facebookresearch/faiss/main/faiss/utils/Heap.h",
+      "applied": "Independently implemented single sift-down with existing comparator; no dependency or third-party code imported."
+    },
+    {
+      "title": "GCC Common Attributes",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html",
+      "applied": "A second candidate prevents inlining of heap updates. Function size returned near baseline but random-128D regression remained; causal attribution not established."
+    }
+  ],
+  "changed_files": [
+    "tests/heap_replacement_tests.py",
+    "agent/VALIDATION_HEAP_EXPERIMENT_20261113.json"
+  ],
+  "restored_production": {
+    "source_sha256": "018e290f3282d550916de20cfe1efd28998be41d2c9f5ec9df33d1e107d1180b",
+    "binary_sha256": "701cf918a9cd79c369548a67b58d180c72212452f4bb2edeafe7e7d4d5e2f282",
+    "equal_to_r4": true
+  },
+  "new_test": "264 SQL comparisons across 8D/32D, exact/ANN, unfiltered/equality/residual scans, LIMIT 1/2/3/10/42/43/63/64/65/257/4096, descending distance, ties and signed PK extremes; ordered binary64 full-sort oracle. Passed native, actual prior image static ELF and ASan/UBSan.",
+  "commands": [
+    {
+      "name": "native-heap-tests",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/native-heap-tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.314642441997421
+    },
+    {
+      "name": "static-heap-tests",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r4/minivectordb-docker",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/static-heap-tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.31462788800126873
+    },
+    {
+      "name": "asan-heap-tests",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r4/asan/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/asan-heap-tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5652929030038649
+    },
+    {
+      "name": "docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261113-r5",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 5.2795075720059685
+    },
+    {
+      "name": "public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261113-r5",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.225239875995612
+    },
+    {
+      "name": "frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.003724103000422474
+    },
+    {
+      "name": "diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.01571910399798071
+    }
+  ],
+  "build_commands": [
+    {
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/candidate-build.log"
+    },
+    {
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/noinline-build.log"
+    },
+    {
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/restored-rebuild.log"
+    }
+  ],
+  "benchmark_commands": [
+    {
+      "command": [
+        "python3",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/benchmarks.py"
+      ],
+      "exit_code": 0
+    },
+    {
+      "command": [
+        "python3",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5/noinline-benchmarks.py"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "docker": {
+    "image": "minivectordb:optimization-20261113-r5",
+    "public": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 302
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 300
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 234
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 234
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 234
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 420
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 233
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 232
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 431
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 421
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 230
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 248
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 417
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 423
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 414
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 423
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    }
+  },
+  "evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r5",
+  "limitations": [
+    "Heap optimization rejected; no new production speedup claimed.",
+    "Invalid A1/A2 drift results retained and excluded from speed claims.",
+    "Local JSONL comparison is not official score, hidden-test or cgroup evidence."
+  ]
+}

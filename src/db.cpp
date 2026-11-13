@@ -115,6 +115,8 @@ uint64_t mvdb_stage2_ann_heap_replacements = 0;
 uint64_t mvdb_stage2_exact_simd_rows = 0;
 uint64_t mvdb_stage2_exact_certified_skips = 0;
 uint64_t mvdb_stage2_exact_scalar_rechecks = 0;
+uint64_t mvdb_stage2_exact_screen_backoff_rows = 0;
+uint64_t mvdb_stage2_exact_screen_recoveries = 0;
 uint64_t mvdb_stage2_exact_query_prep_stack_queries = 0;
 uint64_t mvdb_stage2_exact_query_prep_heap_queries = 0;
 uint64_t mvdb_stage2_exact_query_prep_failures = 0;
@@ -230,8 +232,8 @@ bool ann_simd_available() {
 }
 
 #ifdef MVDB_ANN_X86_INTRINSICS
-// Approximate-only kernel.  It is never used by the exact path and its result
-// is validated for finiteness before use.  Four independent 8-lane FMA
+// Approximate squared sum, never an exact ranking key. The exact path may
+// use it only through the conservative lower-bound wrapper below. Four 8-lane FMA
 // accumulators consume 32 coordinates per iteration; remaining 8-wide blocks
 // continue on the same sum0 chain and a scalar tail covers the rest.  The
 // accumulator join and horizontal reduction orders are fixed so repeated calls
@@ -710,7 +712,62 @@ void exact_materialize_query_f64_avx2(const float *query, double *prepared,
         prepared[i] = static_cast<double>(query[i]);
     }
 }
+
+// Coordinate-ordered exact binary64 squared L2 sum (NO FMA).  Each 4-lane
+// AVX2 block converts four candidate floats to binary64, subtracts
+// prepared_b[i..i+3] (or converted query floats), squares with _mm256_mul_pd
+// and accumulates lanes[0..3] in sequential coordinate order so the sum is
+// bitwise-identical to the scalar binary64 loop.
+__attribute__((target("avx2")))
+double exact_ordered_products_sq_avx2(const float *a, const float *query,
+                                      const double *prepared_b, size_t count) {
+    double sum = 0.0;
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d va = _mm256_cvtps_pd(_mm_loadu_ps(a + i));
+        const __m256d vb = prepared_b != nullptr
+                               ? _mm256_loadu_pd(prepared_b + i)
+                               : _mm256_cvtps_pd(_mm_loadu_ps(query + i));
+        const __m256d diff = _mm256_sub_pd(va, vb);
+        const __m256d prod = _mm256_mul_pd(diff, diff);
+        const __m128d lo = _mm256_castpd256_pd128(prod);
+        const __m128d hi = _mm256_extractf128_pd(prod, 1);
+        sum += _mm_cvtsd_f64(lo);
+        sum += _mm_cvtsd_f64(_mm_unpackhi_pd(lo, lo));
+        sum += _mm_cvtsd_f64(hi);
+        sum += _mm_cvtsd_f64(_mm_unpackhi_pd(hi, hi));
+    }
+    for (; i < count; ++i) {
+        const double vb = prepared_b != nullptr
+                              ? prepared_b[i]
+                              : static_cast<double>(query[i]);
+        const double difference = static_cast<double>(a[i]) - vb;
+        sum += difference * difference;
+    }
+    return sum;
+}
 #endif
+
+double exact_l2_sq_authoritative(const float *candidate, const float *query,
+                                 const double *prepared_query, size_t dim,
+                                 bool simd_ok) {
+#ifdef MVDB_ANN_X86_INTRINSICS
+    if (simd_ok && dim >= 4 && dim <= 65536) {
+        return exact_ordered_products_sq_avx2(candidate, query, prepared_query,
+                                              dim);
+    }
+#else
+    (void)prepared_query;
+    (void)simd_ok;
+#endif
+    double sum = 0.0;
+    for (size_t i = 0; i < dim; ++i) {
+        const double difference =
+            static_cast<double>(candidate[i]) - static_cast<double>(query[i]);
+        sum += difference * difference;
+    }
+    return sum;
+}
 
 // Query-local preparation storage.  The stack buffer covers dimensions 8..128;
 // larger enabled dimensions own a single bounded double[] of at most 512 KiB.
@@ -830,6 +887,50 @@ bool exact_screen_next_down_nonnegative(double adjusted,
     }
 }
 
+// A cheaper screen for ordinary dimensions. This is NOT a replacement for
+// the coordinate-ordered binary64 distance used by the heap and output.
+// Let Q be the sum of the exact real squared differences of the f32 inputs.
+// With u=2^-24, m=4*n+32 bounds all subtraction (counted twice for squaring),
+// multiplication, accumulation and reduction rounding nodes of the f32
+// kernel. For n<=4096, m*u<0.001. Its finite result S obeys
+//   S <= Q/(1-m*u) + A,  A = 8*n*FLT_MIN.
+// A deliberately overbounds gradual-underflow error in all <=4*n+32 ops;
+// subtraction of two f32 inputs cannot round a nonzero difference to zero.
+// The ordered binary64 reference obeys D >= (1-gamma64)*Q, with gamma64
+// bounded by (4*n+32)*2^-53/(1-(4*n+32)*2^-53). Thus
+//   max(0, S*(1-2*m*u)-A) <= D.
+// The extra m*u also dominates binary64 rounding in this expression. Round
+// down once more before comparing against the existing outward cutoff.
+// Overflow/very small sums and other dimensions retain the binary64 screen.
+// As with that screen, the caller must establish exact_simd_state_ok():
+// AVX2/FMA, round-to-nearest, masked exceptions, and no DAZ/FTZ.
+bool exact_screen_float_lower_bound(const float *candidate, const float *query,
+                                    size_t dim, double &simd_sum,
+                                    double &lower_bound) {
+#ifdef MVDB_ANN_X86_INTRINSICS
+    if (dim < 32 || dim > 4096) return false;
+    const float sum = ann_l2_sq_float32_avx2(candidate, query, dim);
+    const double allowance = 8.0 * static_cast<double>(dim) * FLT_MIN;
+    if (!std::isfinite(sum) || static_cast<double>(sum) <= allowance) {
+        return false;
+    }
+    const double margin = (8.0 * static_cast<double>(dim) + 64.0) * 0x1p-24;
+    const double adjusted = static_cast<double>(sum) * (1.0 - margin) - allowance;
+    if (!exact_screen_next_down_nonnegative(std::max(0.0, adjusted), lower_bound)) {
+        return false;
+    }
+    simd_sum = static_cast<double>(sum);
+    return true;
+#else
+    (void)candidate;
+    (void)query;
+    (void)dim;
+    (void)simd_sum;
+    (void)lower_bound;
+    return false;
+#endif
+}
+
 // Caller must have verified exact_simd_state_ok() once for the query; this
 // helper intentionally avoids per-row fenv/MXCSR checks.
 bool exact_screen_lower_bound(const float *candidate, const float *query,
@@ -853,12 +954,8 @@ bool exact_screen_lower_bound(const float *candidate, const float *query,
 #endif
 }
 
-// Dispatch with the nullable prepared-query buffer.  A null pointer selects
-// the unchanged f32/f32 kernel (allocation-failure fallback and the legacy
-// test entry point); a non-null pointer selects the isomorphic prepared
-// kernel.  The finite checks, margin and downward screen helper below are the
-// exact same operations as exact_screen_lower_bound, so identical SIMD sums
-// produce bitwise-identical bounds and identical skip decisions.
+// A null prepared buffer selects the original f32-input/binary64 kernel;
+// a non-null buffer selects its isomorphic prepared-query counterpart.
 bool exact_screen_lower_bound_prepared(
     const float *candidate, const float *query, const double *prepared_query,
     size_t dim, double &simd_sum, double &lower_bound) {
@@ -883,6 +980,56 @@ bool exact_screen_lower_bound_prepared(
     (void)lower_bound;
     return false;
 #endif
+}
+
+// Query-local coarse-to-fine selection. A coarse bound that cannot reject is
+// refined with the original binary64 SIMD screen before doing an ordered
+// scalar rerank. Near-tie/overflow/underflow runs disable the optional coarse
+// pass after 16 consecutive misses, so they do not pay for both kernels on
+// every row. This state selects computation only, never candidates; it is
+// reset for every query and owns no memory or cross-query history.
+struct ExactScreenSelector {
+    unsigned misses = 0;
+
+    bool lower_bound(const float *candidate, const float *query,
+                     const double *prepared_query, size_t dim,
+                     double cutoff, double &sum, double &lower) {
+        if (misses < 16) {
+            if (exact_screen_float_lower_bound(candidate, query, dim, sum, lower) &&
+                lower > cutoff) {
+                misses = 0;
+                return true;
+            }
+            ++misses;
+        }
+        return exact_screen_lower_bound_prepared(candidate, query, prepared_query,
+                                                 dim, sum, lower);
+    }
+};
+
+// Invert the existing float lower bound once per changed heap root. The
+// two upward cutoff steps cover subtraction rounding and the final downward
+// step of that bound; addition and division are each rounded outward too.
+// Converting the result upward to binary32 lets the hot loop use a single
+// float comparison. For finite S > threshold, the ORIGINAL float lower-bound
+// expression is strictly greater than cutoff. No new distance approximation
+// or ranking arithmetic is introduced here.
+// S and scale have <=24 significant bits each, so their binary64 product in
+// the original expression is exact. Overflowing thresholds disable this path.
+bool exact_float_screen_cutoff(double cutoff, size_t dim, float &threshold) {
+    if (dim < 32 || dim > 4096 || !std::isfinite(cutoff) || cutoff < 0.0)
+        return false;
+    const double infinity = std::numeric_limits<double>::infinity();
+    const double padded = std::nextafter(std::nextafter(cutoff, infinity), infinity);
+    const double allowance = 8.0 * static_cast<double>(dim) * FLT_MIN;
+    const double scale = 1.0 - (8.0 * static_cast<double>(dim) + 64.0) * 0x1p-24;
+    const double numerator = std::nextafter(padded + allowance, infinity);
+    const double upper = std::nextafter(numerator / scale, infinity);
+    if (!std::isfinite(upper) || upper > FLT_MAX) return false;
+    threshold = static_cast<float>(upper);
+    if (static_cast<double>(threshold) < upper)
+        threshold = std::nextafter(threshold, std::numeric_limits<float>::infinity());
+    return std::isfinite(threshold);
 }
 
 bool exact_screen_cutoff(double worst_distance, double &cutoff_sq) {
@@ -1200,12 +1347,6 @@ private:
     std::vector<char> window_;
 };
 
-void append_float_bits(std::string &out, float value) {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    append_u32(out, bits);
-}
-
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 float read_float_bits(const std::string &in, size_t &pos) {
     uint32_t bits = read_u32(in, pos);
@@ -1255,6 +1396,36 @@ extern "C" int mvdb_stage2_test_ann_bounds(
 
 extern "C" int mvdb_stage2_test_exact_state() {
     return exact_simd_state_ok() ? 1 : 0;
+}
+
+extern "C" int mvdb_test_exact_float_screen(
+    const float *candidate, const float *query, size_t dim,
+    double *simd_sum, double *lower_bound) {
+    if (!exact_simd_state_ok()) return 0;
+    return exact_screen_float_lower_bound(candidate, query, dim, *simd_sum,
+                                          *lower_bound) ? 1 : 0;
+}
+
+extern "C" int mvdb_test_exact_float_threshold(
+    double cutoff, size_t dim, float *threshold) {
+    if (!exact_simd_state_ok()) return 0;
+    return exact_float_screen_cutoff(cutoff, dim, *threshold) ? 1 : 0;
+}
+
+extern "C" int mvdb_test_exact_selector_sequence(
+    const float *candidate, const float *query, size_t dim,
+    double cutoff, size_t repetitions, double *lower_bound, unsigned *misses) {
+    if (!exact_simd_state_ok()) return 0;
+    ExactScreenSelector selector;
+    ExactPreparedQuery prepared;
+    exact_prepare_query(query, dim, prepared);
+    double sum = 0.0;
+    for (size_t i = 0; i < repetitions; ++i) {
+        if (!selector.lower_bound(candidate, query, prepared.data, dim,
+                                   cutoff, sum, *lower_bound)) return -1;
+    }
+    *misses = selector.misses;
+    return 1;
 }
 
 // Narrow probe for the exact binary64 next-down screen helper.  Returns 0
@@ -1328,6 +1499,23 @@ extern "C" int mvdb_stage2_test_exact_screen_prepared(
         }
     }
     return lower > cutoff ? 2 : 1;
+}
+
+extern "C" int mvdb_stage2_test_exact_ordered_sq(
+    const float *candidate, const float *query, size_t dim, int use_prepared,
+    double *ordered_sq) {
+    const bool simd_ok = exact_simd_state_ok();
+    ExactPreparedQuery storage;
+    const double *prepared = nullptr;
+    if (use_prepared != 0 && simd_ok &&
+        exact_prepare_query(query, dim, storage)) {
+        prepared = storage.data;
+    }
+    if (ordered_sq != nullptr) {
+        *ordered_sq =
+            exact_l2_sq_authoritative(candidate, query, prepared, dim, simd_ok);
+    }
+    return simd_ok ? 1 : 0;
 }
 #endif
 
@@ -1686,30 +1874,87 @@ Database::IndexDef Database::decode_index(const std::string &payload,
     return index;
 }
 
-std::string Database::encode_put(const Table &table, const Row &row) const {
-    require(row.values.size() == table.columns.size(), "row/table shape mismatch");
-    std::string payload;
-    payload.reserve(12 + table.columns.size() * 8);
-    append_u32(payload, table.id);
-    append_i64(payload, row.pk);
+void Database::encode_put_into(const Table &table, const Row &row, char *dst,
+                               size_t payload_size) const {
+    require(row.values.size() == table.columns.size(),
+            "row/table shape mismatch");
+    auto write_u32_le = [](char *out, uint32_t value) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        std::memcpy(out, &value, sizeof(value));
+#else
+        for (int i = 0; i < 4; ++i) {
+            out[i] = static_cast<char>((value >> (8 * i)) & 0xFFU);
+        }
+#endif
+    };
+    auto write_i64_le = [](char *out, int64_t value) {
+        const uint64_t uval = static_cast<uint64_t>(value);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        std::memcpy(out, &uval, sizeof(uval));
+#else
+        for (int i = 0; i < 8; ++i) {
+            out[i] = static_cast<char>((uval >> (8 * i)) & 0xFFU);
+        }
+#endif
+    };
+    size_t pos = 0;
+    require(12 <= payload_size, "encoded put buffer too small for header");
+    write_u32_le(dst + pos, table.id);
+    pos += 4;
+    write_i64_le(dst + pos, row.pk);
+    pos += 8;
     for (size_t i = 0; i < table.columns.size(); ++i) {
         if (static_cast<uint32_t>(i) == table.pk_index) continue;
         const ColumnDef &column = table.columns[i];
         const Value &value = row.values[i];
         if (column.type == ColumnType::BigInt) {
-            append_i64(payload, value.integer);
+            require(8 <= payload_size - pos, "encoded put overflow on BIGINT");
+            write_i64_le(dst + pos, value.integer);
+            pos += 8;
         } else if (column.type == ColumnType::Varchar) {
-            append_u32(payload, static_cast<uint32_t>(value.text.size()));
-            payload += value.text;
+            require(4 <= payload_size - pos &&
+                        value.text.size() <= payload_size - pos - 4,
+                    "encoded put overflow on VARCHAR");
+            write_u32_le(dst + pos, static_cast<uint32_t>(value.text.size()));
+            pos += 4;
+            if (!value.text.empty()) {
+                std::memcpy(dst + pos, value.text.data(), value.text.size());
+                pos += value.text.size();
+            }
         } else if (column.type == ColumnType::Vector) {
             require(value.vector.size() == column.parameter,
                     "vector dimension mismatch while encoding");
-            for (float number : value.vector) append_float_bits(payload, number);
+            const size_t bytes =
+                static_cast<size_t>(column.parameter) * sizeof(float);
+            require(bytes <= payload_size - pos,
+                    "encoded put overflow on VECTOR");
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+            static_assert(std::numeric_limits<float>::is_iec559 &&
+                              sizeof(float) == 4,
+                          "little-endian vector memcpy requires IEEE-754 float32");
+            if (bytes > 0) {
+                std::memcpy(dst + pos, value.vector.data(), bytes);
+            }
+            pos += bytes;
+#else
+            for (float number : value.vector) {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &number, sizeof(bits));
+                write_u32_le(dst + pos, bits);
+                pos += 4;
+            }
+#endif
+        } else {
+            fail("storage_error", "invalid column type while encoding");
         }
     }
-    if (payload.size() > kMaxPayload) {
-        fail("storage_error", "row record too large");
-    }
+    require(pos == payload_size, "encoded put payload size mismatch");
+}
+
+std::string Database::encode_put(const Table &table, const Row &row) const {
+    const size_t payload_size = encoded_put_payload_size(table, row);
+    std::string payload(payload_size, '\0');
+    encode_put_into(table, row, &payload[0], payload_size);
     return payload;
 }
 
@@ -2492,7 +2737,14 @@ bool Database::row_cache_try_insert_if_fits(uint64_t offset, uint32_t table_id,
 }
 
 bool Database::compact_can_seed_row_cache(const Table &table) const noexcept {
-    if (table.live.empty()) return false;
+    // Bound opportunistic cold-build row_cache seeding so large vector tables
+    // served from CompactCache do not duplicate megabytes of heap Rows in
+    // row_cache_, cutting peak RSS while keeping small-table cold seeding and
+    // already-warm row_cache residency unchanged.
+    constexpr size_t kCompactColdSeedMaxRows = 1024;
+    if (table.live.empty() || table.live.size() > kCompactColdSeedMaxRows) {
+        return false;
+    }
     size_t min_row_cost = sizeof(RowCacheEntry) + 256;
     if (!table.columns.empty()) min_row_cost += 32;
     min_row_cost += table.columns.size() * sizeof(Value);
@@ -2681,6 +2933,52 @@ uint64_t Database::wal_append_record_impl(uint32_t type,
 uint64_t Database::wal_append_record(uint32_t type,
                                      const std::string &payload) {
     return wal_append_record_impl(type, payload, true);
+}
+
+uint64_t Database::wal_append_put_row(const Table &table, const Row &row,
+                                      size_t payload_size) {
+    if (!wal_active_ || fd_ < 0 || poisoned_) {
+        fail("storage_error", "log transaction is not active");
+    }
+    if (payload_size > kMaxPayload) {
+        fail("storage_error", "log record payload is too large");
+    }
+    if (wal_item_count_ >= std::numeric_limits<uint32_t>::max()) {
+        fail("storage_error", "transaction record count exhausted");
+    }
+    const uint64_t record_size =
+        static_cast<uint64_t>(kHeaderSize) + payload_size;
+    const uint64_t max_offset =
+        static_cast<uint64_t>(std::numeric_limits<off_t>::max());
+    if (record_size > max_offset ||
+        wal_cursor_ > max_offset - record_size) {
+        fail("storage_error", "transaction log offset overflow");
+    }
+    if (record_size > wal_buffer_capacity_) {
+        std::string payload(payload_size, '\0');
+        encode_put_into(table, row, &payload[0], payload_size);
+        return wal_append_record_impl(kRowPutRecord, payload, true);
+    }
+    const size_t size = static_cast<size_t>(record_size);
+    if (wal_buffer_size_ > wal_buffer_capacity_ - size) {
+        wal_flush();
+    }
+    if (wal_buffer_size_ == 0) wal_buffer_offset_ = wal_cursor_;
+    const uint64_t offset = wal_cursor_;
+    char *record_dst = wal_buffer_.get() + wal_buffer_size_;
+    char *payload_dst = record_dst + kHeaderSize;
+    encode_put_into(table, row, payload_dst, payload_size);
+    Header header;
+    header.magic = kLogMagic;
+    header.type = kRowPutRecord;
+    header.txid = wal_txid_;
+    header.payload_length = static_cast<uint32_t>(payload_size);
+    header.crc = crc32(payload_dst, payload_size);
+    encode_header_into(header, record_dst);
+    wal_buffer_size_ += size;
+    wal_cursor_ += record_size;
+    ++wal_item_count_;
+    return offset;
 }
 
 void Database::wal_append_commit() {
@@ -3038,8 +3336,7 @@ void Database::install_overlay_changes(
 }
 
 void Database::validate_search_mode(const std::string &mode) const {
-    std::string lowered = lower_ascii(mode);
-    if (lowered != "exact" && lowered != "ann") {
+    if (!ascii_iequals(mode, "exact") && !ascii_iequals(mode, "ann")) {
         fail("invalid_search_mode", "search_mode must be exact or ann");
     }
 }
@@ -3096,11 +3393,11 @@ Value Database::convert_literal(const ColumnDef &column,
         fail("type_mismatch", "text/vector column requires a string literal");
     }
     if (column.type == ColumnType::Varchar) {
-        std::vector<char32_t> decoded;
-        if (!utf8_decode(literal.text.view(), decoded)) {
+        size_t codepoints = 0;
+        if (!utf8_validate_and_count(literal.text.view(), codepoints)) {
             fail("invalid_utf8", "VARCHAR value is not valid UTF-8");
         }
-        if (enforce_varchar_length && decoded.size() > column.parameter) {
+        if (enforce_varchar_length && codepoints > column.parameter) {
             fail("value_too_long", "VARCHAR value exceeds declared length");
         }
         // Durable values own their bytes; never store the parser's view.
@@ -3124,7 +3421,6 @@ Row Database::build_insert_row(const Table &table,
                                const std::vector<Literal> &literals) const {
     Row row;
     row.values.resize(table.columns.size());
-    std::vector<bool> filled(table.columns.size(), false);
     if (columns.empty()) {
         if (literals.size() != table.columns.size()) {
             fail("invalid_value", "INSERT row has the wrong number of values");
@@ -3132,9 +3428,9 @@ Row Database::build_insert_row(const Table &table,
         for (size_t i = 0; i < table.columns.size(); ++i) {
             row.values[i] = convert_literal(table.columns[i], literals[i], true,
                                             true);
-            filled[i] = true;
         }
     } else {
+        std::vector<bool> filled(table.columns.size(), false);
         if (literals.size() != columns.size()) {
             fail("invalid_value", "INSERT column/value counts differ");
         }
@@ -3371,8 +3667,42 @@ ExecResult Database::execute_insert(const InsertStmt &stmt) {
     // table or transaction state changes.
     std::vector<Row> rows;
     rows.reserve(stmt.rows.size());
-    for (const auto &literals : stmt.rows) {
-        rows.push_back(build_insert_row(*table, stmt.columns, literals));
+    bool use_fast_col_map = false;
+    std::vector<uint32_t> col_map;
+    if (!stmt.columns.empty() && stmt.columns.size() == table->columns.size()) {
+        col_map.resize(stmt.columns.size());
+        std::vector<uint8_t> seen(table->columns.size(), 0);
+        use_fast_col_map = true;
+        for (size_t i = 0; i < stmt.columns.size(); ++i) {
+            auto it = table->column_by_name.find(lower_ascii(stmt.columns[i]));
+            if (it == table->column_by_name.end() || seen[it->second] != 0) {
+                use_fast_col_map = false;
+                break;
+            }
+            seen[it->second] = 1;
+            col_map[i] = it->second;
+        }
+    }
+    if (use_fast_col_map) {
+        for (const auto &literals : stmt.rows) {
+            if (literals.size() != stmt.columns.size()) {
+                fail("invalid_value", "INSERT column/value counts differ");
+            }
+            Row row;
+            row.values.resize(table->columns.size());
+            for (size_t i = 0; i < col_map.size(); ++i) {
+                const uint32_t col_idx = col_map[i];
+                row.values[col_idx] =
+                    convert_literal(table->columns[col_idx], literals[i], true,
+                                    true);
+            }
+            row.pk = row.values[table->pk_index].integer;
+            rows.push_back(std::move(row));
+        }
+    } else {
+        for (const auto &literals : stmt.rows) {
+            rows.push_back(build_insert_row(*table, stmt.columns, literals));
+        }
     }
     std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
         return a.pk < b.pk;
@@ -3415,8 +3745,11 @@ ExecResult Database::execute_insert(const InsertStmt &stmt) {
     // row copy or a deep-copied map<PK, Change>.
     size_t wal_capacity = kHeaderSize + 4;  // commit marker
     bool wal_large = false;
+    std::vector<size_t> payload_sizes;
+    payload_sizes.reserve(rows.size());
     for (const Row &row : rows) {
         const size_t payload = encoded_put_payload_size(*table, row);
+        payload_sizes.push_back(payload);
         const size_t record = kHeaderSize + payload;
         if (record > kWalBatchLimitBytes) {
             wal_large = true;
@@ -3452,9 +3785,9 @@ ExecResult Database::execute_insert(const InsertStmt &stmt) {
     }
     try {
         wal_begin(wal_large ? kWalBatchLimitBytes : wal_capacity);
-        for (const Row &row : rows) {
-            std::string payload = encode_put(*table, row);
-            offsets.push_back(wal_append_record(kRowPutRecord, payload));
+        for (size_t i = 0; i < rows.size(); ++i) {
+            offsets.push_back(
+                wal_append_put_row(*table, rows[i], payload_sizes[i]));
         }
         wal_append_commit();
         wal_finish();
@@ -6408,6 +6741,15 @@ bool Database::ann_try_topk(const SelectPlan &plan, const Table &table,
                 return fallback();
             }
             for (uint32_t position = start; position < end; ++position) {
+                if (residual.empty() && end - position > 2) {
+                    const uint32_t future_row =
+                        eq_index->postings[position + 2];
+                    if (future_row < count) {
+                        prefetch_vector_row(cache.vectors.data(),
+                                            cache.vectors.size(), dim,
+                                            future_row);
+                    }
+                }
                 if (!consider_row(eq_index->postings[position])) {
                     return fallback();
                 }
@@ -6591,17 +6933,18 @@ bool Database::ann_try_topk(const SelectPlan &plan, const Table &table,
     // as the former vector heap; no mutation occurs during this scan.
     const ApproxCandidate *active = heap.data();
     const size_t active_size = heap.size();
+    const bool rerank_simd_ok = exact_simd_state_ok();
+    ExactPreparedQuery prepared_rerank_query;
+    if (rerank_simd_ok && active_size >= 4) {
+        exact_prepare_query(query.data(), dim, prepared_rerank_query);
+    }
     for (size_t active_index = 0; active_index < active_size; ++active_index) {
         const ApproxCandidate &candidate = active[active_index];
         const float *base = cache.vectors.data() +
                             static_cast<size_t>(candidate.row) * dim;
-        double sum = 0.0;
-        for (uint32_t i = 0; i < dim; ++i) {
-            const double difference =
-                static_cast<double>(base[i]) -
-                static_cast<double>(query[i]);
-            sum += difference * difference;
-        }
+        const double sum = exact_l2_sq_authoritative(
+            base, query.data(), prepared_rerank_query.data, dim,
+            rerank_simd_ok);
         const double distance = std::sqrt(sum);
         if (!std::isfinite(distance)) {
             fail("value_out_of_range", "distance is not a finite number");
@@ -6680,17 +7023,14 @@ std::vector<OutValue> Database::compact_materialize(
         }
         return nullptr;
     };
+    const bool materialize_simd_ok = exact_simd_state_ok();
     auto compact_distance = [&](const std::vector<float> &query) -> double {
         if (query.size() != cache.vector_dim) {
             fail("dimension_mismatch", "compact distance dimension mismatch");
         }
         const float *base = &cache.vectors[row * cache.vector_dim];
-        double sum = 0.0;
-        for (size_t i = 0; i < cache.vector_dim; ++i) {
-            double difference = static_cast<double>(base[i]) -
-                                static_cast<double>(query[i]);
-            sum += difference * difference;
-        }
+        const double sum = exact_l2_sq_authoritative(
+            base, query.data(), nullptr, cache.vector_dim, materialize_simd_ok);
         double result = std::sqrt(sum);
         if (!std::isfinite(result)) {
             fail("value_out_of_range", "distance is not a finite number");
@@ -7044,13 +7384,17 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     const std::vector<BoundPredicate> &scan_bound =
         eq_index == nullptr ? bound : residual;
     const size_t total_rows = cache.pks.size();
-    // Selective equality is always cheaper through the existing exact posting
-    // lane; do not build a lazy IVF just to filter it.  The threshold keeps the
-    // historical exact path for <=1500 and extends it to N/4 for larger views.
+    // An equality bucket is already the complete candidate set. Its ANN
+    // route does not prune clusters: it scans this same set into a 6*K
+    // shortlist and reranks it. For the float-screen/small-heap shape, reuse
+    // the exact scanner directly and avoid training an unused global IVF.
+    // Narrow buckets retain the existing policy at all dimensions/LIMITs.
     const size_t exact_eq_limit =
         std::max<size_t>(1500, total_rows / 4);
     if (allow_ann_now && total_rows >= 1024 &&
-        (eq_index == nullptr || eq_count > exact_eq_limit) &&
+        (eq_index == nullptr || (eq_count > exact_eq_limit &&
+            !(limit <= 64 && cache.vector_dim >= 32 &&
+              cache.vector_dim <= 4096))) &&
         ann_matching_index(table, vector_column)) {
         // eq_index is borrowed from cache.equality.  The ANN path may build or
         // discard IVF and record a negative memo, but never mutates equality
@@ -7108,18 +7452,26 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     };
     WinnerStore winners;
     winners.limit = limit;
+    const bool exact_simd_ok = exact_simd_state_ok();
     const bool exact_screen_enabled =
-        cache.vector_dim >= 8 && cache.vector_dim <= 65536 &&
-        exact_simd_state_ok();
+        cache.vector_dim >= 8 && cache.vector_dim <= 65536 && exact_simd_ok;
     const float *exact_query = distance_output.query.data();
     double exact_cutoff_sq = 0.0;
     double exact_cutoff_worst = 0.0;
     bool exact_cutoff_valid = false;
+    float exact_float_cutoff = 0.0f;
+    bool exact_float_cutoff_valid = false;
     // Materialize the immutable query once for this enabled exact scan.  A
     // failed heap allocation leaves data null and the scan falls back to the
     // unchanged f32/f32 kernel per row; it never disables the whole screen and
     // never changes SQL error semantics.
     ExactPreparedQuery prepared_exact_query;
+    ExactScreenSelector exact_screen_selector;
+    // If screening repeatedly fails to save an ordered distance, temporarily
+    // do that distance directly. Periodic probes restore screening when the
+    // distribution changes; this controls work only, never row eligibility.
+    unsigned exact_screen_misses = 0;
+    size_t exact_screen_retry_at = 0;
     if (exact_screen_enabled) {
         exact_prepare_query(exact_query,
                             static_cast<size_t>(cache.vector_dim),
@@ -7137,6 +7489,15 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
 #endif
         size_t row = candidate;
         if (eq_index != nullptr) {
+            if (scan_bound.empty() && candidate + 2 < candidate_rows) {
+                const uint32_t future_row =
+                    eq_index->postings[posting_start + candidate + 2];
+                if (future_row < total_rows) {
+                    prefetch_vector_row(cache.vectors.data(),
+                                        cache.vectors.size(),
+                                        cache.vector_dim, future_row);
+                }
+            }
             row = eq_index->postings[posting_start + candidate];
             if (row >= total_rows) {
                 compact_clear_data();
@@ -7152,27 +7513,47 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
         }
         if (!matches) continue;
         const float *base = &cache.vectors[row * cache.vector_dim];
-        if (exact_screen_enabled && winners.size() == limit) {
+        if (exact_screen_enabled && winners.size() == limit &&
+            candidate >= exact_screen_retry_at) {
             const double worst = winners.worst().distance;
             if (!exact_cutoff_valid || exact_cutoff_worst != worst) {
                 exact_cutoff_valid =
                     exact_screen_cutoff(worst, exact_cutoff_sq);
                 exact_cutoff_worst = worst;
+                exact_float_cutoff_valid = exact_cutoff_valid &&
+                    exact_screen_selector.misses < 16 &&
+                    exact_float_screen_cutoff(exact_cutoff_sq, cache.vector_dim,
+                                               exact_float_cutoff);
             }
             if (exact_cutoff_valid) {
                 double simd_sum = 0.0;
                 double lower_bound = 0.0;
-                if (exact_screen_lower_bound_prepared(
+                bool coarse_reject = false;
+#ifdef MVDB_ANN_X86_INTRINSICS
+                if (exact_screen_selector.misses < 16) {
+                    if (exact_float_cutoff_valid) {
+                        const float sum = ann_l2_sq_float32_avx2(
+                            base, exact_query, cache.vector_dim);
+                        coarse_reject = std::isfinite(sum) && sum > exact_float_cutoff;
+                    }
+                    if (coarse_reject) exact_screen_selector.misses = 0;
+                    else ++exact_screen_selector.misses;
+                }
+#endif
+                if (coarse_reject || exact_screen_lower_bound_prepared(
                         base, exact_query, prepared_exact_query.data,
                         cache.vector_dim, simd_sum, lower_bound)) {
 #ifdef MVDB_STAGE2_TEST_COUNTERS
                     ++mvdb_stage2_exact_simd_rows;
                     record_exact_prepared_row(prepared_exact_query.kind);
 #endif
-                    if (lower_bound > exact_cutoff_sq) {
+                    if (coarse_reject || lower_bound > exact_cutoff_sq) {
 #ifdef MVDB_STAGE2_TEST_COUNTERS
                         ++mvdb_stage2_exact_certified_skips;
+                        if (exact_screen_misses == 16)
+                            ++mvdb_stage2_exact_screen_recoveries;
 #endif
+                        exact_screen_misses = 0;
                         continue;
                     }
 #ifdef MVDB_STAGE2_TEST_COUNTERS
@@ -7180,13 +7561,22 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
 #endif
                 }
             }
+            if (exact_screen_misses < 16) ++exact_screen_misses;
+            if (exact_screen_misses == 16) {
+                // Compact candidate count is bounded by the cache budget.
+                // Try again after at most 64 candidate positions, even if
+                // the current near-tie/winner-heavy run lasts much longer.
+                exact_screen_retry_at = candidate + 65;
+            }
         }
-        double sum = 0.0;
-        for (uint32_t i = 0; i < cache.vector_dim; ++i) {
-            double difference = static_cast<double>(base[i]) -
-                                static_cast<double>(distance_output.query[i]);
-            sum += difference * difference;
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+        else if (exact_screen_enabled && winners.size() == limit) {
+            ++mvdb_stage2_exact_screen_backoff_rows;
         }
+#endif
+        const double sum = exact_l2_sq_authoritative(
+            base, exact_query, prepared_exact_query.data, cache.vector_dim,
+            exact_simd_ok);
         double distance = std::sqrt(sum);
         if (!std::isfinite(distance)) {
             fail("value_out_of_range", "distance is not a finite number");
@@ -7405,7 +7795,7 @@ ExecResult Database::execute_select(const SelectStmt &stmt,
         const size_t limit = limit_to_size(plan.limit);
         if (!tx_active_ &&
             compact_try_topk(plan, table, limit,
-                             lower_ascii(search_mode) == "ann", result)) {
+                             ascii_iequals(search_mode, "ann"), result)) {
             return result;
         }
         compact_note_exact_rows(table, table.live.size());
@@ -7437,6 +7827,7 @@ ExecResult Database::execute_select(const SelectStmt &stmt,
         // frame for the entire borrowed-row callback.  The lambda captures it
         // by reference so the prepared stack/heap pointer is never copied.
         ExactPreparedQuery prepared_exact_query;
+        ExactScreenSelector exact_screen_selector;
         if (exact_screen_enabled) {
             exact_prepare_query(exact_query, exact_dim,
                                 prepared_exact_query);
@@ -7456,10 +7847,10 @@ ExecResult Database::execute_select(const SelectStmt &stmt,
                 if (exact_cutoff_valid) {
                     double simd_sum = 0.0;
                     double lower_bound = 0.0;
-                    if (exact_screen_lower_bound_prepared(
+                    if (exact_screen_selector.lower_bound(
                             candidate_vector.data(), exact_query,
-                            prepared_exact_query.data, exact_dim, simd_sum,
-                            lower_bound)) {
+                            prepared_exact_query.data, exact_dim, exact_cutoff_sq,
+                            simd_sum, lower_bound)) {
 #ifdef MVDB_STAGE2_TEST_COUNTERS
                         ++mvdb_stage2_exact_simd_rows;
                         record_exact_prepared_row(prepared_exact_query.kind);

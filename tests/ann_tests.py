@@ -691,25 +691,100 @@ def test_full_coverage_equality_bucket_locality(runner, base):
     check(exact_step["rows"] == ann_step["rows"],
           "equality-bucket full-coverage ANN differs from exact")
     state = result["state"]
-    check(state["allow_pruning"] == 0 and state["ivf_mode"] == 1 and
-          state["flat_builds"] == 1 and state["cluster_builds"] == 0,
-          f"fixture did not publish FlatOnly: {state}")
-    check(state["queries"] == 1,
-          f"equality-bucket ANN did not complete: {state}")
-    check(state["eq_bucket_queries"] == 1 and
-          state["eq_bucket_rows"] == 2000,
-          f"selected equality bucket was not traversed exactly: {state}")
-    check(state["contiguous_queries"] == 0 and
-          state["contiguous_rows"] == 0,
-          f"equality bucket incorrectly used full contiguous rows: {state}")
-    check(state["nprobe_last"] == 0 and state["probes"] == 0 and
-          state["clusters"] == 0 and state["skipped"] == 0,
-          f"equality-bucket full coverage did cluster work: {state}")
-    check(state["candidates"] == 2000,
-          f"ANN row visits are not the selected bucket cardinality: {state}")
-    check(state["shortlist"] == 64 and state["reranks"] == 64 and
-          state["fallbacks"] == 0,
-          f"equality-bucket shortlist/rerank bound unexpected: {state}")
+    # High-dimensional small-K EQ scans now use the screened exact lane
+    # before IVF admission. Assert real visits and absence of unused training,
+    # while preserving all residual-filter/output checks above.
+    check(state["ivf_valid"] == 0 and state["build_attempts"] == 0 and
+          state["builds"] == 0 and state["queries"] == 0,
+          f"screened equality scan unnecessarily used IVF: {state}")
+    check(state["exact_candidates"] == 4000 and
+          state["exact_full_scan_rows"] == 0,
+          f"two exact/EQ scans did not each visit the 2000-row bucket: {state}")
+    for name in ("contiguous_queries", "contiguous_rows", "eq_bucket_queries",
+                 "eq_bucket_rows", "nprobe_last", "probes", "clusters",
+                 "skipped", "candidates", "shortlist", "reranks", "fallbacks"):
+        check(state[name] == 0, f"direct EQ scan performed ANN {name}: {state}")
+
+
+
+def test_screened_eq_dispatch_boundaries(runner, base):
+    """Dimensions/LIMIT gates and existing-IVF reuse preserve exact answers."""
+    for dim in (31, 32, 33, 128):
+        data = uniform_dataset(2400, dim, 4200 + dim)
+        for index, row in enumerate(data):
+            row["category"] = "keep" if index < 2000 else "other"
+        q = [f32(0.1)] * dim
+        qtext = vector_text(q)
+        values = ["(%d,'%s',%d,'%s')" % (
+            row["id"], row["category"], row["grp"], vector_text(row["vector"]))
+            for row in data]
+        lines = [f"E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), grp BIGINT, v VECTOR({dim}));",
+                 "E INSERT INTO t VALUES " + ",".join(values) + ";",
+                 "E CREATE VECTOR INDEX t_v ON t(v);", "#state"]
+        limits = (10, 64, 65, 10)
+        for limit in limits:
+            lines.append(f"A SELECT id,L2_DISTANCE(v,'{qtext}') AS d FROM t WHERE category='keep' ORDER BY d LIMIT {limit};")
+            lines.append("#state")
+        result = runner.helper(base, lines, name=f"dim-{dim}")
+        check(not result["errors"], f"dispatch helper errors: {result['errors']}")
+        expected = sorted([[row["id"], l2_sequential_f32(row["vector"], q)]
+                           for row in data if row["category"] == "keep"],
+                          key=lambda r: (r[1], r[0]))
+        actual_steps = result["steps"][3:]
+        check(len(actual_steps) == len(limits), "missing dispatch results")
+        for step, limit in zip(actual_steps, limits):
+            actual = step["rows"]; wanted = expected[:limit]
+            check([r[0] for r in actual] == [r[0] for r in wanted],
+                  f"dispatch dim={dim} limit={limit} IDs differ")
+            check([struct.pack('d', r[1]) for r in actual] ==
+                  [struct.pack('d', r[1]) for r in wanted],
+                  f"dispatch dim={dim} limit={limit} distance bits differ")
+        _, first, at64, at65, reused, final = result["states"]
+        check(final == reused, "final state changed without a query")
+        if dim >= 32:
+            for state, visits in [(first, 2000), (at64, 4000)]:
+                check(state["build_attempts"] == 0 and state["ivf_valid"] == 0 and
+                      state["queries"] == 0 and state["eq_bucket_rows"] == 0 and
+                      state["shortlist"] == 0 and state["reranks"] == 0 and
+                      state["exact_candidates"] == visits and state["exact_full_scan_rows"] == 0,
+                      f"screened EQ did not bypass ANN at dim={dim}: {state}")
+            check(at65["builds"] == 1 and at65["eq_bucket_rows"] == 2000,
+                  f"LIMIT 65 did not retain the previous ANN route: {at65}")
+            check(reused["builds"] == at65["builds"] and
+                  reused["eq_bucket_rows"] == at65["eq_bucket_rows"] and
+                  reused["exact_candidates"] == at65["exact_candidates"] + 2000 and
+                  reused["ivf_valid"] == at65["ivf_valid"] == 1,
+                  f"screened EQ mutated or used the retained IVF: {reused}")
+        else:
+            check(first["builds"] == 1 and first["eq_bucket_rows"] == 2000,
+                  f"dimension 31 did not retain the previous ANN route: {first}")
+        if dim >= 32:
+            # Reopen, then exercise overlay rollback, committed invalidation
+            # and crash recovery after the newly dispatched filtered query.
+            session = runner.session(base, name=f"dim-{dim}")
+            sql = f"SELECT id,L2_DISTANCE(v,'{qtext}') AS d FROM t WHERE category='keep' ORDER BY d LIMIT 10;"
+            victim = expected[0][0]
+            removed = [row for row in expected if row[0] != victim]
+            def verify(wanted):
+                actual = session.ok(sql, mode="ann")["rows"]
+                check([row[0] for row in actual] == [row[0] for row in wanted[:10]],
+                      "dispatch lifecycle IDs differ")
+                check([struct.pack('d', row[1]) for row in actual] ==
+                      [struct.pack('d', row[1]) for row in wanted[:10]],
+                      "dispatch lifecycle distance bits differ")
+            try:
+                verify(expected)
+                session.ok("BEGIN;")
+                session.ok(f"DELETE FROM t WHERE id={victim};")
+                verify(removed)
+                session.ok("ROLLBACK;")
+                verify(expected)
+                session.ok(f"DELETE FROM t WHERE id={victim};")
+                verify(removed)
+                session.kill(); session.start()
+                verify(removed)
+            finally:
+                session.shutdown()
 
 
 def test_multiple_l2_outputs_distance_reuse(runner, base):
@@ -1744,6 +1819,61 @@ def test_exact_simd_screen_counters(runner, base):
           f"exact query entered ANN construction: {state}")
 
 
+def test_exact_screen_backoff_and_recovery(runner, base):
+    """Inconclusive prefixes back off; later far rows restore certified work."""
+    for dim in [32, 129]:
+        data = []
+        for i in range(1200):
+            vector = [1.0 if i < 300 else 4.0] * dim
+            data.append({'id': i - 600, 'vector': vector})
+        values = ["(%d,'keep','%s')" % (row['id'], vector_text(row['vector']))
+                  for row in data]
+        lines = [f'E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), v VECTOR({dim}));']
+        for start in range(0, len(values), 64):
+            lines.append('E INSERT INTO t VALUES ' + ','.join(values[start:start + 64]) + ';')
+        lines.append('#state')
+        queries = []
+        for where in ['', " WHERE category='keep'", " WHERE category='keep' AND id>-500"]:
+            for value in [4.0, 0.0, 4.0]:
+                q = [value] * dim
+                queries.append((where, q))
+                lines.append(f"E SELECT id,L2_DISTANCE(v,'{vector_text(q)}') AS d FROM t{where} ORDER BY d LIMIT 10;")
+                lines.append('#state')
+        result = runner.helper(base / f'dim-{dim}', lines)
+        scalar = runner.helper(base / f'dim-{dim}', lines, name='nosimd', nosimd=True)
+        check(result['errors'] == [] and scalar['errors'] == [], 'screen backoff SQL errors')
+        steps = result['steps'][-len(queries):]
+        for index, ((where, query), step) in enumerate(zip(queries, steps)):
+            expected = []
+            for row in data:
+                if 'id>-500' in where and row['id'] <= -500:
+                    continue
+                squared = 0.0
+                for x, y in zip(row['vector'], query):
+                    difference = x - y
+                    squared += difference * difference
+                expected.append([row['id'], math.sqrt(squared)])
+            expected.sort(key=lambda row: (row[1], row[0]))
+            expected = expected[:10]
+            for actual in [step['rows'], scalar['steps'][-len(queries) + index]['rows']]:
+                check([r[0] for r in actual] == [r[0] for r in expected], 'screen backoff changed winners')
+                check([struct.pack('d', r[1]) for r in actual] == [struct.pack('d', r[1]) for r in expected], 'screen backoff changed distance bits')
+        states = result['states']
+        if result['state'].get('exact_state') == 1:
+            deltas = [{key: states[i + 1][key] - states[i][key]
+                       for key in ['exact_simd_rows', 'exact_certified_skips',
+                                   'exact_screen_backoff_rows', 'exact_screen_recoveries']}
+                      for i in range(len(queries))]
+            for i in range(0, len(queries), 3):
+                check(deltas[i] == deltas[i + 2], f'backoff state leaked across queries: {deltas}')
+                check(deltas[i]['exact_screen_backoff_rows'] > 500, f'tie run did not back off: {deltas}')
+                check(deltas[i + 1]['exact_screen_recoveries'] >= 1, f'far suffix did not restore screening: {deltas}')
+                check(deltas[i + 1]['exact_certified_skips'] > 800, f'far suffix lost certified pruning: {deltas}')
+        check(scalar['state']['exact_screen_backoff_rows'] == 0 and
+              scalar['state']['exact_screen_recoveries'] == 0,
+              'disabled SIMD path used screen scheduling')
+
+
 def test_exact_prepared_query_stack_heap_fallback(runner, base):
     rows = 1200
     dims = (128, 129)
@@ -2472,6 +2602,7 @@ TESTS = [
     test_ivf_subset_and_quality_counters,
     test_clustered_positive_proactive_cap,
     test_full_coverage_equality_bucket_locality,
+    test_screened_eq_dispatch_boundaries,
     test_multiple_l2_outputs_distance_reuse,
     test_flat_eq_cutoff_ties_and_shortlist_shapes,
     test_bounded_ann_heap_stack_vector_routes,
@@ -2485,6 +2616,7 @@ TESTS = [
     test_limit64_replace_worst_counter,
     test_bound_predicates_selected_condition_only,
     test_exact_simd_screen_counters,
+    test_exact_screen_backoff_and_recovery,
     test_exact_prepared_query_stack_heap_fallback,
     test_recall_uniform_and_clustered,
     test_ties_signed_pk_duplicates_large_limit,

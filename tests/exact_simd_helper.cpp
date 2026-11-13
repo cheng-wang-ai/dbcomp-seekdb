@@ -37,6 +37,9 @@ extern "C" int mvdb_stage2_test_exact_screen_prepared(
     const float *candidate, const float *query, std::size_t dim,
     double worst_distance, double *simd_sum, double *lower_bound,
     double *cutoff_sq, int *prepared_kind);
+extern "C" int mvdb_stage2_test_exact_ordered_sq(
+    const float *candidate, const float *query, std::size_t dim,
+    int use_prepared, double *ordered_sq);
 
 namespace {
 
@@ -70,6 +73,17 @@ bool run_case(const std::string &name, const std::vector<float> &a,
     }
     const double exact = std::sqrt(exact_sq);
     const std::size_t dim = a.size();
+    double ordered_raw_sq = 0.0;
+    double ordered_prep_sq = 0.0;
+    mvdb_stage2_test_exact_ordered_sq(a.data(), b.data(), dim, 0,
+                                      &ordered_raw_sq);
+    mvdb_stage2_test_exact_ordered_sq(a.data(), b.data(), dim, 1,
+                                      &ordered_prep_sq);
+    if (!same_double(ordered_raw_sq, exact_sq) ||
+        !same_double(ordered_prep_sq, exact_sq)) {
+        std::printf("FAIL %s ordered_sq bit mismatch\n", name.c_str());
+        return false;
+    }
     const int expected_kind =
         dim >= 8 && dim <= 65536 ? (dim <= 128 ? 1 : 2) : 0;
 

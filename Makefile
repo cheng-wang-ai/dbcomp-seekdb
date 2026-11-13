@@ -1,5 +1,5 @@
 CXX ?= g++
-CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Wpedantic
+CXXFLAGS ?= -std=c++17 -O3 -DNDEBUG -Wall -Wextra -Wpedantic
 CPPFLAGS ?= -Isrc
 # Separate from CXXFLAGS so command-line/environment CXXFLAGS cannot drop the
 # exact-arithmetic flags.  They are appended to both compile and link commands.
