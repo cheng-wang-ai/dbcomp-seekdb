@@ -491,7 +491,6 @@ def test_ivf_subset_and_quality_counters(runner, base):
     check(recall >= 0.99,
           f"capped clustered ANN recall below 0.99: {recall}")
     state = result["state"]
-    check(state["queries"] == 1, f"clustered ANN did not succeed: {state}")
     check(state["ivf_valid"] == 1 and state["ivf_clusters"] == 64 and
           state["ivf_mode"] == 2 and state["cluster_builds"] == 1 and
           state["flat_builds"] == 0,
@@ -503,17 +502,25 @@ def test_ivf_subset_and_quality_counters(runner, base):
     check(0 < state["nprobe_last"] <= 16,
           f"clustered probing exceeded the bounded cap: {state}")
     if state["proactive_truncations"] > 0:
-        # A positive cap stop must show at least the initial 12 probes.
+        # A cap is not a correctness certificate for unvisited clusters.
         check(12 <= state["nprobe_last"] <= 16,
               f"proactive cap used an out-of-range probe count: {state}")
+        check(state["queries"] == 0 and state["fallbacks"] == 1 and
+              state["shortlist"] == 0 and state["reranks"] == 0,
+              f"capped prefix must fall back before ANN reranking: {state}")
+        check(ann_step["rows"] == exact_step["rows"],
+              "capped clustered fallback differs from exact")
     else:
-        # No proactive cap: geometric radius exclusions completed the sweep.
+        # No proactive cap: retain the existing untruncated ANN coverage.
+        # These route checks do not establish a mathematical exactness proof.
+        check(state["queries"] == 1 and state["fallbacks"] == 0,
+              f"untruncated clustered ANN did not succeed: {state}")
+        check(state["shortlist"] == 64 and state["reranks"] == 64,
+              f"untruncated shortlist/rerank counters are unexpected: {state}")
         check(state["skipped"] > 0,
               f"completed clustered sweep recorded no exclusions: {state}")
         check(state["nprobe_last"] + state["skipped"] == 64,
               f"clustered sweep did not account for all 64 clusters: {state}")
-    check(state["shortlist"] == 64 and state["reranks"] == 64,
-          f"clustered shortlist/rerank counters are unexpected: {state}")
     check(state["candidates"] < 2048,
           f"clustered probe visited every row: {state}")
     check(state["reranks"] < state["candidates"],
@@ -577,16 +584,11 @@ def test_ivf_subset_and_quality_counters(runner, base):
 
 
 def test_clustered_positive_proactive_cap(runner, base):
-    """A full-shortlist clustered query must prove a real proactive cap stop.
+    """The historical positive-cap fixture now requires early exact fallback.
 
-    Sixty-four clusters are separated by 10 units on the first coordinate;
-    each has 16 points with unique positive offsets 1e-4..1.6e-3 and zeros
-    elsewhere.  The grp < 5 predicate leaves five matching rows per cluster:
-    ten probes contribute 50 matches, the thirteenth fills the 64-entry
-    shortlist, and the next loop iteration proactively stops before any radius
-    pruning.  Expected rows/distances come from the exact query and full exact
-    reference; this is route proof, not a performance or independent-recall
-    certificate.
+    Its original grp < 5 predicate and full reference remain unchanged.
+    Residual-only filters cannot safely use global IVF probe caps, so no ANN
+    build, candidate scan or reranking may precede the exact fallback.
     """
     dim = 8
     rows = []
@@ -641,23 +643,16 @@ def test_clustered_positive_proactive_cap(runner, base):
     check(recall >= 0.99,
           f"positive-cap ANN recall below 0.99: {recall}")
     state = result["state"]
-    check(state["ivf_mode"] == 2 and state["ivf_clusters"] == 64 and
-          state["ivf_row_count"] == 1024 and
-          state["cluster_builds"] == 1 and state["flat_builds"] == 0 and
-          state["allow_pruning"] == 1,
-          f"positive-cap fixture did not build Clustered: {state}")
-    check(state["queries"] == 1 and state["fallbacks"] == 0,
-          f"positive-cap query did not complete via ANN: {state}")
-    check(state["proactive_truncations"] >= 1,
-          f"positive-cap route did not record proactive truncation: {state}")
-    check(state["nprobe_last"] == 13 and state["skipped"] == 0,
-          f"positive-cap route did not stop after 13 clean probes: {state}")
-    check(state["candidates"] == 208 and state["candidates"] < 1024,
-          f"positive-cap route did not visit exactly the capped rows: {state}")
-    check(state["shortlist"] == 64 and state["reranks"] == 64,
-          f"positive-cap shortlist/rerank counters are unexpected: {state}")
-    check(state["probes"] == 1 and state["clusters"] == 64,
-          f"positive-cap route counters are inconsistent: {state}")
+    check(ann_step["rows"] == exact_step["rows"],
+          "residual-filter fallback differs from exact")
+    check(state["fallbacks"] == 1 and state["queries"] == 0,
+          f"residual-filter query did not fall back exactly once: {state}")
+    for counter in ("build_attempts", "builds", "ivf_valid", "cluster_builds",
+                    "flat_builds", "probes", "clusters", "nprobe_last",
+                    "candidates", "shortlist", "reranks", "skipped",
+                    "proactive_truncations"):
+        check(state[counter] == 0,
+              f"early residual-filter fallback performed {counter}: {state}")
 
 
 def test_full_coverage_equality_bucket_locality(runner, base):
@@ -1003,7 +998,7 @@ def test_flat_underfull_complete(runner, base):
     limit = 10
     cases = [
         ("id < 0", 0),
-        ("id = 777", 1),
+        ("id >= 777 AND id < 778", 1),
         ("id >= 100 AND id < 105", 5),
         # Forty rows match, so the complete-underfull rerank guard still sees
         # all 40; LIMIT 10 means only the closest 10 are returned.
@@ -1062,11 +1057,8 @@ def test_clustered_truncated_underfull_fallback(runner, base):
     values = ["(%d,'%s',%d,'%s')" % (
         row["id"], row["category"], row["grp"],
         vector_text(row["vector"])) for row in data]
-    # Probe near cluster 0, not the ring origin.  The 64-centroid distances then
-    # have a clear near group, so the weak-centroid guard must retain the
-    # proactive caps.  The id filter still leaves only five matches, so the
-    # shortlist never fills at the initial boundary; the maximum-16 cap must
-    # truncate and force the incomplete-underfull exact fallback asserted below.
+    # Preserve the original five-match PK filter and exact-result oracle.
+    # Residual-only filters now fall back before constructing/probing IVF.
     query = [centers[0][i] + 0.03 for i in range(8)]
     qtext = vector_text(query)
     sql = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
@@ -1083,18 +1075,15 @@ def test_clustered_truncated_underfull_fallback(runner, base):
     check(exact_step["rows"] == ann_step["rows"],
           "truncated underfull fallback differs from exact")
     state = result["state"]
-    check(state["ivf_mode"] == 2 and state["cluster_builds"] == 1,
-          f"clustered fixture did not publish Clustered: {state}")
     check(state["queries"] == 0 and state["fallbacks"] == 1,
-          f"truncated underfull query did not safely fall back: {state}")
-    check(state["proactive_truncations"] == 1 and
-          state["incomplete_underfulls"] == 1 and
-          state["complete_underfulls"] == 0,
-          f"truncation/underfull counters are not honest: {state}")
-    check(12 <= state["nprobe_last"] <= 16,
-          f"truncated query did not honor the bounded probe cap: {state}")
-    check(state["candidates"] < 2048,
-          f"truncated query visited every row: {state}")
+          f"underfull residual filter did not fall back exactly once: {state}")
+    for counter in ("build_attempts", "builds", "ivf_valid", "cluster_builds",
+                    "flat_builds", "probes", "clusters", "nprobe_last",
+                    "candidates", "shortlist", "reranks", "skipped",
+                    "proactive_truncations", "incomplete_underfulls",
+                    "complete_underfulls"):
+        check(state[counter] == 0,
+              f"early underfull fallback performed {counter}: {state}")
 
 
 def test_clustered_large_eq_reuses_postings(runner, base):
@@ -1183,11 +1172,12 @@ def test_flat_lifecycle_and_reuse(runner, base):
     sql_filtered = (f"SELECT id, L2_DISTANCE(v,'{qtext}') AS d FROM t "
                     f"WHERE grp >= 3 ORDER BY d LIMIT 10;")
     inserted = vector_text([0.01] * dim)
-    # A successful write resets both stability counters.  The first seven ANN
-    # queries stay on the row-cache/exact lane, query eight builds compact, and
-    # only ANN query thirty-two may rebuild the IVF.  Drive the full window and
-    # require every intermediate answer to stay exact-equal.
-    post_insert_ann = ["A " + sql] * 32
+    # A successful write resets both stability counters. Under Stage 9 row-work
+    # amortization, 8N exact rows trigger compact rebuild and 64N exact rows
+    # trigger IVF rebuild. Drive the full window and require every
+    # intermediate answer to stay exact-equal.
+    post_insert_ann = ["A " + sql] * 64
+    post_index_ann = ["A " + sql] * 64
     lines = [
         "E CREATE TABLE t (id BIGINT PRIMARY KEY, category VARCHAR(8), "
         "grp BIGINT, v VECTOR(32));",
@@ -1199,14 +1189,15 @@ def test_flat_lifecycle_and_reuse(runner, base):
         "E INSERT INTO t VALUES (1200,'keep',0,'" + inserted + "');",
         *post_insert_ann, "#state",
         "E CREATE VECTOR INDEX t_v2 ON t(v);",
-        "E " + sql, "A " + sql, "#state",
+        "E " + sql, *post_index_ann, "#state",
     ]
     first = runner.helper(base, lines)
     steps = first["steps"]
     states = first["states"]
     check(first["errors"] == [], f"flat lifecycle helper errors: {first}")
-    check(len(steps) == 44 and
-          [step["step"] for step in steps] == list(range(1, 45)),
+    expected_steps = 4 + 5 + 64 + 2 + 64
+    check(len(steps) == expected_steps and
+          [step["step"] for step in steps] == list(range(1, expected_steps + 1)),
           f"unexpected flat lifecycle step layout: {first['stdout']}")
     # Five explicit lifecycle states plus the helper's automatic FINAL state.
     check(len(states) == 5 + 1,
@@ -1217,12 +1208,16 @@ def test_flat_lifecycle_and_reuse(runner, base):
           "first FlatOnly exact/ANN rows differ")
     check(steps[5]["rows"] == steps[6]["rows"] == steps[7]["rows"],
           "filtered FlatOnly exact/ANN/reuse rows differ")
-    post_insert_steps = steps[9:41]
-    check(len(post_insert_steps) == 32 and
+    post_insert_steps = steps[9:73]
+    check(len(post_insert_steps) == 64 and
           all(step["rows"] == post_insert_steps[0]["rows"]
               for step in post_insert_steps),
           "post-insert threshold window changed an intermediate exact answer")
-    check(steps[42]["rows"] == steps[43]["rows"],
+    post_index_exact = steps[74]
+    post_index_steps = steps[75:139]
+    check(len(post_index_steps) == 64 and
+          all(step["rows"] == post_index_exact["rows"]
+              for step in post_index_steps),
           "post-index FlatOnly exact/ANN rows differ")
 
     s0, s1, s2, s3, s4 = states[:5]
@@ -1294,14 +1289,17 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s3["index_epoch"] == s2["index_epoch"] and
           s3["ivf_row_count"] == 1201,
           f"row mutation did not rebuild FlatOnly exactly once: {s3}")
-    check(s3["queries"] == 0 and s3["fallbacks"] == 4 and
+    # Queries 1..7 fall back from compact_try_topk; query 8 builds compact and
+    # then queries 8..63 enter ann_try_topk + exact fallback, plus query 64
+    # FlatOnly exact fallback => 57 fallbacks (3 + 57 = 60).
+    check(s3["queries"] == 0 and s3["fallbacks"] == 60 and
           s3["contiguous_queries"] == 0 and s3["candidates"] == 0 and
           s3["shortlist"] == 0 and s3["reranks"] == 0,
           f"post-insert FlatOnly counters are unexpected: {s3}")
 
     # CREATE INDEX is durable DDL: append_transaction invalidates the current
-    # compact/IVF view and commit_index advances index_epoch.  The next ANN
-    # query must observe the new epoch and build exactly one fresh FlatOnly.
+    # compact/IVF view and commit_index advances index_epoch.  Driving the
+    # amortized 64N window must observe the new epoch and build FlatOnly once.
     check(s4["ivf_mode"] == 1 and s4["ivf_valid"] == 1 and
           s4["builds"] == s3["builds"] + 1 and
           s4["flat_builds"] == s3["flat_builds"] + 1 and
@@ -1313,7 +1311,10 @@ def test_flat_lifecycle_and_reuse(runner, base):
           s4["ivf_clusters"] == 0 and s4["ivf_postings"] == 0 and
           s4["ann_negative"] == 0 and s4["build_rejects"] == 0,
           f"catalog change did not invalidate/rebuild FlatOnly cleanly: {s4}")
-    check(s4["queries"] == 0 and s4["fallbacks"] == 5 and
+    # Leading E + 6 A's miss compact; 7th A builds compact (1N left over);
+    # 7th..62nd A's (56 queries) + 63rd rebuild FlatOnly + 64th FlatOnly = 58
+    # fallbacks (60 + 58 = 118).
+    check(s4["queries"] == 0 and s4["fallbacks"] == 118 and
           s4["contiguous_queries"] == 0 and s4["candidates"] == 0 and
           s4["shortlist"] == 0 and s4["reranks"] == 0,
           f"post-index FlatOnly counters are unexpected: {s4}")
@@ -2071,8 +2072,8 @@ def test_lifecycle_extension_and_reopen(runner, base):
     def append_truth_window():
         lines.append("E " + sql)
         truth_step = query_step_count()
-        lines.extend(["A " + sql] * 32)
-        windows.append((truth_step, truth_step + 1, truth_step + 32))
+        lines.extend(["A " + sql] * 64)
+        windows.append((truth_step, truth_step + 1, truth_step + 64))
 
     filtered = ("A SELECT id, L2_DISTANCE(v,'" + vector_text(query) +
                 "') AS d FROM t WHERE grp >= 0 ORDER BY d LIMIT 9;")
@@ -2218,7 +2219,7 @@ def test_budget_negative_memo_exact_fallback(runner, base):
         "A " + query,
         "#state",
         "E INSERT INTO t VALUES (99999,'" + vector + "');",
-        *["A " + query] * 32,
+        *["A " + query] * 64,
         "E " + query,
         "#state",
     ])
@@ -2231,7 +2232,7 @@ def test_budget_negative_memo_exact_fallback(runner, base):
     initial_exact_step = setup_steps + 1
     initial_ann_step = setup_steps + 2
     post_ann_start = setup_steps + 4
-    final_exact_step = post_ann_start + 32
+    final_exact_step = post_ann_start + 64
     steps_by_number = {step["step"]: step for step in result["steps"]}
     initial_exact = steps_by_number[initial_exact_step]
     initial_ann = steps_by_number[initial_ann_step]
@@ -2241,7 +2242,7 @@ def test_budget_negative_memo_exact_fallback(runner, base):
           f"unexpected budget test layout: {result['stdout'][-2000:]}")
     check(initial_exact["rows"] == initial_ann["rows"],
           "budget fallback did not match exact result")
-    for step_number in range(post_ann_start, post_ann_start + 32):
+    for step_number in range(post_ann_start, post_ann_start + 64):
         step = steps_by_number[step_number]
         check(step["mode"] == "A" and step["rows"] == final_exact["rows"],
               "memo/retry fallback changed result after row mutation")

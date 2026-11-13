@@ -12,6 +12,7 @@ helpers.  Nothing in this file runs during source editing.
 """
 
 import argparse
+import itertools
 import json
 import pathlib
 import re
@@ -265,12 +266,14 @@ def test_row_cache_borrow_and_cold_compact(runner, base):
         "E SELECT id, L2_DISTANCE(v,'[0,0]') AS d FROM cold "
         "ORDER BY d, id LIMIT 3;",
         "#state",
+        "E SELECT id FROM r WHERE id=2;",
+        "#state",
     ]
     result = runner.helper(base, lines, kind="stage1")
     check(result["errors"] == [], result["stdout"])
     states = result["states"]
-    check(len(states) >= 6, f"row-cache state layout: {states}")
-    inserted, scanned, built, point, cold_insert, cold_build = states[:6]
+    check(len(states) >= 7, f"row-cache state layout: {states}")
+    inserted, scanned, built, point, cold_insert, cold_build, post_cold_r = states[:7]
     check(inserted["cache_entries"] == 0,
           f"initial INSERT seeded the row cache: {inserted}")
     check(scanned["cache_entries"] == 300 and scanned["cache_hits"] == 0,
@@ -288,10 +291,14 @@ def test_row_cache_borrow_and_cold_compact(runner, base):
     check(cold_insert["cache_entries"] == built["cache_entries"],
           f"cold INSERT changed the retained row cache: {cold_insert}")
     check(cold_build["valid"] == 1, cold_build)
-    check(cold_build["cache_entries"] == cold_insert["cache_entries"],
-          f"cold compact construction seeded the row cache: {cold_build}")
+    # Non-evicting seeding populates cold rows that fit within the 32 MiB cap
+    # without evicting r's retained rows.
+    check(cold_build["cache_entries"] == cold_insert["cache_entries"] + 120,
+          f"cold compact construction did not non-evictingly seed rows: {cold_build}")
     check(cold_build["cache_misses"] >= cold_insert["cache_misses"] + 120,
           f"cold compact construction was not a cache-miss read: {cold_build}")
+    check(post_cold_r["cache_hits"] == cold_build["cache_hits"] + 1,
+          f"cold build evicted r's retained hot rows: {post_cold_r}")
 
 
 def test_churn_gate_and_table_switch(runner, base):
@@ -366,13 +373,13 @@ def test_churn_gate_and_table_switch(runner, base):
     lines.append(
         f"E INSERT INTO u VALUES (800001,'keep',1,'{far}');")
     mark_table("t")
-    append_ann_window(23)
+    append_ann_window(55)
     lines.append("#state")
-    state_indexes["after_q31"] = len([x for x in lines if x == "#state"]) - 1
+    state_indexes["after_q63"] = len([x for x in lines if x == "#state"]) - 1
     mark_table("t")
     append_ann_window(1)
     lines.append("#state")
-    state_indexes["after_q32"] = len([x for x in lines if x == "#state"]) - 1
+    state_indexes["after_q64"] = len([x for x in lines if x == "#state"]) - 1
     mark_table("t")
     first_window_end = query_step_count()
     # A repeated successful write while the view is cooling resets both
@@ -389,9 +396,9 @@ def test_churn_gate_and_table_switch(runner, base):
     lines.append("#state")
     state_indexes["after_repeat_q8"] = (
         len([x for x in lines if x == "#state"]) - 1)
-    append_ann_window(24)
+    append_ann_window(56)
     lines.append("#state")
-    state_indexes["after_repeat_q32"] = (
+    state_indexes["after_repeat_q64"] = (
         len([x for x in lines if x == "#state"]) - 1)
     mark_table("t")
     # Each individual UPDATE/DELETE success resets again.
@@ -483,14 +490,14 @@ def test_churn_gate_and_table_switch(runner, base):
           t_after_unrelated["ann"] == 8 and
           t_after_unrelated["data_epoch"] == t_after_write["data_epoch"],
           f"unrelated-table write reset t's counters: {t_after_unrelated}")
-    t_q31 = by_mark["t"][6]
-    check(t_q31["topk"] == 31 and t_q31["ann"] == 31,
-          f"q31 counters are unexpected: {t_q31}")
-    t_q32 = by_mark["t"][7]
-    check(t_q32["topk"] == 32 and t_q32["ann"] == 32,
-          f"q32 counters are unexpected: {t_q32}")
+    t_q63 = by_mark["t"][6]
+    check(t_q63["topk"] == 63 and t_q63["ann"] == 63,
+          f"q63 counters are unexpected: {t_q63}")
+    t_q64 = by_mark["t"][7]
+    check(t_q64["topk"] == 64 and t_q64["ann"] == 64,
+          f"q64 counters are unexpected: {t_q64}")
     t_repeat = by_mark["t"][8]
-    check(t_repeat["data_epoch"] == t_q32["data_epoch"] + 1 and
+    check(t_repeat["data_epoch"] == t_q64["data_epoch"] + 1 and
           t_repeat["churn_epoch"] == t_repeat["data_epoch"] and
           t_repeat["topk"] == 0 and t_repeat["ann"] == 0,
           f"repeated write did not advance/reset t exactly once: {t_repeat}")
@@ -500,46 +507,48 @@ def test_churn_gate_and_table_switch(runner, base):
     after_write = states[state_indexes["after_write"]]
     after_q7 = states[state_indexes["after_q7"]]
     after_q8 = states[state_indexes["after_q8"]]
-    after_q31 = states[state_indexes["after_q31"]]
-    after_q32 = states[state_indexes["after_q32"]]
+    after_q63 = states[state_indexes["after_q63"]]
+    after_q64 = states[state_indexes["after_q64"]]
     check(baseline["compact_valid"] == 1 and baseline["ivf_valid"] == 1,
           f"first-ever t compact/IVF was not immediate: {baseline}")
     check(baseline["compact_build_successes"] == 1 and
           baseline["builds"] == 1,
           f"first-ever table was delayed: {baseline}")
-    check(after_switch["compact_build_successes"] == 2,
-          f"u first-use did not publish immediately: {after_switch}")
-    check(after_write["compact_valid"] == 0, after_write)
+    check(after_switch["compact_build_successes"] == 2 and
+          after_switch["resident_tables"] == 1 and
+          after_switch["stashed_bytes"] > 0,
+          f"u first-use did not publish immediately while stashing t: {after_switch}")
+    # Only t's stashed resident was invalidated; u remains the valid active view.
+    check(after_write["resident_tables"] == 0 and
+          after_write["stashed_bytes"] == 0 and
+          after_write["compact_valid"] == 1, after_write)
     check(after_q7["compact_build_successes"] ==
           after_switch["compact_build_successes"],
           f"q1..7 built compact early: {after_q7}")
-    check(after_q7["topk_delayed"] >= 7 and
-          after_q7["ann_delayed"] >= 7,
-          f"q1..7 bypass counters are incomplete: {after_q7}")
     check(after_q8["compact_build_successes"] ==
           after_q7["compact_build_successes"] + 1,
-          f"q8 did not build compact exactly once: {after_q8}")
+          f"q8 (8N row work) did not build compact exactly once: {after_q8}")
     check(after_q8["compact_topk"] > after_q7["compact_topk"],
           f"q8 did not serve the compact exact lane: {after_q8}")
     check(after_q8["builds"] == after_switch["builds"],
           f"q8 built IVF too early: {after_q8}")
-    check(after_q31["builds"] == after_switch["builds"] and
-          after_q31["ivf_valid"] == 0,
-          f"ANN q1..31 built/reused IVF too early: {after_q31}")
-    check(after_q31["ann_delayed"] >= 31,
-          f"ANN q1..31 bypass count is incomplete: {after_q31}")
-    check(after_q32["builds"] == after_q31["builds"] + 1 and
-          after_q32["ivf_valid"] == 1,
-          f"ANN q32 did not build IVF exactly once: {after_q32}")
+    check(after_q63["builds"] == after_switch["builds"] and
+          after_q63["ivf_valid"] == 0,
+          f"ANN q1..63 built/reused IVF too early: {after_q63}")
+    check(after_q63["ann_delayed"] >= 56,
+          f"ANN q1..63 bypass count is incomplete: {after_q63}")
+    check(after_q64["builds"] == after_q63["builds"] + 1 and
+          after_q64["ivf_valid"] == 1,
+          f"ANN q64 (64N row work) did not build IVF exactly once: {after_q64}")
 
     repeat = states[state_indexes["after_repeat_write"]]
     repeat_q8 = states[state_indexes["after_repeat_q8"]]
-    repeat_q32 = states[state_indexes["after_repeat_q32"]]
+    repeat_q64 = states[state_indexes["after_repeat_q64"]]
     check(repeat["compact_valid"] == 0, repeat)
-    check(repeat_q8["builds"] == after_q32["builds"],
+    check(repeat_q8["builds"] == after_q64["builds"],
           f"repeated cooling write did not reset the ANN counter: {repeat_q8}")
-    check(repeat_q32["builds"] == after_q32["builds"] + 1,
-          f"repeated write did not rebuild IVF once at q32: {repeat_q32}")
+    check(repeat_q64["builds"] == after_q64["builds"] + 1,
+          f"repeated write did not rebuild IVF once at q64 (64N): {repeat_q64}")
 
     t_upd = by_mark["t"][11]
     t_del = by_mark["t"][12]
@@ -549,7 +558,7 @@ def test_churn_gate_and_table_switch(runner, base):
     check(u_first["data_epoch"] == setup_commits["u"],
           f"initial u epoch is not the setup commit count: {u_first}")
     check(t_upd["topk"] == 1 and t_upd["ann"] == 1 and
-          t_upd["data_epoch"] == t_q32["data_epoch"] + 2 and
+          t_upd["data_epoch"] == t_q64["data_epoch"] + 2 and
           t_upd["churn_epoch"] == t_upd["data_epoch"],
           f"UPDATE did not reset counters/epoch: {t_upd}")
     check(t_del["topk"] == 1 and t_del["ann"] == 1 and
@@ -609,15 +618,11 @@ def test_negative_ring_known_columns_and_epochs(runner, base):
         cells = ",".join("'v'" for _ in range(10))
         values.append(f"({row_id},{cells},'{vector_text([0.0] * dim)}')")
     lines = [
-        "#budget 65536",
+        "#budget 40960",
         f"E CREATE TABLE n (id BIGINT PRIMARY KEY, {columns}, v VECTOR({dim}));",
         "E INSERT INTO n VALUES " + ",".join(values) + ";",
     ]
-    shapes = [
-        (1, 2, 3, 4), (1, 2, 3, 5), (1, 2, 3, 6), (1, 2, 3, 7),
-        (1, 2, 3, 8), (1, 2, 3, 9), (1, 2, 3, 10), (1, 2, 4, 5),
-        (1, 2, 4, 6),
-    ]
+    shapes = list(itertools.combinations(range(1, 11), 4))[:33]
 
     def shape_sql(shape):
         where = " AND ".join(f"c{i}='v'" for i in shape)
@@ -640,9 +645,9 @@ def test_negative_ring_known_columns_and_epochs(runner, base):
     run_shape(shapes[0], "a1")
     run_shape(shapes[1], "b1")
     run_shape(shapes[0], "a_hit")
-    for index, shape in enumerate(shapes[2:8], 2):
+    for index, shape in enumerate(shapes[2:32], 2):
         run_shape(shape, f"fill{index}")
-    run_shape(shapes[8], "evict")
+    run_shape(shapes[32], "evict")
     run_shape(shapes[0], "a_after_evict")
     # A successful data write changes the table data epoch; old failed-shape
     # entries must not satisfy the new generation.  Snapshot the genuine
@@ -741,8 +746,8 @@ def test_negative_ring_known_columns_and_epochs(runner, base):
     check(a_hit["neg_hits"] == a1["neg_hits"] + 1 and
           a_hit["compact_build_attempts"] == b1["compact_build_attempts"],
           f"repeated alternate failed shape was not memoized: {a_hit}")
-    check(evict["neg_slots"] == 8 and evict["neg_evictions"] >= 1,
-          f"ninth shape did not deterministically evict: {evict}")
+    check(evict["neg_slots"] == 32 and evict["neg_evictions"] >= 1,
+          f"33rd shape did not deterministically evict in 32-slot ring: {evict}")
     check(after_evict["compact_build_attempts"] >
           evict["compact_build_attempts"],
           f"evicted shape unexpectedly hit the ring: {after_evict}")
@@ -893,17 +898,17 @@ def test_actual_binary_threshold_truth(runner, base):
             step = session.select(sql, mode="ann")
             check(step["rows"] == exact["rows"],
                   "pre-build ANN window changed exact truth")
-        for _ in range(25):
+        for _ in range(57):
             step = session.select(sql, mode="ann")
             check(step["rows"] == exact["rows"],
                   "compact-exact ANN window changed exact truth")
         session.ok("UPDATE t SET grp=2 WHERE id=99999;", affected=1)
-        for _ in range(32):
+        for _ in range(64):
             step = session.select(sql, mode="ann")
             check(step["rows"] == exact["rows"],
                   "post-update ANN window changed exact truth")
         session.ok("DELETE FROM t WHERE id=99999;", affected=1)
-        for _ in range(32):
+        for _ in range(64):
             step = session.select(sql, mode="ann")
             check(step["rows"] == exact["rows"],
                   "post-delete ANN window changed exact truth")
@@ -912,12 +917,125 @@ def test_actual_binary_threshold_truth(runner, base):
             session.shutdown()
 
 
+def test_stage9_resident_stash_restore_and_lru_eviction(runner, base):
+    dim = 8
+    rows = 1100
+    sql_a = topk_sql("ra", [0.0] * dim, 5)
+    sql_b = topk_sql("rb", [0.0] * dim, 5)
+    sql_c = topk_sql("rc", [0.0] * dim, 5)
+    values = dataset_values(rows, dim)
+    lines = [
+        create_table_sql("ra", dim),
+        "E INSERT INTO ra VALUES " + ",".join(values) + ";",
+        "E CREATE VECTOR INDEX ra_v ON ra(v);",
+        create_table_sql("rb", dim),
+        "E INSERT INTO rb VALUES " + ",".join(values) + ";",
+        "E CREATE VECTOR INDEX rb_v ON rb(v);",
+        create_table_sql("rc", dim),
+        "E INSERT INTO rc VALUES " + ",".join(values) + ";",
+        "E CREATE VECTOR INDEX rc_v ON rc(v);",
+        "A " + sql_a, "#state",
+        "A " + sql_b, "#state",
+        "A " + sql_a, "#state",
+        "A " + sql_b, "#state",
+    ]
+    res = runner.helper(base, lines)
+    check(res["errors"] == [], res["stdout"][-2000:])
+    s_a, s_b, s_restore_a, s_restore_b = res["states"][:4]
+    check(s_a["compact_valid"] == 1 and s_a["ivf_valid"] == 1 and
+          s_a["resident_tables"] == 0, s_a)
+    check(s_b["compact_valid"] == 1 and s_b["ivf_valid"] == 1 and
+          s_b["resident_tables"] == 1 and s_b["stashed_bytes"] > 0 and
+          s_b["compact"] + s_b["stashed_bytes"] <= 16 * 1024 * 1024,
+          f"table switch did not stash ra within budget: {s_b}")
+    check(s_restore_a["compact_build_attempts"] == s_b["compact_build_attempts"] and
+          s_restore_a["builds"] == s_b["builds"] and
+          s_restore_a["ivf_valid"] == 1 and
+          s_restore_a["resident_tables"] == 1,
+          f"switching back to ra rebuilt instead of restoring resident: {s_restore_a}")
+    check(s_restore_b["compact_build_attempts"] == s_restore_a["compact_build_attempts"] and
+          s_restore_b["builds"] == s_restore_a["builds"] and
+          s_restore_b["ivf_valid"] == 1 and
+          s_restore_b["resident_tables"] == 1,
+          f"switching back to rb rebuilt instead of restoring resident: {s_restore_b}")
+
+    # Lower budget so only ~1 table view fits: activating rb evicts ra (LRU),
+    # and subsequent ra query skips immediate rebuild until 8N exact rows.
+    single_cap = s_a["compact"] + 4096
+    evict_res = runner.helper(
+        base,
+        [f"#budget {single_cap}",
+         "A " + sql_a, "#state",
+         "A " + sql_b, "#state",
+         "A " + sql_a, "#state"],
+        reuse=True)
+    check(evict_res["errors"] == [], evict_res["stdout"][-2000:])
+    e_a, e_b, e_ra_miss = evict_res["states"][:3]
+    check(e_b["compact"] + e_b["stashed_bytes"] <= single_cap and
+          e_b["resident_tables"] == 0,
+          f"LRU eviction failed to keep active + stashed within cap: {e_b}")
+    check(e_ra_miss["compact_build_attempts"] == e_b["compact_build_attempts"],
+          f"evicted table rebuilt without waiting 8N exact rows: {e_ra_miss}")
+
+
+def test_stage9_narrow_wide_pread_and_postscan_backoff(runner, base):
+    # Verify 256B prefix single pread for narrow rows and 2 bounded preads
+    # for wide rows, plus worst-case equality preflight and epoch-resilient
+    # post-scan backoff.
+    wide_text = "w" * 512
+    lines = [
+        "E CREATE TABLE io_t (id BIGINT PRIMARY KEY, small VARCHAR(16), "
+        "wide VARCHAR(1024), v VECTOR(4));",
+        f"E INSERT INTO io_t VALUES (1,'a','b','[1,0,0,0]'),"
+        f"(2,'c','{wide_text}','[2,0,0,0]');",
+        "#state",
+        "#readrow io_t 1",
+        "#state",
+        "#readrow io_t 2",
+        "#state",
+    ]
+    res = runner.helper(base, lines, kind="stage1")
+    check(res["errors"] == [], res["stdout"][-2000:])
+    s_init, s_narrow, s_wide = res["states"][:3]
+    check(s_narrow["preads"] == s_init["preads"] + 1,
+          f"narrow row required more than one 256B pread: {s_init} -> {s_narrow}")
+    check(s_wide["preads"] == s_narrow["preads"] + 2,
+          f"wide row did not complete in two bounded preads: {s_narrow} -> {s_wide}")
+
+    # Post-scan failure + epoch-resilient backoff: trigger a post-scan
+    # aggregate failure inside compact_build on VARCHAR, then mutate the table
+    # and assert backoff_slots persists and prevents re-scanning on retry.
+    rows = 200
+    med = "x" * 220
+    vals = [f"({i},'{med}{i:04d}','[0,0,0,0]')" for i in range(rows)]
+    # Compact base is small (< 40 KiB) while aggregate VARCHAR strings push
+    # own_costs over budget at scan time (budget=65536).
+    bsql = ("E SELECT id, L2_DISTANCE(v,'[0,0,0,0]') AS d FROM bt "
+            "WHERE txt='none' ORDER BY d, id LIMIT 1;")
+    bres = runner.helper(
+        base,
+        ["#budget 65536",
+         "E CREATE TABLE bt (id BIGINT PRIMARY KEY, txt VARCHAR(512), v VECTOR(4));",
+         "E INSERT INTO bt VALUES " + ",".join(vals) + ";",
+         bsql, "#state",
+         f"E INSERT INTO bt VALUES (999,'{med}0999','[1,0,0,0]');",
+         bsql, "#state"],
+        kind="stage1", name="backoff")
+    check(bres["errors"] == [], bres["stdout"][-2000:])
+    b_first, b_after_mut = bres["states"][:2]
+    check(b_first["compact_build_attempts"] >= 1 or b_first["neg_slots"] >= 1, b_first)
+    check(b_after_mut["compact_build_attempts"] == b_first["compact_build_attempts"],
+          f"failed shape repeated build scan after DML: {b_first} -> {b_after_mut}")
+
+
 TESTS = [
     test_row_cache_borrow_and_cold_compact,
     test_churn_gate_and_table_switch,
     test_negative_ring_known_columns_and_epochs,
     test_ivf_peak_rejection_and_feasible_extension,
     test_actual_binary_threshold_truth,
+    test_stage9_resident_stash_restore_and_lru_eviction,
+    test_stage9_narrow_wide_pread_and_postscan_backoff,
 ]
 
 

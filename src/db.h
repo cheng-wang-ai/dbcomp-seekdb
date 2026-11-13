@@ -113,6 +113,19 @@ public:
         const Table *table = find_table(name);
         return table == nullptr ? 0 : table->ann_since_mutation;
     }
+    uint64_t test_table_exact_rows_since_compact(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->exact_rows_since_compact;
+    }
+    uint64_t test_table_exact_rows_since_ann(const std::string &name) const {
+        const Table *table = find_table(name);
+        return table == nullptr ? 0 : table->exact_rows_since_ann;
+    }
+    size_t test_compact_resident_tables() const {
+        return compact_residents_.size();
+    }
+    size_t test_compact_stashed_bytes() const { return compact_stashed_bytes_; }
+    size_t test_compact_backoff_slots() const;
     size_t test_compact_negative_slots() const;
     size_t test_compact_known_columns() const;
     // Direct uncached row decode for focused I/O tests.  This deliberately
@@ -179,6 +192,8 @@ private:
         // later table switch or cache eviction must not make a previously
         // published table look like a first-use table again.
         bool compact_ever_published = false;
+        bool compact_cooling = false;
+        mutable bool ann_ever_published = false;
         // Per-table publication generation used by the failed-shape ring.
         // Failed build attempts do not advance it.  Known-overbudget columns
         // are bound to the data epoch only, because an individual column that
@@ -187,6 +202,20 @@ private:
         uint64_t query_epoch = 0;
         uint32_t topk_since_mutation = 0;
         uint32_t ann_since_mutation = 0;
+        mutable uint64_t exact_rows_since_compact = 0;
+        mutable uint64_t exact_rows_since_ann = 0;
+        void note_exact_rows_scanned(size_t rows) const noexcept {
+            if (exact_rows_since_compact <= UINT64_MAX - rows) {
+                exact_rows_since_compact += rows;
+            } else {
+                exact_rows_since_compact = UINT64_MAX;
+            }
+            if (exact_rows_since_ann <= UINT64_MAX - rows) {
+                exact_rows_since_ann += rows;
+            } else {
+                exact_rows_since_ann = UINT64_MAX;
+            }
+        }
     };
 
     struct Change {
@@ -288,6 +317,12 @@ private:
         size_t bytes = 0;
     };
 
+    struct CompactResident {
+        CompactCache cache;
+        CompactIvf ivf;
+        std::list<uint32_t>::iterator lru_position;
+    };
+
     static constexpr size_t kRowCacheLimitBytes = 32U * 1024U * 1024U;
     // The same fixed row-cache bound applies while compact data is being built
     // or is active.  Compact data keeps its own 16 MiB charge, so the combined
@@ -295,8 +330,11 @@ private:
     static constexpr size_t kRowCacheCompactLimitBytes = kRowCacheLimitBytes;
     static constexpr size_t kCompactCacheLimitBytes = 16U * 1024U * 1024U;
     static constexpr size_t kRowCacheMaxEntryBytes = 1U * 1024U * 1024U;
+    static constexpr size_t kRowReadPrefixBytes = 256U;
+    static constexpr uint64_t kCompactRebuildScanFactor = 8U;
+    static constexpr uint64_t kAnnRebuildScanFactor = 64U;
     static constexpr size_t kCompactNegativeShapeMax = 4096U;
-    static constexpr size_t kCompactNegativeRingSlots = 8U;
+    static constexpr size_t kCompactNegativeRingSlots = 32U;
     static constexpr size_t kCompactKnownColumnSlots = 8U;
     // The first seven eligible TopK queries after a churn-activating mutation
     // use the bounded row-cache/exact lane.  Query eight may build compact.
@@ -315,8 +353,14 @@ private:
     CompactCache compact_cache_;
     bool compact_building_ = false;
 
+    std::unordered_map<uint32_t, CompactResident> compact_residents_;
+    std::list<uint32_t> compact_resident_lru_;
+    size_t compact_stashed_bytes_ = 0;
+
     struct CompactNegativeEntry {
         bool valid = false;
+        bool post_scan_backoff = false;
+        uint64_t rows_since_backoff = 0;
         uint32_t table_id = 0;
         uint32_t vector_column = 0;
         uint64_t data_epoch = 0;
@@ -405,16 +449,48 @@ private:
 
     Row read_row(const Table &table, uint64_t offset) const;
     Row read_row_uncached(const Table &table, uint64_t offset) const;
+    void read_row_uncached_into(const Table &table, uint64_t offset,
+                                Row &row, std::string &scratch_payload) const;
     static size_t row_cache_cost(const Row &row);
     size_t row_cache_dynamic_limit() const;
     void row_cache_trim_to(size_t limit) const;
     void row_cache_insert(uint64_t offset, uint32_t table_id,
                           const Row &row) const;
+    void row_cache_insert(uint64_t offset, uint32_t table_id,
+                          Row &&row) const;
+    bool row_cache_try_insert_if_fits(uint64_t offset, uint32_t table_id,
+                                      Row &&row) const;
+    bool compact_can_seed_row_cache(const Table &table) const noexcept;
     void row_cache_erase(uint64_t offset) const;
     void row_cache_clear() const;
     void compact_clear_data();
     void compact_invalidate();
     void compact_clear_negative_memos() noexcept;
+    void compact_stash_active();
+    bool compact_restore(uint32_t table_id);
+    bool compact_activate_table(Table &table);
+    void compact_touch_resident(uint32_t table_id);
+    void compact_evict_resident_lru();
+    void compact_evict_all_residents();
+    void compact_invalidate_table(uint32_t table_id);
+    void compact_clear_all();
+    size_t compact_available_bytes() const;
+    void compact_record_postscan_backoff(
+        Table &table, uint32_t vector_column,
+        const std::vector<uint32_t> &scalars) noexcept;
+    bool compact_postscan_backoff_matches(
+        const Table &table, uint32_t vector_column,
+        const std::vector<uint32_t> &scalars) const noexcept;
+    void compact_note_exact_rows(const Table &table, size_t rows) noexcept;
+    void compact_clear_backoff_for_table(Table &table) noexcept;
+    bool compact_equality_worst_case(
+        const Table &table, const std::vector<uint32_t> &columns,
+        size_t count, size_t &bytes) const noexcept;
+    static bool is_live_ref(const Table &table,
+                            const std::pair<int64_t, uint64_t> &ref) noexcept {
+        auto it = table.live.find(ref.first);
+        return it != table.live.end() && it->second == ref.second;
+    }
     size_t compact_budget_limit() const;
     // Rejection-only completion of the per-column proof.  After an aggregate
     // compact admission/peak rejection, this borrows rows (never materializes
@@ -453,7 +529,10 @@ private:
     // therefore reuse hot entries without seeding a second full row cache.
     template <typename Callback>
     void compact_read_row_borrowed(const Table &table, uint64_t offset,
-                                   Callback &&callback) const {
+                                   Callback &&callback,
+                                   bool *seed_row_cache = nullptr,
+                                   Row *scratch_row = nullptr,
+                                   std::string *scratch_payload = nullptr) const {
         auto cached = row_cache_.find(offset);
         if (cached != row_cache_.end()) {
             if (cached->second.table_id == table.id) {
@@ -470,8 +549,23 @@ private:
 #ifdef MVDB_STAGE1_TEST_COUNTERS
         ++test_row_cache_misses_;
 #endif
-        Row row = read_row_uncached(table, offset);
-        callback(row);
+        Row local_row;
+        std::string local_payload;
+        Row &row_ref = scratch_row != nullptr ? *scratch_row : local_row;
+        std::string &payload_ref =
+            scratch_payload != nullptr ? *scratch_payload : local_payload;
+        read_row_uncached_into(table, offset, row_ref, payload_ref);
+        callback(row_ref);
+        if (seed_row_cache != nullptr && *seed_row_cache) {
+            try {
+                if (!row_cache_try_insert_if_fits(offset, table.id,
+                                                  std::move(row_ref))) {
+                    *seed_row_cache = false;
+                }
+            } catch (const std::exception &) {
+                *seed_row_cache = false;
+            }
+        }
     }
     // Borrowed cache read for query-local callbacks.  The callback may use the
     // row reference only until it returns; it must not perform nested database
@@ -479,7 +573,9 @@ private:
     // a local row, passed to the callback, and only then inserted.
     template <typename Callback>
     bool read_row_borrowed(const Table &table, uint64_t offset,
-                           Callback &&callback) const {
+                           Callback &&callback,
+                           Row *scratch_row = nullptr,
+                           std::string *scratch_payload = nullptr) const {
         auto cached = row_cache_.find(offset);
         if (cached != row_cache_.end()) {
             if (cached->second.table_id == table.id) {
@@ -495,11 +591,16 @@ private:
 #ifdef MVDB_STAGE1_TEST_COUNTERS
         ++test_row_cache_misses_;
 #endif
-        Row row = read_row_uncached(table, offset);
-        const bool keep_going = callback(row);
+        Row local_row;
+        std::string local_payload;
+        Row &row_ref = scratch_row != nullptr ? *scratch_row : local_row;
+        std::string &payload_ref =
+            scratch_payload != nullptr ? *scratch_payload : local_payload;
+        read_row_uncached_into(table, offset, row_ref, payload_ref);
+        const bool keep_going = callback(row_ref);
         if (!keep_going) return false;
         try {
-            row_cache_insert(offset, table.id, row);
+            row_cache_insert(offset, table.id, std::move(row_ref));
         } catch (const std::exception &) {
             row_cache_clear();
         }
@@ -516,6 +617,8 @@ private:
         if (tx_active_ && change_it != tx_changes_.end()) {
             overlay = &change_it->second;
         }
+        Row scratch_row;
+        std::string scratch_payload;
         for (const auto &ref : table.refs) {
             if (overlay != nullptr && overlay->find(ref.first) != overlay->end()) {
                 continue;
@@ -526,8 +629,10 @@ private:
             }
             // The current visible offset has been established before the
             // cached reader is consulted; a stale ref never reaches it.
-            Row row = read_row(table, ref.second);
-            if (!callback(row)) return;
+            if (!read_row_borrowed(table, ref.second, callback, &scratch_row,
+                                   &scratch_payload)) {
+                return;
+            }
         }
         if (overlay != nullptr) {
             for (const auto &entry : *overlay) {
@@ -548,6 +653,8 @@ private:
         if (tx_active_ && change_it != tx_changes_.end()) {
             overlay = &change_it->second;
         }
+        Row scratch_row;
+        std::string scratch_payload;
         for (const auto &ref : table.refs) {
             if (overlay != nullptr && overlay->find(ref.first) != overlay->end()) {
                 continue;
@@ -557,7 +664,10 @@ private:
                 continue;
             }
             // Visibility is established before the borrowed/cached read.
-            if (!read_row_borrowed(table, ref.second, callback)) return;
+            if (!read_row_borrowed(table, ref.second, callback, &scratch_row,
+                                   &scratch_payload)) {
+                return;
+            }
         }
         if (overlay != nullptr) {
             for (const auto &entry : *overlay) {

@@ -51,7 +51,11 @@ void print_table_state(const mvdb::Database &db, const std::string &name) {
               << (db.test_table_compact_ever_published(name) ? 1 : 0)
               << " view_epoch=" << db.test_table_compact_view_epoch(name)
               << " topk=" << db.test_table_topk_queries(name)
-              << " ann=" << db.test_table_ann_queries(name) << "\n";
+              << " ann=" << db.test_table_ann_queries(name)
+              << " exact_rows_compact="
+              << db.test_table_exact_rows_since_compact(name)
+              << " exact_rows_ann="
+              << db.test_table_exact_rows_since_ann(name) << "\n";
 }
 
 void print_state_fields(const mvdb::Database &db) {
@@ -61,10 +65,13 @@ void print_state_fields(const mvdb::Database &db) {
               << " cache_hits=" << db.test_row_cache_hits()
               << " cache_misses=" << db.test_row_cache_misses()
               << " compact=" << db.test_compact_bytes()
+              << " resident_tables=" << db.test_compact_resident_tables()
+              << " stashed_bytes=" << db.test_compact_stashed_bytes()
               << " valid=" << (db.test_compact_valid() ? 1 : 0)
               << " scalars=" << db.test_compact_scalars()
               << " equality=" << db.test_compact_equality()
               << " neg_slots=" << db.test_compact_negative_slots()
+              << " backoff_slots=" << db.test_compact_backoff_slots()
               << " known_cols=" << db.test_compact_known_columns()
               << " compact_build_attempts="
               << mvdb_stage8_compact_build_attempts

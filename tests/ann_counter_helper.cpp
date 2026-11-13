@@ -116,10 +116,13 @@ void print_state(const mvdb::Database &db) {
               << " max_radius_ppm="
               << static_cast<uint64_t>(db.test_ann_ivf_max_radius() * 1000000.0)
               << " compact=" << db.test_compact_bytes()
+              << " resident_tables=" << db.test_compact_resident_tables()
+              << " stashed_bytes=" << db.test_compact_stashed_bytes()
               << " compact_valid=" << (db.test_compact_valid() ? 1 : 0)
               << " compact_scalars=" << db.test_compact_scalars()
               << " compact_equality=" << db.test_compact_equality()
               << " neg_slots=" << db.test_compact_negative_slots()
+              << " backoff_slots=" << db.test_compact_backoff_slots()
               << " known_cols=" << db.test_compact_known_columns()
               << " compact_build_attempts="
               << mvdb_stage8_compact_build_attempts
