@@ -1,0 +1,498 @@
+{
+  "round": "R26",
+  "decision": "rejected; exact R17 source/header/tests/native restored and restoredDocker20passed",
+  "scope": "local diagnostic only; no online or formal/hidden score",
+  "candidate_sha256": "f1e3c770cddec340376d058e6c69f8780cacfb1106825de127eae15b9bb98a81",
+  "source_sha256": "bd34d0c66095f880f3294674b411e9b6d55bf4761f18d959d15c648f23a9023c",
+  "header_sha256": "0c2b593d11b6d6dba858a0a3b69994e4faa1d62e8e538f2a150216e09d16a21a",
+  "change": "Shared noinline centroid preparation with small booltemplate specialization and named comparator. Fullnorm computed once percluster; costroute sumsmandatoryrows in same pass andselectsfull exact>N/4. No externalprecheck, no prefixscreen, no newallocation/persistentstate.",
+  "cold_semantics": "After validindexbuild, cold querymaycostfallback too. Explicitcoldoracle/counter assertions changed; broadpreflight16cost/0cap now instead ofcoldcap+15cost. Independentanswersverified.",
+  "validation": {
+    "focused": [
+      {
+        "name": "counter-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+          "BUILD_DIR=.validation/optimization-20261114-r26/counters"
+        ],
+        "exit_code": 0,
+        "duration_s": 11.288280046006548
+      },
+      {
+        "name": "build-exact_simd_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/exact_simd_helper.cpp",
+          ".validation/optimization-20261114-r26/counters/db.o",
+          ".validation/optimization-20261114-r26/counters/sql.o",
+          ".validation/optimization-20261114-r26/counters/json.o",
+          ".validation/optimization-20261114-r26/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r26/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5654732989933109
+      },
+      {
+        "name": "build-ann_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/ann_counter_helper.cpp",
+          ".validation/optimization-20261114-r26/counters/db.o",
+          ".validation/optimization-20261114-r26/counters/sql.o",
+          ".validation/optimization-20261114-r26/counters/json.o",
+          ".validation/optimization-20261114-r26/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r26/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.665606298003695
+      },
+      {
+        "name": "build-stage1_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/stage1_counter_helper.cpp",
+          ".validation/optimization-20261114-r26/counters/db.o",
+          ".validation/optimization-20261114-r26/counters/sql.o",
+          ".validation/optimization-20261114-r26/counters/json.o",
+          ".validation/optimization-20261114-r26/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r26/stage1_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6155659600044601
+      },
+      {
+        "name": "exact_simd_helper",
+        "command": [
+          ".validation/optimization-20261114-r26/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.016384742004447617
+      },
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r26/run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.4655321699974593
+      },
+      {
+        "name": "range_postings_tests",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r26/range_postings_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.0185748010117095
+      },
+      {
+        "name": "ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r26/ann_filter_adversarial_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6153287719935179
+      }
+    ],
+    "routing": [
+      {
+        "name": "ann_preflight_tests",
+        "command": [
+          "python3",
+          "tests/ann_preflight_tests.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r26/ann_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261114-r26/ann_preflight_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 3.4150605960021494
+      },
+      {
+        "name": "ann_cost_routing_tests",
+        "command": [
+          "python3",
+          "tests/ann_cost_routing_tests.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r26/ann_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261114-r26/ann_cost_routing_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 22.751853114998084
+      },
+      {
+        "name": "island_diagnostic",
+        "command": [
+          "python3",
+          ".validation/optimization-20261114-r26/island_diagnostic.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r26/ann_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261114-r26/island_diagnostic"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.447636288998183
+      }
+    ],
+    "independent_cost_pairs": 148,
+    "island_pairs": 16,
+    "cold_queries": 10,
+    "lifecycle_pairs": 21,
+    "single_norm_pass": {
+      "island": {
+        "deltas": {
+          "cost_checks": 1,
+          "cost_fallbacks": 0,
+          "probe_norms": 64,
+          "queries": 1,
+          "candidates": 100,
+          "skipped": 63
+        },
+        "mandatory_rows_last": 100
+      },
+      "far": {
+        "deltas": {
+          "cost_checks": 1,
+          "cost_fallbacks": 0,
+          "probe_norms": 64,
+          "queries": 1,
+          "candidates": 10000,
+          "skipped": 0
+        },
+        "mandatory_rows_last": 0
+      }
+    },
+    "candidate_docker_commands": [
+      {
+        "name": "preflight-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r26-preflight",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 11.744826934009325
+      },
+      {
+        "name": "preflight-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r26-preflight",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r26/preflight-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.175671448014327
+      },
+      {
+        "name": "preflight-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r26-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03204133799590636
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r26-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r26-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06397936400026083
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r26-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r26/minivectordb-docker-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03190696900128387
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r26-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06400381699495483
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003973751998273656
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007951480001793243
+      }
+    ],
+    "candidate_public20": true,
+    "restored_docker_commands": [
+      {
+        "name": "restored-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r26-restored",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.26458048800122924
+      },
+      {
+        "name": "restored-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r26-restored",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r26/restored-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.228157944991835
+      },
+      {
+        "name": "restored-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r26-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.031972248005331494
+      },
+      {
+        "name": "restored-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r26-restored-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r26-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0639483340055449
+      },
+      {
+        "name": "restored-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r26-restored-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r26/minivectordb-docker-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03194749400427099
+      },
+      {
+        "name": "restored-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r26-restored-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06391695899947081
+      },
+      {
+        "name": "restored-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003948144993046299
+      },
+      {
+        "name": "restored-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.015927568994811736
+      }
+    ],
+    "restored_public20": true,
+    "restored_image_id": "sha256:e7c44f843e3fd68916de9a545c30e996eb9dd39088d61cf53666a2c29ff6d90a"
+  },
+  "first_control": [
+    {
+      "name": "tight128",
+      "passed_control_gate": false,
+      "paired_relative_regression_mean": 0.010265602287697725,
+      "standard_error": 0.008132191240533982,
+      "mean_plus_two_se": 0.02652998476876569,
+      "median_edge_relative_drift": 0.014973574432963651,
+      "rounds": 16,
+      "queries_per_version": 480000,
+      "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r26/paired-tight128/blocks.json",
+      "all_outputs_match_independent_bit_oracle": true,
+      "all_output_hashes_equal": true,
+      "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+      "candidate_sha256": "f1e3c770cddec340376d058e6c69f8780cacfb1106825de127eae15b9bb98a81",
+      "source_sha256": "bd34d0c66095f880f3294674b411e9b6d55bf4761f18d959d15c648f23a9023c",
+      "cpu": 15,
+      "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r26/first-control-plan.json"
+    }
+  ],
+  "assembly": {
+    "evidence": ".validation/optimization-20261114-r26/assembly-summary.json",
+    "main_bytes_baseline": 5832,
+    "main_bytes_candidate": 5490,
+    "row_selector_bytes": 2886,
+    "row_selector_normalized_unchanged": true,
+    "text_growth_bytes": 672,
+    "preparation_normal_bytes": 488,
+    "preparation_cost_bytes": 635,
+    "dispatch_bytes": 40,
+    "interpretation": "Mainnorm/sort moved tohelper; selectorunchanged. Extra dispatch is tailjump, norm andsortcalls recorded. No demonstrated causal explanation for timing difference."
+  },
+  "restoration": {
+    "files": [
+      {
+        "file": "src/db.cpp",
+        "candidate_sha256": "bd34d0c66095f880f3294674b411e9b6d55bf4761f18d959d15c648f23a9023c",
+        "restored_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c"
+      },
+      {
+        "file": "src/db.h",
+        "candidate_sha256": "0c2b593d11b6d6dba858a0a3b69994e4faa1d62e8e538f2a150216e09d16a21a",
+        "restored_sha256": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017"
+      },
+      {
+        "file": "tests/ann_counter_helper.cpp",
+        "candidate_sha256": "2d8e3d10b8ce51b56b660b630cb255becc07cac766a0aebd8f3e5ca1862d420a",
+        "restored_sha256": "60ca7d7d5eabc77429d8b832edc730a3157c965068668f9cf5e2ed69c516ad87"
+      },
+      {
+        "file": "tests/ann_preflight_tests.py",
+        "candidate_sha256": "7061cc2b3a16c1780c612c5cd3b4298f69c984ebe552689769ad2385c9d9002c",
+        "restored_sha256": "f0fe0619ecc39916c0e9a55810115ea9517aea14c26f55b5177bbcfe92c925ed"
+      }
+    ],
+    "build_command": [
+      "make",
+      "-j1",
+      "CXX=g++-13"
+    ],
+    "build_exit_code": 0,
+    "build_duration_s": 8.177631893006037,
+    "binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/ann-shared-preparation-r26",
+    "candidate_rejected": true
+  },
+  "unrun": [
+    "far/island performance",
+    "target gain benchmark",
+    "tight8/256 performance",
+    "additional broad performance",
+    "ordinaryANN/exact128/256 controls",
+    "full normal/noSIMD/ASAN"
+  ],
+  "limitations": [
+    "Tight128meanreg1.027%,mean+2SE2.653% fails2% protectiongate; medianedge1.497%. Not sufficient evidence to retain.",
+    "All16rounds retained,no unchangedretry; mean+2SE descriptive not independence-provenCI.",
+    "No R26target gain measured; previouscandidategains cannottransfer.",
+    "first-control-plan copied descriptive textfromR24; preservedwitherratum, gates/seed/querycountunchanged. AuthoritativeR26round-plan predatedruns.",
+    "No leak-detection claim."
+  ],
+  "next": "Stop cost-routing microvariants for now. Diagnose candidate-vector gather locality using same production coarsekernel and bitidentical rows/order, compare gather vscontiguous layouts in test-only microbenchmark before any memory-layout implementation. Inspect actual clusterpostings/visitpatterns ifavailable. Respect16MiB compact+IVF andconstructionpeak; existingdesign avoids duplicate fullmatrix, do not assume addingone is acceptable or beneficial."
+}

@@ -1,0 +1,688 @@
+{
+  "round": 46,
+  "decision": "Retained as new score-oriented local baseline; positive aggregate expected benefit in both fixed comparisons, despite individual regressions. Not official-score proof.",
+  "change": "Port archived R9 bounded SSE2 JSON ordinary-string scan onto R43; only src/json.cpp production change.",
+  "reference": {
+    "url": "https://arxiv.org/abs/1902.08318",
+    "title": "Parsing Gigabytes of JSON per Second",
+    "venue": "The VLDB Journal 28(6), 2019",
+    "use": "Algorithmic reference only; no external dependency or library source imported."
+  },
+  "previous_baseline_snapshot": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r43-before-locale-r45",
+  "source_proof": {
+    "changed_relative_R43": [
+      "src/json.cpp"
+    ],
+    "source_hashes": {
+      "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18"
+    },
+    "native_sha256": "5cc851a0def04a78732acbb7900c182a9683a9fa86efbe9fc099387ede39f2c2",
+    "docker_executable_sha256": "765452cc8bb50758c05b6ea0d3c9ff6683c15427e95c8bcf782988f36f294c1a",
+    "docker_image": "sha256:4336e6c01a32fd5b392fef5d76a327a5e0e90905f49c7f1367005ec245404677",
+    "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "review": "SSE2 only loads full 16-byte blocks inside string_view, ctz only on nonzero masks; high bytes remain ordinary bytes; existing scalar escape and error handling retained. No database, vector arithmetic, durability or cache-budget change."
+  },
+  "native_validation": {
+    "passed": true,
+    "differential": "JSON acceptance, diagnostic and all request fields; arbitrary bytes and guard-page tails",
+    "asan_ubsan": "parser/helper only",
+    "leak_detection": false,
+    "changed_sources": [
+      "src/json.cpp"
+    ],
+    "source_hashes": {
+      "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+      "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "candidate_native_sha256": "5cc851a0def04a78732acbb7900c182a9683a9fa86efbe9fc099387ede39f2c2"
+  },
+  "native_commands": [
+    {
+      "name": "production-build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "seconds": 0.6662305130012101
+    },
+    {
+      "name": "reference-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O3",
+        "-Dmvdb=mvdb_reference",
+        "-c",
+        "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r43-before-locale-r45/src/json.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/reference-native.o"
+      ],
+      "exit_code": 0,
+      "seconds": 0.465289860003395
+    },
+    {
+      "name": "build-parser-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O3",
+        "-Isrc",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/json_scan_differential.cpp",
+        "src/json.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/reference-native.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/parser-native"
+      ],
+      "exit_code": 0,
+      "seconds": 1.067246395003167
+    },
+    {
+      "name": "parser-native",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/parser-native"
+      ],
+      "exit_code": 0,
+      "seconds": 0.1150163170095766
+    },
+    {
+      "name": "reference-scalar",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O3",
+        "-DMVDB_JSON_TEST_NO_SIMD",
+        "-Dmvdb=mvdb_reference",
+        "-c",
+        "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r43-before-locale-r45/src/json.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/reference-scalar.o"
+      ],
+      "exit_code": 0,
+      "seconds": 0.4654221300006611
+    },
+    {
+      "name": "build-parser-scalar",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O3",
+        "-DMVDB_JSON_TEST_NO_SIMD",
+        "-Isrc",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/json_scan_differential.cpp",
+        "src/json.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/reference-scalar.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/parser-scalar"
+      ],
+      "exit_code": 0,
+      "seconds": 1.0167846440017456
+    },
+    {
+      "name": "parser-scalar",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/parser-scalar"
+      ],
+      "exit_code": 0,
+      "seconds": 0.11434901900065597
+    },
+    {
+      "name": "reference-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-Dmvdb=mvdb_reference",
+        "-c",
+        "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r43-before-locale-r45/src/json.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/reference-asan.o"
+      ],
+      "exit_code": 0,
+      "seconds": 2.0709620129928226
+    },
+    {
+      "name": "build-parser-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-Isrc",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/json_scan_differential.cpp",
+        "src/json.cpp",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/reference-asan.o",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/parser-asan"
+      ],
+      "exit_code": 0,
+      "seconds": 3.1723240179999266
+    },
+    {
+      "name": "parser-asan",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/parser-asan"
+      ],
+      "exit_code": 0,
+      "seconds": 0.7661026889982168
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/run_tests"
+      ],
+      "exit_code": 0,
+      "seconds": 0.4652481759985676
+    },
+    {
+      "name": "stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/stage4_tests"
+      ],
+      "exit_code": 0,
+      "seconds": 0.11422970599960536
+    },
+    {
+      "name": "stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/stage5_tests"
+      ],
+      "exit_code": 0,
+      "seconds": 0.2643910210026661
+    }
+  ],
+  "docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r46-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 11.994027369000833
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r46-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.175400539999828
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r46-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.032073194000986405
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r46-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r46-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06400489900261164
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r46-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03190035599982366
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r46-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06397031500819139
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0077268059976631775
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.015706806007074192
+    }
+  ],
+  "final_commands": [
+    {
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "sha256:4336e6c01a32fd5b392fef5d76a327a5e0e90905f49c7f1367005ec245404677",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r46/final-public-docker"
+      ],
+      "exit_code": 0,
+      "seconds": 6.727625724000973
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "seconds": 0.003925036013242789
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "seconds": 0.015809055999852717
+    }
+  ],
+  "public20_passed": true,
+  "differential_cases_each": 176416,
+  "differential_modes": [
+    "native SSE2",
+    "forced scalar",
+    "ASAN+UBSAN helper"
+  ],
+  "new_test": "tests/json_scan_differential.cpp",
+  "new_test_sha256": "6f3920c196f4b7aa085e99768f03516e9a83efe73a606604496ab4c70412c8ec",
+  "public_shape_results": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.2241232729938929,
+          "query_s": 0.24756300949957222
+        },
+        "B": {
+          "write_s": 0.21428285950241843,
+          "query_s": 0.253557506002835
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.04390625462507236,
+        "query_s": 0.02421402339299461
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.20477421949908603,
+          "query_s": 0.2639459825004451
+        },
+        "B": {
+          "write_s": 0.19591072051116498,
+          "query_s": 0.26924129149119835
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.04328425233216726,
+        "query_s": 0.02006209354122035
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.20428737349720905,
+          "query_s": 0.2561299174994929
+        },
+        "B": {
+          "write_s": 0.1969158475039876,
+          "query_s": 0.2551348649940337
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.03608409989823547,
+        "query_s": -0.003884952274117448
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "long_sequence_results": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.22439818749990081,
+          "query_s": 2.5690242244963883
+        },
+        "B": {
+          "write_s": 0.21664508449612185,
+          "query_s": 2.510116524499608
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.03455064896093418,
+        "query_s": -0.022929990085371
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.2092466649992275,
+          "query_s": 2.705633145502361
+        },
+        "B": {
+          "write_s": 0.19841497799643548,
+          "query_s": 2.75666276049742
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.05176515956816807,
+        "query_s": 0.01886050778165793
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.209497553500114,
+          "query_s": 2.7223094240034698
+        },
+        "B": {
+          "write_s": 0.19684377450175816,
+          "query_s": 2.6425724839937175
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.06040060509990142,
+        "query_s": -0.029290182558487365
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "aggregate": {
+    "public_shape": {
+      "scope": "Published-formula local surrogate; R43 reference, not official baseline or score",
+      "reference": {
+        "write": {
+          "T": 0.2077353354980005,
+          "B": 5980160.0,
+          "M": 9009152.0
+        },
+        "query": {
+          "T": 0.2561299174994929,
+          "B": 5984256.0,
+          "M": 14561280.0
+        }
+      },
+      "whole_run_E_medians": {
+        "A": 0.49928589396169887,
+        "B": 0.5017139080332363
+      },
+      "median_difference": 0.0024280140715374765,
+      "paired_deltas": [
+        {
+          "seed": 314159,
+          "round": 0,
+          "delta_local_E": -0.0017281159995963247
+        },
+        {
+          "seed": 314159,
+          "round": 1,
+          "delta_local_E": 0.005661511532387253
+        },
+        {
+          "seed": 314159,
+          "round": 2,
+          "delta_local_E": 0.006075627376463277
+        },
+        {
+          "seed": 20260214,
+          "round": 0,
+          "delta_local_E": -0.0038994540077254003
+        },
+        {
+          "seed": 20260214,
+          "round": 1,
+          "delta_local_E": 0.004830957022314508
+        },
+        {
+          "seed": 20260214,
+          "round": 2,
+          "delta_local_E": -0.003815119149753743
+        },
+        {
+          "seed": 20261114,
+          "round": 0,
+          "delta_local_E": 0.0024879109200651728
+        },
+        {
+          "seed": 20261114,
+          "round": 1,
+          "delta_local_E": -0.0016499896212049392
+        },
+        {
+          "seed": 20261114,
+          "round": 2,
+          "delta_local_E": -0.0014175400510121339
+        }
+      ],
+      "paired_delta_mean": 0.0007273097802152968,
+      "paired_delta_standard_error": 0.001349959556177073,
+      "grid_positive_count": 227,
+      "grid_count": 256,
+      "limits": [
+        "Grid coverage is not a probability distribution or a confidence interval.",
+        "Reference calibration uses local R43 medians, not published official baseline values.",
+        "Local resource snapshots end before shutdown; write/query share a container.",
+        "No global cache reset. Initial R43 code reads present in some runs; no claimed I/O optimization.",
+        "Local uniform generator is not verified as the frozen official data generator.",
+        "All36 runs kept. No rerun or seed exclusion based on result."
+      ]
+    },
+    "confirmation": {
+      "scope": "Published-formula local surrogate; R43 reference, not official baseline or score",
+      "reference": {
+        "write": {
+          "T": 0.2133116924960632,
+          "B": 5980160.0,
+          "M": 8794112.0
+        },
+        "query": {
+          "T": 0.26918562470018514,
+          "B": 5984256.0,
+          "M": 14514176.0
+        }
+      },
+      "whole_run_E_medians": {
+        "A": 0.5017454795994494,
+        "B": 0.5034211043867683
+      },
+      "median_difference": 0.0016756247873189745,
+      "paired_deltas": [
+        {
+          "seed": 314159,
+          "round": 0,
+          "delta_local_E": 0.0004911197364549924
+        },
+        {
+          "seed": 314159,
+          "round": 1,
+          "delta_local_E": 0.009314409144084879
+        },
+        {
+          "seed": 314159,
+          "round": 2,
+          "delta_local_E": 0.01314421270483801
+        },
+        {
+          "seed": 20260214,
+          "round": 0,
+          "delta_local_E": -0.0014312989258461473
+        },
+        {
+          "seed": 20260214,
+          "round": 1,
+          "delta_local_E": 0.006998496773690355
+        },
+        {
+          "seed": 20260214,
+          "round": 2,
+          "delta_local_E": 0.0016800610467174737
+        },
+        {
+          "seed": 20261114,
+          "round": 0,
+          "delta_local_E": 0.0018542862884490807
+        },
+        {
+          "seed": 20261114,
+          "round": 1,
+          "delta_local_E": 0.0010081856426074065
+        },
+        {
+          "seed": 20261114,
+          "round": 2,
+          "delta_local_E": 0.001276090274094921
+        }
+      ],
+      "paired_delta_mean": 0.003815062520565663,
+      "paired_delta_standard_error": 0.0016189452445567881,
+      "grid_positive_count": 256,
+      "grid_count": 256,
+      "limits": [
+        "Query duration normalized from10000 to1000 for local surrogate; longersequenceisnotofficialbenchmark.",
+        "Grid coverage is not a probability distribution or a confidence interval.",
+        "Reference calibration uses local R43 medians, not published official baseline values.",
+        "Local resource snapshots end before shutdown; write/query share a container.",
+        "No global cache reset. Initial R43 code reads present in some runs; no claimed I/O optimization.",
+        "Local uniform generator is not verified as the frozen official data generator.",
+        "All36 runs kept. No rerun or seed exclusion based on result."
+      ]
+    }
+  },
+  "attribution_files": [
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/analyze_r46_attribution.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/analyze_r46_confirm_attribution.json"
+  ],
+  "all_output_bits_equal": true,
+  "full_independent_oracles": "Four full-sort queries per seed per workload; returned row distances independently recomputed for all queries.",
+  "selection": "Expected aggregate published-formula benefit relative to R43. No 5% speedup minimum or individual-case 2% veto. Public-shape 3/6 chronological triplets positive, long diagnostic 5/6; uncertainty retained.",
+  "known_limits": [
+    "Official fixed baseline, frozen generator and mapping to thousands-scale leaderboard E unavailable.",
+    "Local reference calibrated from R43; numeric deltas cannot be converted to official rank points.",
+    "Own-cgroup counters stop before shutdown and share write/query container; no global cache reset or official dedicated-device writeback accounting.",
+    "No claimed I/O improvement; minor measured I/O differences include executable startup reads.",
+    "10000-query confirmation normalizes queryT by10 for local modeling only.",
+    "All 72 container runs retained, including last seed314159 baseline query3.2812s in confirmation; no outlier deletion.",
+    "Short-study paired +/-2SE includes zero; reference sensitivity grid is not a probability or confidence interval.",
+    "Helper sanitizer and forced-scalar parsing only; no new full-program sanitizer/no-SIMD or leak validation.",
+    "No broad ANN timing claim. Public20 is not formal29, and no online submission was made."
+  ],
+  "online_submission": false,
+  "goal": "active; continue score-oriented optimization"
+}

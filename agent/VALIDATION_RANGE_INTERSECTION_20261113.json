@@ -1,0 +1,1054 @@
+{
+  "round": "R11 same-column range intersection",
+  "decision": "RETAIN: target gains verified; initial uncertain controls preserved and checked in predeclared longer comparisons; all required validation passed.",
+  "baseline_sha256": "d6108f7f7b2fd8124603e2c8ef2992a6d2149f4e28c44cca2077c834c9628ae8",
+  "candidate_binary_sha256": "655c77d3568c475ece858067bda6b628b7803fe70834be40277a8781175073f5",
+  "source_hashes": {
+    "src/db.cpp": "efc569c8e18edda3757568957388309ea46b55ffa3a5fd69b7feedf7375444f8",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "tests/range_postings_tests.py": "46c8f0bc86d3458bd787b184338dc1059d949c34750d59b3eaf9105191b3bc1d"
+  },
+  "files_changed_this_round": [
+    "src/db.cpp",
+    "src/db.h",
+    "tests/range_postings_tests.py"
+  ],
+  "implementation": [
+    "Intersect every range on the same scalar column in existing ordered group/posting index, planning each column once.",
+    "Combine lower/upper group boundaries; empty intersections yield zero candidates. Select nonempty span only when <=N/4 and smaller than chosen equality bucket.",
+    "Drop only ranges proved by chosen span; retain Eq/Ne/other-column residuals. Exact scanner and tie ordering unchanged.",
+    "No new persistent index, bitmap or candidate-row allocations. Existing query residual storage unchanged."
+  ],
+  "research": {
+    "source": "https://www.postgresql.org/docs/current/indexes-multicolumn.html",
+    "observation": "PostgreSQL documents using index inequality constraints to limit the portion of an ordered index scanned, while retaining other constraints for filtering.",
+    "adaptation": "Use intersection of all same-column lower and upper bounds on existing sorted scalar group keys; exact range postings remain bounded by N/4, other columns and NE stay residual. Independent implementation without libraries.",
+    "relation_to_r10": "Extends prefilter/exact strategy informed by VLDB 2025 filtered vector search tutorial and Faiss sorted range selectors; no new persistent index or bitmap."
+  },
+  "source_review": {
+    "source_hashes": {
+      "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+      "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+      "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+      "src/db.cpp": "efc569c8e18edda3757568957388309ea46b55ffa3a5fd69b7feedf7375444f8",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "tests/range_postings_tests.py": "46c8f0bc86d3458bd787b184338dc1059d949c34750d59b3eaf9105191b3bc1d",
+      "agent/SUPERVISOR_REVIEW.md": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2"
+    },
+    "checks": [
+      "Compact group ordering and group_offsets are unchanged and validated at cache publication.",
+      "Only first original range predicate per scalar column plans all ranges of that column; all bounds are already resolved against the same scalar.",
+      "Lower bounds update begin_group with max; upper bounds update end_group with min; begin>=end yields empty before unsigned subtraction.",
+      "Only ranges on the chosen column are removed from residual; Eq, Ne and every other column remain. If an Eq bucket is chosen, only that one Eq predicate is removed.",
+      "Range spans retain <=N/4 threshold and exact scanner, never enter single-group ANN interface.",
+      "No new allocation or cache state in range planner. Existing bound/residual storage remains within previous query-local behavior; no persistent index change.",
+      "Row indices, authoritative distance calculations, heap tie-break order and publication/invalidation paths are unchanged."
+    ],
+    "scope_limits": [
+      "Source review by implementing agent, not independent reviewer.",
+      "CPU affinity is not host exclusivity; A1/A2 drift gate applies, no formal-score claim.",
+      "Planner scans bound predicates for each candidate column; many distinct predicate columns can require quadratic metadata comparisons, comparable to existing column/index lookup structure; no general large-predicate speedup claimed."
+    ]
+  },
+  "validation": {
+    "initial_build": {
+      "command": "make -j1 CXX=g++-13",
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/build.log"
+    },
+    "focused": [
+      {
+        "name": "counter-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+          "BUILD_DIR=.validation/optimization-20261113-r11/counters"
+        ],
+        "exit_code": 0,
+        "duration_s": 10.894924910004192
+      },
+      {
+        "name": "build-stage1_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/stage1_counter_helper.cpp",
+          ".validation/optimization-20261113-r11/counters/db.o",
+          ".validation/optimization-20261113-r11/counters/sql.o",
+          ".validation/optimization-20261113-r11/counters/json.o",
+          ".validation/optimization-20261113-r11/counters/util.o",
+          "-o",
+          ".validation/optimization-20261113-r11/stage1_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5659395510010654
+      },
+      {
+        "name": "build-ann_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/ann_counter_helper.cpp",
+          ".validation/optimization-20261113-r11/counters/db.o",
+          ".validation/optimization-20261113-r11/counters/sql.o",
+          ".validation/optimization-20261113-r11/counters/json.o",
+          ".validation/optimization-20261113-r11/counters/util.o",
+          "-o",
+          ".validation/optimization-20261113-r11/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6154660699976375
+      },
+      {
+        "name": "range-counter",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--counter-helper",
+          ".validation/optimization-20261113-r11/stage1_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261113-r11/range-counter"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.018932827995741
+      }
+    ],
+    "native_sanitizer_and_image": [
+      {
+        "name": "legacy-postings",
+        "command": [
+          "python3",
+          "tests/stage1_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--counter-helper",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/stage1_counter_helper",
+          "--filter",
+          "postings",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-legacy-postings"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.16450612699554767
+      },
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5154707710025832
+      },
+      {
+        "name": "stage4_tests",
+        "command": [
+          "python3",
+          "tests/stage4_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-stage4_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.11439975399844116
+      },
+      {
+        "name": "stage5_tests",
+        "command": [
+          "python3",
+          "tests/stage5_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-stage5_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.26474522199714556
+      },
+      {
+        "name": "compact_v4_tests",
+        "command": [
+          "python3",
+          "tests/compact_v4_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-compact_v4_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.2149958689988125
+      },
+      {
+        "name": "topk_v3_tests",
+        "command": [
+          "python3",
+          "tests/topk_v3_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-topk_v3_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06444493000162765
+      },
+      {
+        "name": "exact_threshold_tests",
+        "command": [
+          "python3",
+          "tests/exact_threshold_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-exact_threshold_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.1693730389961274
+      },
+      {
+        "name": "utf8_order_tests",
+        "command": [
+          "python3",
+          "tests/utf8_order_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-utf8_order_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.41514023700437974
+      },
+      {
+        "name": "ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-ann_filter_adversarial_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6153652389984927
+      },
+      {
+        "name": "ann_cap_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_cap_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-ann_cap_adversarial_tests",
+          "--counter-helper",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.46482082099828403
+      },
+      {
+        "name": "ann_numeric_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_numeric_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-native-ann_numeric_adversarial_tests",
+          "--counter-helper",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.6196012159998645
+      },
+      {
+        "name": "nosimd-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS -DMVDB_STAGE2_TEST_NO_SIMD",
+          "BUILD_DIR=/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/nosimd"
+        ],
+        "exit_code": 0,
+        "duration_s": 10.3892766200006
+      },
+      {
+        "name": "nosimd-helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/ann_counter_helper.cpp",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/nosimd/db.o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/nosimd/sql.o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/nosimd/json.o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/nosimd/util.o",
+          "-o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/ann_counter_nosimd"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6154501359997084
+      },
+      {
+        "name": "nosimd-range",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/nosimd/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-nosimd-range"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.0182664759995532
+      },
+      {
+        "name": "ann-tests",
+        "command": [
+          "python3",
+          "tests/ann_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--counter-helper",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/ann_counter_helper",
+          "--nosimd-helper",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/ann_counter_nosimd",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-ann-tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 4.072490363003453
+      },
+      {
+        "name": "docker-range",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/minivectordb-docker-interval",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-docker-range"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.0183502760046395
+      },
+      {
+        "name": "asan-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CXXFLAGS=-std=c++17 -O1 -g -fno-var-tracking -fno-var-tracking-assignments -fsanitize=address,undefined -fno-omit-frame-pointer",
+          "BUILD_DIR=/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/asan"
+        ],
+        "exit_code": 0,
+        "duration_s": 23.42317448700487
+      },
+      {
+        "name": "asan-range_postings_tests",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/asan/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-asan-range_postings_tests"
+        ],
+        "exit_code": 1,
+        "duration_s": 3.4754010570031824
+      }
+    ],
+    "explicit_sanitizer_environment_rerun": [
+      {
+        "name": "sanitizer-noleak-range_postings_tests",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          ".validation/optimization-20261113-r11/asan/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261113-r11/sanitizer-noleak-range_postings_tests"
+        ],
+        "environment": {
+          "PATH": "/usr/bin:/bin",
+          "LANG": "C.UTF-8",
+          "LC_ALL": "C.UTF-8",
+          "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+          "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+        },
+        "exit_code": 0,
+        "duration_s": 3.4724971370014828
+      },
+      {
+        "name": "sanitizer-noleak-run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          ".validation/optimization-20261113-r11/asan/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261113-r11/sanitizer-noleak-run_tests"
+        ],
+        "environment": {
+          "PATH": "/usr/bin:/bin",
+          "LANG": "C.UTF-8",
+          "LC_ALL": "C.UTF-8",
+          "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+          "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+        },
+        "exit_code": 0,
+        "duration_s": 0.8161746789992321
+      },
+      {
+        "name": "sanitizer-noleak-compact_v4_tests",
+        "command": [
+          "python3",
+          "tests/compact_v4_tests.py",
+          "--binary",
+          ".validation/optimization-20261113-r11/asan/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261113-r11/sanitizer-noleak-compact_v4_tests"
+        ],
+        "environment": {
+          "PATH": "/usr/bin:/bin",
+          "LANG": "C.UTF-8",
+          "LC_ALL": "C.UTF-8",
+          "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+          "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+        },
+        "exit_code": 0,
+        "duration_s": 0.21467688499978976
+      },
+      {
+        "name": "sanitizer-noleak-ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          ".validation/optimization-20261113-r11/asan/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261113-r11/sanitizer-noleak-ann_filter_adversarial_tests"
+        ],
+        "environment": {
+          "PATH": "/usr/bin:/bin",
+          "LANG": "C.UTF-8",
+          "LC_ALL": "C.UTF-8",
+          "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+          "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+        },
+        "exit_code": 0,
+        "duration_s": 1.2171431239985395
+      }
+    ],
+    "initial_sanitizer_failure": {
+      "reason": "LeakSanitizer fatal error: does not work under ptrace, observed at shutdown. Initial validator omitted explicit ASAN_OPTIONS; range suite exited1.",
+      "evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-asan-range_postings_tests/range_oracle/db/stderr.log",
+      "resolution": "Preserve initial failure. Fresh test directories and explicitly controlled environment disable only leak detection; ASAN/UBSAN remain halt-on-error."
+    },
+    "docker_commands": [
+      {
+        "name": "interval-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261113-r11-interval",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 16.307118037999317
+      },
+      {
+        "name": "interval-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261113-r11-interval",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/interval-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.225999176996993
+      },
+      {
+        "name": "interval-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261113-r11-interval"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03219162599998526
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r11-extract-20261113",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261113-r11-interval"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06397941599425394
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r11-extract-20261113:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/minivectordb-docker-interval"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.031827468003029935
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r11-extract-20261113"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06409214100131067
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0037753009964944795
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007814261996827554
+      }
+    ],
+    "docker_public_result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 239
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 237
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 239
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 233
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 265
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 230
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 272
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 244
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 431
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 271
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 245
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 235
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 408
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 414
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 234
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 418
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 436
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 431
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 421
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    },
+    "docker_image": "minivectordb:optimization-20261113-r11-interval",
+    "docker_image_id": "sha256:ba455ddc64da3a5f8b9efea5934ffd50f61fb2b9d67f1d9df9ff77fa368fe526",
+    "docker_binary_sha256": "0e0af27dcafe0c518a36e93868f540733182d4c2c46eb070c12e66367b5e0114",
+    "baseline_new_counter_regression": {
+      "command": "python3 tests/range_postings_tests.py --binary .validation/optimization-20261113-r11/baseline/build/minivectordb --counter-helper .validation/optimization-20261113-r10/stage1_counter_helper --work-dir .validation/optimization-20261113-r11/baseline-new-range-test",
+      "exit_code": 1,
+      "expected_failure": "Old baseline returns correct oracle answers but visits 1000 rows for s>=45 AND s<55, versus new 100-row requirement.",
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11/baseline-new-range-test.log"
+    },
+    "new_counter_result": {
+      "passed": true,
+      "tests": [
+        {
+          "name": "range_oracle",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 1944
+        }
+      ],
+      "counts": {
+        "passed": true,
+        "cases": 29,
+        "candidate_and_full_counts": [
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            1000,
+            1000
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            10,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            110,
+            0
+          ],
+          [
+            90,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            10,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            10,
+            0
+          ],
+          [
+            10,
+            0
+          ],
+          [
+            100,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            50,
+            0
+          ],
+          [
+            1000,
+            1000
+          ]
+        ]
+      }
+    },
+    "sanitizer_scope": "ASAN+UBSAN full executable; range, legacy, compact and ANN-filter suites. Explicitly controlled launcher disables leak detection after initial ptrace limitation, so no leak-detection claim."
+  },
+  "performance": {
+    "plan": {
+      "hypothesis": "Intersect all same-column scalar range predicates before selecting an exact posting span. Two individually broad boundaries can enclose a small middle interval. Preserve equality priority, residual other-column/NE conditions, 25% admission, strict exact rerank and bounded memory.",
+      "baseline_sha256": "d6108f7f7b2fd8124603e2c8ef2992a6d2149f4e28c44cca2077c834c9628ae8",
+      "scenarios": [
+        "middle interval1",
+        "middle interval10",
+        "middle interval25",
+        "contradictory ranges",
+        "single range10 control",
+        "mixed exact control",
+        "mixed ann control"
+      ],
+      "rows": 10000,
+      "dimensions": 128,
+      "queries_per_run": 20000,
+      "warmup": 100,
+      "runs": [
+        "A1",
+        "B",
+        "A2"
+      ],
+      "baseline_drift_limit": 0.05,
+      "acceptance": "Require valid targeted improvement and no control slower by >5% against both baselines. Preserve invalid/negative evidence. Full official public Docker suite before retention."
+    },
+    "initial": [
+      {
+        "name": "interval-interval1",
+        "valid": true,
+        "drift": 0.036320960817678556,
+        "gain_A1": 0.4759244618779679,
+        "gain_A2": 0.4942922531369762,
+        "cold_A1": 0.020276666000427213,
+        "cold_B": 0.023282438996830024,
+        "cold_A2": 0.02004256100190105,
+        "load_s": {
+          "A1": 0.19987253099679947,
+          "B": 0.20339261399931274,
+          "A2": 0.20482173300115392
+        }
+      },
+      {
+        "name": "interval-interval10",
+        "valid": true,
+        "drift": 0.022328636174277678,
+        "gain_A1": 0.4052145240556524,
+        "gain_A2": 0.391630461981729,
+        "cold_A1": 0.021103358994878363,
+        "cold_B": 0.0227174589963397,
+        "cold_A2": 0.021517623004911002,
+        "load_s": {
+          "A1": 0.1952860769961262,
+          "B": 0.18509920300130034,
+          "A2": 0.1952524939988507
+        }
+      },
+      {
+        "name": "interval-interval25",
+        "valid": true,
+        "drift": 0.04514779046914542,
+        "gain_A1": 0.33813543520749856,
+        "gain_A2": 0.3068408302498521,
+        "cold_A1": 0.020393683000293095,
+        "cold_B": 0.020821878002607264,
+        "cold_A2": 0.02108615799807012,
+        "load_s": {
+          "A1": 0.19461493600101676,
+          "B": 0.1908085880058934,
+          "A2": 0.19448425000155112
+        }
+      },
+      {
+        "name": "interval-contradiction",
+        "valid": true,
+        "drift": 0.0007211423642654686,
+        "gain_A1": 0.5411082818493064,
+        "gain_A2": 0.5414389696349038,
+        "cold_A1": 0.020436963997781277,
+        "cold_B": 0.021491949999472126,
+        "cold_A2": 0.020416935993125662,
+        "load_s": {
+          "A1": 0.20049170600395883,
+          "B": 0.19355736899888143,
+          "A2": 0.1968381650003721
+        }
+      },
+      {
+        "name": "interval-range10",
+        "valid": false,
+        "drift": 0.06084007497700339,
+        "gain_A1": -0.03230859691408261,
+        "gain_A2": 0.026895173679726603,
+        "cold_A1": 0.021188517996051814,
+        "cold_B": 0.0210049449960934,
+        "cold_A2": 0.019799189998593647,
+        "load_s": {
+          "A1": 0.19723775400052546,
+          "B": 0.1900834819971351,
+          "A2": 0.19748620300379116
+        }
+      },
+      {
+        "name": "interval-random128",
+        "valid": true,
+        "drift": 0.03646757064013972,
+        "gain_A1": -0.025614669636173426,
+        "gain_A2": 0.010471047345227857,
+        "cold_A1": 0.022144760994706303,
+        "cold_B": 0.020266742998501286,
+        "cold_A2": 0.020661385999119375,
+        "load_s": {
+          "A1": 0.1940448449968244,
+          "B": 0.18983694100461435,
+          "A2": 0.1972542549992795
+        }
+      },
+      {
+        "name": "interval-ann128",
+        "valid": true,
+        "drift": 0.019442503006599887,
+        "gain_A1": -0.05397292133771181,
+        "gain_A2": -0.03387186450366042,
+        "cold_A1": 0.021500472001207527,
+        "cold_B": 0.021744899997429457,
+        "cold_A2": 0.02041417299915338,
+        "load_s": {
+          "A1": 0.20206596199568594,
+          "B": 0.1924867119960254,
+          "A2": 0.1931863300051191
+        }
+      }
+    ],
+    "long_control_plan": {
+      "reason": "Single-bound range control A1/A2 drift 6.084%, exceeds 5% gate, unresolved potential regression. Preserve original as invalid; one longer 60000-query A/B/A to check this specific control. No alteration to source/seed/threshold. Also check ANN control: valid initial drift 1.94% but candidate slower 5.40% vs A1 and 3.39% vs A2, near the 5% regression gate.",
+      "queries_per_run": 60000,
+      "shapes": [
+        "single range10 control",
+        "mixed ann control"
+      ],
+      "runs": [
+        "A1",
+        "B",
+        "A2"
+      ],
+      "baseline_drift_limit": 0.05,
+      "acceptance": "No >5% regression against both baselines on valid A/B/A; invalid remains inconclusive."
+    },
+    "long_controls": [
+      {
+        "name": "interval-range10-control-long",
+        "valid": true,
+        "drift": 0.018909441031123526,
+        "gain_A1": 0.10214793744908168,
+        "gain_A2": 0.11881073391340513,
+        "cold_A1": 0.0201626869966276,
+        "cold_B": 0.0207024219998857,
+        "cold_A2": 0.021692869006074034,
+        "load_s": {
+          "A1": 0.20497358099964913,
+          "B": 0.19238979600049788,
+          "A2": 0.20018904699827544
+        }
+      },
+      {
+        "name": "interval-ann128-control-long",
+        "valid": true,
+        "drift": 0.031667354693815104,
+        "gain_A1": 0.032553736614270856,
+        "gain_A2": 0.062249804664165076,
+        "cold_A1": 0.021745707002992276,
+        "cold_B": 0.021743974997662008,
+        "cold_A2": 0.02074313600314781,
+        "load_s": {
+          "A1": 0.19650982700113673,
+          "B": 0.19396733099711128,
+          "A2": 0.19275319600274088
+        }
+      }
+    ],
+    "all_measured_query_outputs_bitwise_equal_to_both_baselines": true,
+    "crosscheck": "Five independent Python exact truths per shape; compound integer filter membership encoded in independent category truth. Empty conjunction also explicitly checked.",
+    "scope": "Native serial CPU15 A/B/A, 10000 rows VECTOR128 K10. 20000 queries/run initial, 60000 queries/run longer controls; 100 warmups; first-query timing recorded separately.",
+    "interpretation": "1% interval saves 47.6%-49.4%, 10% 39.2%-40.5%, 25% 30.7%-33.8%; contradiction 54.1%. Initial single-range control invalid 6.08% baseline drift. Initial ANN control slower 3.4%-5.4%; longer valid control shows no sustained regression. Do not erase or claim initial result never occurred."
+  },
+  "limits": [
+    "Public Docker diagnostics are not hidden/formal scoring tests. No online submission or official score.",
+    "Native pinned CPU is not exclusive-host timing or official cgroup/E reproduction.",
+    "Range speed timings cover integer predicates; Unicode intervals have correctness coverage only.",
+    "First query includes index/cache construction and remains around 20-23ms; no cold-start improvement claim.",
+    "Short load times recorded with queries, not independent durable-load performance proof. No ingestion code changed in this round.",
+    "No new whole-process/cgroup memory peak measurement. Counter budget and source allocation inventory cover compact indexing."
+  ],
+  "baseline_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r10-before-interval-r11",
+  "raw_evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r11"
+}

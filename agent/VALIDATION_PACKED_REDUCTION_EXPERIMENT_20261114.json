@@ -1,0 +1,322 @@
+{
+  "round": "R15 packed reduction experiment",
+  "completed_local_date": "2026-11-14",
+  "status": "REJECTED; R14 restored exactly",
+  "decision": {
+    "status": "REJECTED",
+    "reason": "No shape faster than both baselines; fails predeclared two-shape gain gate. Exact128 reg0.02%-2.45%, ANN mixed +0.41%/-1.08%, exact256 reg1.03%-4.17%. All baseline drifts valid.",
+    "measurements": [
+      {
+        "name": "reduce-random128",
+        "valid": true,
+        "drift": 0.023747838523715228,
+        "gain_A1": -0.00020632801112685506,
+        "gain_A2": -0.02453686401945454,
+        "cold_A1": 0.020826113999646623,
+        "cold_B": 0.02079000900266692,
+        "cold_A2": 0.02058750000287546,
+        "load_s": {
+          "A1": 0.19928829700074857,
+          "B": 0.1918257099969196,
+          "A2": 0.1974520330040832
+        }
+      },
+      {
+        "name": "reduce-ann128",
+        "valid": true,
+        "drift": 0.014770710056100297,
+        "gain_A1": 0.004122664312110724,
+        "gain_A2": -0.010807682894401038,
+        "cold_A1": 0.020743214001413435,
+        "cold_B": 0.023298467000131495,
+        "cold_A2": 0.02007107900135452,
+        "load_s": {
+          "A1": 0.20062428199889837,
+          "B": 0.20896429700223962,
+          "A2": 0.193024432999664
+        }
+      },
+      {
+        "name": "reduce-random256",
+        "valid": true,
+        "drift": 0.030143844809963266,
+        "gain_A1": -0.010343047708471387,
+        "gain_A2": -0.041745255006915505,
+        "cold_A1": 0.027268710000498686,
+        "cold_B": 0.025241544004529715,
+        "cold_A2": 0.02687478900043061,
+        "load_s": {
+          "A1": 0.30409178599802544,
+          "B": 0.3000269189942628,
+          "A2": 0.302525555001921
+        }
+      }
+    ],
+    "not_run": "Additional zero/tail controls and broad ASAN/noSIMD were not run after timing rejection. Initial native numeric/SQL and Docker public20 checks passed.",
+    "next": "Restore R14 exactly; investigate actual clustered ANN routing/workloads beyond random-data exact fallbacks.",
+    "archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/coarse-reduction-r15"
+  },
+  "plan": {
+    "hypothesis": "Two lane-local shuffles and packed adds reduce the existing eight-lane float sum with the identical adjacent-pair tree, replacing scalar lane extraction/add sequence. Only fixed/generic coarse kernels change; centroid update loop stays unchanged.",
+    "baseline_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+    "proof": "Low output lane after first add=(v0+v1), second=(v0+v1)+(v2+v3), high-half low lane=(v4+v5)+(v6+v7); final scalar add joins these same two halves. Extra lanes are unobserved and operations occur only under existing masked-exception SIMD guards. No accumulation reassociation.",
+    "first_gate": [
+      "exact128",
+      "ann128",
+      "exact256"
+    ],
+    "controls_if_gate_passes": [
+      "zero128",
+      "tail127",
+      "tail129"
+    ],
+    "benchmark": {
+      "rows": 10000,
+      "queries": 30000,
+      "warmup": 100,
+      "cpu": 15,
+      "runs": [
+        "A1",
+        "B",
+        "A2"
+      ],
+      "drift_limit": 0.05
+    },
+    "acceptance": "At least two valid ordinary-query gains against both baselines and no valid >5% control regression against both. Preserve all measurements. Exact-bit tests precede timing; full normal/noSIMD/ASAN and Docker public20 before retention.",
+    "research": [
+      {
+        "url": "https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf",
+        "observation": "Lane-local horizontal-add semantics motivated the same pair tree. We choose explicit shuffles and packed adds to avoid assuming fewer instruction names means lower cost; independent implementation and end-to-end measurement required."
+      }
+    ]
+  },
+  "kernel_differential": {
+    "records": [
+      {
+        "label": "A",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-DNDEBUG",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-I.validation/optimization-20261114-r15/baseline/src",
+          ".validation/optimization-20261114-r15/coarse_kernel_helper.cpp",
+          ".validation/optimization-20261114-r15/baseline/build/sql.o",
+          ".validation/optimization-20261114-r15/baseline/build/json.o",
+          ".validation/optimization-20261114-r15/baseline/build/util.o",
+          "-o",
+          ".validation/optimization-20261114-r15/coarse-A"
+        ],
+        "seconds": 8.014823821999016,
+        "source_sha256": "5933d657ea91ced766ea0f82bf20532c81e72169e3c33d35cb97d81646b8d9ae"
+      },
+      {
+        "label": "B",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-DNDEBUG",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          ".validation/optimization-20261114-r15/coarse_kernel_helper.cpp",
+          "build/sql.o",
+          "build/json.o",
+          "build/util.o",
+          "-o",
+          ".validation/optimization-20261114-r15/coarse-B"
+        ],
+        "seconds": 7.816050791996531,
+        "source_sha256": "2e6c3e7bf2fa6196b0e09ec1bd54a4eab6ebf975bab380c11bb62c88273228a9"
+      }
+    ],
+    "byte_identical": true,
+    "cases": 7744,
+    "sha256": "57bcb6728cf0d31d095bb9f36906628d98476d2b5133f589d20061f63576c098"
+  },
+  "normal_focused_commands": [
+    {
+      "name": "counter-build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13",
+        "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+        "BUILD_DIR=.validation/optimization-20261114-r15/counters"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.144998384996143
+    },
+    {
+      "name": "build-exact_simd_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/exact_simd_helper.cpp",
+        ".validation/optimization-20261114-r15/counters/db.o",
+        ".validation/optimization-20261114-r15/counters/sql.o",
+        ".validation/optimization-20261114-r15/counters/json.o",
+        ".validation/optimization-20261114-r15/counters/util.o",
+        "-o",
+        ".validation/optimization-20261114-r15/exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5660744220003835
+    },
+    {
+      "name": "build-ann_counter_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/ann_counter_helper.cpp",
+        ".validation/optimization-20261114-r15/counters/db.o",
+        ".validation/optimization-20261114-r15/counters/sql.o",
+        ".validation/optimization-20261114-r15/counters/json.o",
+        ".validation/optimization-20261114-r15/counters/util.o",
+        "-o",
+        ".validation/optimization-20261114-r15/ann_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6169110950067989
+    },
+    {
+      "name": "build-stage1_counter_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/stage1_counter_helper.cpp",
+        ".validation/optimization-20261114-r15/counters/db.o",
+        ".validation/optimization-20261114-r15/counters/sql.o",
+        ".validation/optimization-20261114-r15/counters/json.o",
+        ".validation/optimization-20261114-r15/counters/util.o",
+        "-o",
+        ".validation/optimization-20261114-r15/stage1_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6156250170024578
+    },
+    {
+      "name": "exact_simd_helper",
+      "command": [
+        ".validation/optimization-20261114-r15/exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.01623603999905754
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r15/run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4650452290006797
+    },
+    {
+      "name": "range_postings_tests",
+      "command": [
+        "python3",
+        "tests/range_postings_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r15/range_postings_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.0181207610003185
+    },
+    {
+      "name": "ann_filter_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_filter_adversarial_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r15/ann_filter_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5652543319956749
+    }
+  ],
+  "source_review": {
+    "review_file_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "source_sha256": "2e6c3e7bf2fa6196b0e09ec1bd54a4eab6ebf975bab380c11bb62c88273228a9",
+    "binary_sha256": "bc1fd3ee0daed9f34d7d43d1faf2734bc2c836d36e2091ff790b5d526919d2b3",
+    "proof": "Low output lane after first add=(v0+v1), second=(v0+v1)+(v2+v3), high-half low lane=(v4+v5)+(v6+v7); final scalar add joins these same two halves. Extra lanes are unobserved and operations occur only under existing masked-exception SIMD guards. No accumulation reassociation.",
+    "arithmetic_note": "Changed only the final eight-float reduction of fixed/generic coarse kernels. Sequential binary64 authoritative distance and coarse validity/cutoff checks are untouched. No persistent/query memory allocations added.",
+    "limit": "Implementer review, not independent external review.",
+    "assembly_files": {
+      "baseline": 538,
+      "candidate": 519
+    }
+  },
+  "docker_checks": [
+    {
+      "version": "candidate",
+      "public_cases": 20,
+      "passed": true,
+      "image_id": "sha256:0f025f085ca772afadab2a7ae33f75f130fb86fb89e44a88d116203aa485f38e",
+      "image_binary_sha256": "15dac21aeb47a2306bbf8132f174bbef7eb020465814582d07b95d2fe9939c34",
+      "commands_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r15/reduce-docker-commands.json"
+    },
+    {
+      "version": "restored",
+      "public_cases": 20,
+      "passed": true,
+      "image_id": "sha256:dbda7977c75a54641f5d26157fcdab795fc966e026af76bf3ec432409cbce951",
+      "image_binary_sha256": "eb601afcff080c0e15e974b2320eff65039cf3ea4db29c427546251f58283668",
+      "commands_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r15/restored/reduce-docker-commands.json"
+    }
+  ],
+  "restore": {
+    "command": [
+      "make",
+      "-j1",
+      "CXX=g++-13"
+    ],
+    "exit_code": 0,
+    "duration_s": 7.662974580998707,
+    "all_sources_byte_identical": true,
+    "binary_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+    "binary_matches_baseline": true
+  },
+  "baseline_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r14-before-reduction-r15",
+  "raw_evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r15",
+  "validation_limits": [
+    "Native local A/B/A timings, not official cgroup scores. No online submission.",
+    "All three baseline drifts below5%; zero shapes improved versus both baselines. Fewer machine instructions did not yield end-to-end improvement.",
+    "7744 kernel bit/guard cases,583 exact checks+89 next-down checks, legacy/range/ANN-filter suites passed.",
+    "Broad noSIMD/ASAN and additional controls intentionally NOT RUN after timing rejection; do not claim these passed for R15. R14 original full validation applies to byte-identical restored source/binary."
+  ]
+}

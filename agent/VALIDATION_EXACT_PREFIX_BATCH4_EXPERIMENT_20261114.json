@@ -1,0 +1,139 @@
+{
+  "round": 40,
+  "decision": "Rejected; exact R17 restored. No adopted improvement.",
+  "candidate": "Four-candidate lane-wise original-first4 ordered binary64 prefix; matching finite Clustered snapshot, same R39 per-row trial/backoff; scalar prefix for selected postings/tails. AVX2 transpose+convert+separate multiply/add, query-local32B result buffer.",
+  "candidate_hashes": {
+    "baseline": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r39/minivectordb-docker-restored",
+    "candidate": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r40/minivectordb-docker-preflight",
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "cc2648cd70896760587bd3463bcd1537fbe05e048e1617198ac83079d76ad672",
+    "source_sha256": "cc99d7bd46e747f15cdc8e77d175524d9c3916dd0f57e95d5f3e9cee1bb3e1f0",
+    "native_sha256": "d30fcc92a690477659c655eb7c4343fa949a9313a53e30c4a96ab6cb1d60a624",
+    "prospective_protocol_sha256": "636988c0664618c4fd98ccb6fb3acfdd94406fe7e0dd5fa1799561240468f38d",
+    "candidate_revision": "R40 four-row exact ordered-double prefix, unchanged per-row R39 policy; no prior timing",
+    "method": "16 balanced ABBA/BAAB,20000/block,CPU15; primarymean<=-5%,upper<0,edge<5%; protectedupper<2%; no retries."
+  },
+  "performance": {
+    "name": "broad128",
+    "mean_relative_regression": -0.015936148425417226,
+    "standard_error": 0.00435727294549625,
+    "mean_plus_two_se": -0.007221602534424727,
+    "median_edge_drift": 0.015268569299189627,
+    "rounds": 16,
+    "queries_per_version": 640000,
+    "passed": false,
+    "all_outputs_match_independent_bit_oracle": true,
+    "all_output_hashes_equal": true,
+    "cpu": 15,
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "cc2648cd70896760587bd3463bcd1537fbe05e048e1617198ac83079d76ad672",
+    "blocks": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r40/image-performance/broad128/blocks.json",
+    "setup_costs": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r40/image-performance/broad128/setup.json"
+  },
+  "mean_minus_two_se": -0.024650694316409726,
+  "scope": "Actual Docker ELF local JSONL request latency, CPU15, 16 balanced fresh-process pairs, 640000 queries/version. Independent full-sort bits for every fixed16-pool response; descriptive mean +/-2SE only, no independence-proven confidence interval or formal score.",
+  "correctness": {
+    "numeric": {
+      "passed": true,
+      "batches": 6080,
+      "cases": 24320,
+      "cutoff_checks": 243200,
+      "certified_rejections": 30862,
+      "tie_checks": 24320,
+      "guard_page_prefix": true,
+      "guard_page_query_output": true
+    },
+    "asan_numeric": {
+      "passed": true,
+      "batches": 6080,
+      "cases": 24320,
+      "cutoff_checks": 243200,
+      "certified_rejections": 30862,
+      "tie_checks": 24320,
+      "guard_page_prefix": true,
+      "guard_page_query_output": true
+    },
+    "focused_checks_each": 125,
+    "builds": [
+      "native",
+      "noSIMD",
+      "ASAN/UBSAN"
+    ],
+    "asan_leak_detection": false,
+    "native_legacy_range_adversarial_preflight": "passed",
+    "candidate_public_docker": 20,
+    "restored_public_docker": 20
+  },
+  "audit": {
+    "numeric": {
+      "passed": true,
+      "batches": 6080,
+      "cases": 24320,
+      "cutoff_checks": 243200,
+      "certified_rejections": 30862,
+      "tie_checks": 24320,
+      "guard_page_prefix": true,
+      "guard_page_query_output": true
+    },
+    "asan_numeric": {
+      "passed": true,
+      "batches": 6080,
+      "cases": 24320,
+      "cutoff_checks": 243200,
+      "certified_rejections": 30862,
+      "tie_checks": 24320,
+      "guard_page_prefix": true,
+      "guard_page_query_output": true
+    },
+    "focused_per_build": {
+      "native": 125,
+      "nosimd": 125,
+      "asan_ubsan_no_leaks": 125
+    },
+    "codegen": "Native/static leaf contains4 vmovups16B row loads,4 vcvtps2pd,4 separate vmulpd and4 ordered vaddpd including initial+0. No coordinate loops/calls/FMA in leaf. Candidate lanes remain independent. Actual asm archived.",
+    "caller": "Query-local4double buffer/end; batch only fullscan with>=4remainingrows and>=4remainingtrialslots; scalar for selected/tails; current per-row cutoff compared after cached prefix lookup. Existing policy unchanged.",
+    "route_preflight_passed": true,
+    "route_policy_same_as_r39": true,
+    "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "performance_started": false
+  },
+  "retained_source_hashes": {
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18"
+  },
+  "retained_native_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "retained_static_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+  "commands_and_logs": [
+    "build-commands.json",
+    "focused-commands.json",
+    "instrumented-commands.json",
+    "verify-commands.json",
+    "preflight-docker-commands.json",
+    "restored-docker-commands.json",
+    "restore-native-command.json",
+    "performance-command-record.json",
+    "image-performance/primary-run.log"
+  ],
+  "unrun": [
+    "3 ordinary controls",
+    "10 warm exact/filter controls (warm_controls.py prepared and syntax checked only)",
+    "11 remaining cluster controls",
+    "6 cold range and4 EQ controls",
+    "Later full native and additional ASAN acceptance suites"
+  ],
+  "limits": [
+    "No online evaluation/submission.",
+    "No causal attribution from timing alone.",
+    "3 abnormal-FP SQL requests check screening disabled, not an RNE output oracle.",
+    "Later controls were not run because the first complete gate failed."
+  ],
+  "evidence_directory": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r40",
+  "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/exact-prefix-batch4-r40"
+}

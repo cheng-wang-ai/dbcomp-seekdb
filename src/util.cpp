@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cfenv>
 #include <charconv>
 #include <clocale>
 #include <cmath>
@@ -115,14 +116,164 @@ bool positive_literal_zero(std::string_view token) {
     return saw_zero;
 }
 
+constexpr double kExactPow10[23] = {
+    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+// Exact Clinger binary64 fast path for the common delimited decimal form when
+// the caller already verified C-dot decimal semantics and FE_TONEAREST.  All
+// operands (mantissa < 10^15 < 2^53 and 10^k <= 10^22 < 2^53) are exact in
+// binary64, so a single IEEE multiply or divide yields the exact rounded
+// double bit pattern as std::strtod.  Every edge case falls through unchanged.
+bool clinger_delimited_double(std::string_view text, size_t &position,
+                              double &value) noexcept {
+    const char *const begin = text.data() + position;
+    const char *const end = text.data() + text.size();
+    const char *p = begin;
+    if (p >= end) return false;
+    bool neg = false;
+    if (*p == '-') {
+        neg = true;
+        ++p;
+    }
+    if (p >= end) return false;
+    uint64_t mantissa = 0;
+    int sig_digits = 0;
+    int exp10 = 0;
+    size_t digits = 0;
+    bool fast_ok = true;
+
+    while (p < end && *p >= '0' && *p <= '9') {
+        const unsigned d = static_cast<unsigned>(*p - '0');
+        ++digits;
+        if (mantissa == 0) {
+            if (d != 0) {
+                mantissa = d;
+                sig_digits = 1;
+            }
+        } else if (sig_digits < 15) {
+            mantissa = mantissa * 10ULL + d;
+            ++sig_digits;
+        } else if (d == 0 && exp10 < 10000) {
+            ++exp10;
+        } else {
+            fast_ok = false;
+            break;
+        }
+        ++p;
+    }
+    if (fast_ok && p < end && *p == '.') {
+        ++p;
+        while (p < end && *p >= '0' && *p <= '9') {
+            const unsigned d = static_cast<unsigned>(*p - '0');
+            ++digits;
+            if (mantissa == 0) {
+                if (d == 0) {
+                    if (exp10 > -10000) {
+                        --exp10;
+                    } else {
+                        fast_ok = false;
+                        break;
+                    }
+                } else {
+                    mantissa = d;
+                    sig_digits = 1;
+                    --exp10;
+                }
+            } else if (sig_digits < 15) {
+                mantissa = mantissa * 10ULL + d;
+                ++sig_digits;
+                --exp10;
+            } else if (d != 0) {
+                fast_ok = false;
+                break;
+            }
+            ++p;
+        }
+    }
+    if (!fast_ok || digits == 0) return false;
+    bool has_exp = false;
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        has_exp = true;
+        ++p;
+        bool exp_neg = false;
+        if (p < end && (*p == '+' || *p == '-')) {
+            exp_neg = (*p == '-');
+            ++p;
+        }
+        int exp_part = 0;
+        size_t exp_digits = 0;
+        while (p < end && *p >= '0' && *p <= '9') {
+            if (exp_part >= 100000) return false;
+            exp_part = exp_part * 10 + static_cast<int>(*p - '0');
+            ++exp_digits;
+            ++p;
+        }
+        if (exp_digits == 0) return false;
+        exp10 += exp_neg ? -exp_part : exp_part;
+    }
+    if (p >= end || (*p != ',' && *p != ']')) return false;
+    if (mantissa == 0) {
+        if (neg || has_exp) return false;
+        value = 0.0;
+        position = static_cast<size_t>(p - text.data());
+        return true;
+    }
+    if (exp10 < -22 || exp10 > 22) return false;
+    double d = static_cast<double>(mantissa);
+    d = (exp10 >= 0) ? (d * kExactPow10[exp10]) : (d / kExactPow10[-exp10]);
+    value = neg ? -d : d;
+    position = static_cast<size_t>(p - text.data());
+    return true;
+}
+
+// For the common no-whitespace component, Clinger/from_chars identify its
+// endpoint and check decimal syntax. Admit only the same finite normal-double
+// or unsigned literal-zero lane as parse_compatible_double, and require an
+// immediate vector delimiter.
+// Every other spelling keeps the original grammar, diagnostics and strtod
+// compatibility path. In particular, neither a partial exponent nor a hex
+// prefix can be accepted just because from_chars consumed a numeric prefix.
+bool parse_delimited_normal(std::string_view text, size_t &position,
+                            double &value, bool dot_decimal,
+                            bool round_nearest) {
+    if (!dot_decimal || position >= text.size()) return false;
+    const char first = text[position];
+    if (first != '-' && (first < '0' || first > '9')) return false;
+    if (round_nearest && clinger_delimited_double(text, position, value)) {
+        return true;
+    }
+    if (first == '0' && position + 1 < text.size() &&
+        (text[position + 1] == ',' || text[position + 1] == ']')) {
+        ++position;
+        value = 0.0;
+        return true;
+    }
+    const char *begin = text.data() + position;
+    const char *end = text.data() + text.size();
+    double parsed = 0.0;
+    const auto result = std::from_chars(begin, end, parsed,
+                                        std::chars_format::general);
+    if (result.ec != std::errc() || result.ptr == end ||
+        (*result.ptr != ',' && *result.ptr != ']') ||
+        !std::isfinite(parsed) || parsed == 0.0 ||
+        std::fabs(parsed) < std::numeric_limits<double>::min() ||
+        std::string_view(begin, result.ptr - begin).find('+') !=
+            std::string_view::npos) return false;
+    position = static_cast<size_t>(result.ptr - text.data());
+    value = parsed;
+    return true;
+}
+
 // The v5 grammar converts a decimal token to double first and only then to
 // float32.  The fast path also targets a double (never strtof), and it is used
 // only for finite normal doubles without a plus sign.  Zero, subnormal and
 // out-of-range results fall back to strtod so the historical ERANGE/underflow
 // rejection and signed-zero behavior are preserved exactly.
 CompatibleDoubleResult parse_compatible_double(std::string_view token,
-                                               double &value) {
-    const bool dot_decimal = dot_decimal_environment();
+                                               double &value,
+                                               bool dot_decimal) {
     if (dot_decimal && !token.empty() &&
         (token[0] == '0' || token[0] == '.') &&
         positive_literal_zero(token)) {
@@ -177,6 +328,8 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
                           std::string &error, size_t dimension_hint) {
     out.clear();
     error.clear();
+    const bool dot_decimal = dot_decimal_environment();
+    const bool round_nearest = (std::fegetround() == FE_TONEAREST);
     // A component needs at least one non-delimiter character, so this bound
     // cannot reserve more slots than the textual vector can possibly hold.
     const size_t possible_components = text.size() / 2 + 1;
@@ -202,33 +355,38 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
         return false;
     }
     while (true) {
-        skip_ws();
-        size_t start = i;
-        while (i < text.size() && text[i] != ',' && text[i] != ']') ++i;
-        size_t end = i;
-        while (end > start &&
-               is_space(static_cast<unsigned char>(text[end - 1]))) {
-            --end;
-        }
-        std::string_view token = text.substr(start, end - start);
-        if (token.empty()) {
-            error = "empty vector component";
-            return false;
-        }
-        if (is_nonfinite_vector_token(token)) {
-            error = "non-finite vector component";
-            return false;
-        }
-        if (!validate_number_token(token)) {
-            error = "invalid vector component";
-            return false;
+        if (i < text.size() && is_space(static_cast<unsigned char>(text[i]))) {
+            skip_ws();
         }
         double value = 0.0;
-        const CompatibleDoubleResult parsed =
-            parse_compatible_double(token, value);
-        if (parsed == CompatibleDoubleResult::Invalid) {
-            error = "invalid vector component";
-            return false;
+        CompatibleDoubleResult parsed = CompatibleDoubleResult::Ok;
+        if (!parse_delimited_normal(text, i, value, dot_decimal,
+                                    round_nearest)) {
+            size_t start = i;
+            while (i < text.size() && text[i] != ',' && text[i] != ']') ++i;
+            size_t end = i;
+            while (end > start &&
+                   is_space(static_cast<unsigned char>(text[end - 1]))) {
+                --end;
+            }
+            std::string_view token = text.substr(start, end - start);
+            if (token.empty()) {
+                error = "empty vector component";
+                return false;
+            }
+            if (is_nonfinite_vector_token(token)) {
+                error = "non-finite vector component";
+                return false;
+            }
+            if (!validate_number_token(token)) {
+                error = "invalid vector component";
+                return false;
+            }
+            parsed = parse_compatible_double(token, value, dot_decimal);
+            if (parsed == CompatibleDoubleResult::Invalid) {
+                error = "invalid vector component";
+                return false;
+            }
         }
         if (parsed == CompatibleDoubleResult::OutOfRange ||
             std::fabs(value) >
@@ -242,6 +400,15 @@ bool parse_vector_literal(std::string_view text, std::vector<float> &out,
             return false;
         }
         out.push_back(converted);
+        if (i < text.size() && text[i] == ',') {
+            ++i;
+            if (i < text.size() && text[i] == ' ') ++i;
+            continue;
+        }
+        if (i < text.size() && text[i] == ']') {
+            ++i;
+            break;
+        }
         skip_ws();
         if (i >= text.size()) {
             error = "vector literal must end with ']'";
@@ -352,28 +519,14 @@ size_t utf8_char_count(std::string_view text) {
 }
 
 int compare_utf8(std::string_view a, std::string_view b) {
-    size_t ca = 0;
-    size_t cb = 0;
-    if (!utf8_validate_and_count(a, ca) || !utf8_validate_and_count(b, cb)) {
-        int cmp = a.compare(b);
-        return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
-    }
-    size_t pa = 0;
-    size_t pb = 0;
-    while (pa < a.size() && pb < b.size()) {
-        char32_t cpa = 0;
-        char32_t cpb = 0;
-        if (!utf8_next_codepoint(a, pa, cpa) ||
-            !utf8_next_codepoint(b, pb, cpb)) {
-            int cmp = a.compare(b);
-            return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
-        }
-        if (cpa < cpb) return -1;
-        if (cpa > cpb) return 1;
-    }
-    if (pa < a.size()) return 1;
-    if (pb < b.size()) return -1;
-    return 0;
+    // Canonical UTF-8 preserves scalar-value order in unsigned byte order:
+    // length classes have increasing leading bytes, and within a class the
+    // payload bits are most-significant first. Equal prefixes also retain
+    // their order. char_traits<char>::compare uses unsigned byte semantics,
+    // including embedded NULs. Invalid UTF-8 already used this same bytewise
+    // fallback; input validation remains at the existing ingestion boundary.
+    const int cmp = a.compare(b);
+    return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
 }
 
 uint32_t crc32(const void *data, size_t size) {

@@ -1,0 +1,946 @@
+{
+  "round": "R31",
+  "status": "rejected; R17source/header/tests/native andactualimageELF exactlyrestored; candidate/restoredDocker20passed",
+  "change": "R30safeahead8splitprefetch gatedbycurrentclusterspan>=64KiBvectorcoordinates, minimumrowscalculatedonce/query; smaller spans ordinaryloop. No dimension-onlygate/math/order/budgetchanges.",
+  "plan": {
+    "next_round": "R31 candidate not implemented",
+    "motivation": "R30ahead8splitloop passes tight8/tight128/broad128/tight256/far128, but smallisland128meanreg1.993%,upper2.226% fails2%gate. Actualsourcefixture has100nearestrows; priorR25counterevidence100ANNvisits/63skips. Prefetchper-rowoverhead plausibly mattersforsmallspans, notcausallyproved.",
+    "candidate": "KeepR30safeahead8splitprefix/tail; enableprefetchedprefixonlywhen currentcluster span hasatleast64KiB of vectorcoordinates. Smallspans use unchangedconsider_row traversal withoutprefetch. No dimension-only or query-value gate, no changedcandidateorder/eligibility/math/probes.",
+    "policy_note": "64KiB is empirical minimumwork policy to test, notclaimedhardwarecachecapacity or theorem. Allpreviousfixtures aretuning/evaluationfixtures, notblindholdouts. Musttestaroundthresholdandhigherdimension smallislands before retain.",
+    "implementation": [
+      "Insideclusteredroute afterexistingdim<=4095guard, computeonce/query minimum_rows=max(9,ceil(16384/dim)) withboundedintegerarithmetic",
+      "Forvalidatedstart<=end, prefetch_end=start bydefault; onlyif end-start>=minimum_rows setprefetch_end=end-8; currentR30prefetchedloopthenordinarytail",
+      "Preserveonce/queryvector extent proof, future_row<count guard, existingEQ/exacthelpers, zeroallocation",
+      "Disassembleactualnativeandimagebinaries: hintsreal, noinnerdivision; documentcompilerlayout changeswithoutcausalclaims"
+    ],
+    "validation_order": [
+      "Nativefocused+21preflightpairs+candidateDocker20",
+      "First island128 full16round15k/block; then tight8, tight128, broad128target, tight256,far128",
+      "Predeclarenewsmallislanddim64/256 andislandrowcounts127/128/129/160 atdim128; verifyactualANNspans/counters and independentoutputbits before timing; same2%protectiongate",
+      "AdditionalN/seeds/ordinaryANNexact fromR30; no unchangedretry orrelaxedgate",
+      "ActualDockerELF freshprocess pairsmethod preparedin R30/image-performance (notrun); include smallislandshape asnegativecontrol before gainclaims",
+      "Fullnormal/noSIMD/ASAN andfinallocalDocker asrequired; retainonlyallgatespass, elsearchive+exactR17restore+Docker20"
+    ],
+    "baseline": "R17 retained, notfailedR30",
+    "deferred": "In-placevectorlayout notes in follow-on-layout-notes.json; morecomplex and exactscanorder risk, noimplementationyet",
+    "goal": "active; userhasnotaskedstop; noonlineauthorization",
+    "round": "R31",
+    "status": "predeclared before source edit or anytiming",
+    "previous_turn": "progress: R29/R30measured/rejected, R17restoredandDocker20passed",
+    "native_timing": "CPU15;16rounds8ABBA8BAAB;island3122 first, tight8/tight1283119, target3117;controls15k/block,target10k/block;uppercontrol2%,targetupper<0,medianedge5%;allrawretained,no unchangedretry",
+    "statistics": "Descriptive mean+2SE, not independence-proven CI"
+  },
+  "decision": {
+    "reason": "island128upperreg1.291%,tight8upper1.943%,tight128upper.275%pass; broad128mean gain1.497%passes. Tight256meanreg10.932%,upper12.601%,edge2.177%fails2%gate. Reject; no gate relaxation.",
+    "unrun": {
+      "reason": "tight256 nativegate failed, early stop",
+      "unrun": [
+        "far128",
+        "thresholdcorrectnessandtimings",
+        "largeN",
+        "additional seeds/wide128/broad256",
+        "ordinarynativeANNexact",
+        "actualimagefreshprocessandordinary",
+        "fullnative/noSIMD/ASAN"
+      ],
+      "syntax_checks_only": [
+        "threshold_correctness.py",
+        "threshold_controls.py",
+        "image-performance/fresh_pairs.py"
+      ]
+    },
+    "causality": "R17/R30/R31coarse androwselector normalizedinstructionshapes equal, butmaincontrol/layout differ. ActualR31trace matchesR17/R28; workgate disables29/88spans,reduceshints12752->12237. This doesnotprove cause/magnitudeofregression."
+  },
+  "performance": {
+    "island128": [
+      {
+        "name": "island128",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": 0.006860492515669855,
+        "standard_error": 0.003024068989363586,
+        "mean_plus_two_se": 0.012908630494397028,
+        "median_edge_relative_drift": 0.007836048257015775,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-island128/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+        "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/island-control-plan.json"
+      }
+    ],
+    "tight8": [
+      {
+        "name": "tight8",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": 0.015119286303392218,
+        "standard_error": 0.0021572693451119896,
+        "mean_plus_two_se": 0.0194338249936162,
+        "median_edge_relative_drift": 0.007391285617280873,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-tight8/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+        "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/first-control-plan.json"
+      }
+    ],
+    "tight128": [
+      {
+        "name": "tight128",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": -0.005717106746372327,
+        "standard_error": 0.004231911623089365,
+        "mean_plus_two_se": 0.0027467164998064035,
+        "median_edge_relative_drift": 0.018325970651966488,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-tight128/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+        "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/second-control-plan.json"
+      }
+    ],
+    "broad128": [
+      {
+        "name": "broad128",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": -0.014967338136196027,
+        "standard_error": 0.0037434905922430354,
+        "mean_plus_two_se": -0.007480356951709956,
+        "median_edge_relative_drift": 0.006584911560972673,
+        "rounds": 16,
+        "queries_per_version": 320000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-broad128/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+        "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-target-plan.json"
+      }
+    ],
+    "tight256": [
+      {
+        "name": "tight256",
+        "passed_control_gate": false,
+        "paired_relative_regression_mean": 0.10932333932440158,
+        "standard_error": 0.008344696276025116,
+        "mean_plus_two_se": 0.12601273187645182,
+        "median_edge_relative_drift": 0.021768527305375634,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-tight256/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+        "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/paired-control-plan.json"
+      }
+    ]
+  },
+  "validation": {
+    "focused": [
+      {
+        "name": "counter-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+          "BUILD_DIR=.validation/optimization-20261114-r31/counters"
+        ],
+        "exit_code": 0,
+        "duration_s": 10.9931374029984
+      },
+      {
+        "name": "build-exact_simd_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/exact_simd_helper.cpp",
+          ".validation/optimization-20261114-r31/counters/db.o",
+          ".validation/optimization-20261114-r31/counters/sql.o",
+          ".validation/optimization-20261114-r31/counters/json.o",
+          ".validation/optimization-20261114-r31/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r31/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5656854740082053
+      },
+      {
+        "name": "build-ann_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/ann_counter_helper.cpp",
+          ".validation/optimization-20261114-r31/counters/db.o",
+          ".validation/optimization-20261114-r31/counters/sql.o",
+          ".validation/optimization-20261114-r31/counters/json.o",
+          ".validation/optimization-20261114-r31/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r31/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6666592580004362
+      },
+      {
+        "name": "build-stage1_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/stage1_counter_helper.cpp",
+          ".validation/optimization-20261114-r31/counters/db.o",
+          ".validation/optimization-20261114-r31/counters/sql.o",
+          ".validation/optimization-20261114-r31/counters/json.o",
+          ".validation/optimization-20261114-r31/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r31/stage1_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5665741209959378
+      },
+      {
+        "name": "exact_simd_helper",
+        "command": [
+          ".validation/optimization-20261114-r31/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.015979515010258183
+      },
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r31/run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.4649622709985124
+      },
+      {
+        "name": "range_postings_tests",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r31/range_postings_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.0682904179993784
+      },
+      {
+        "name": "ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r31/ann_filter_adversarial_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6153298139979597
+      },
+      {
+        "name": "ann-preflight",
+        "command": [
+          "python3",
+          "tests/ann_preflight_tests.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r31/ann_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261114-r31/ann-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 3.2723186840012204
+      }
+    ],
+    "preflight": {
+      "passed": true,
+      "independent_exact_bit_query_pairs": 21,
+      "preflight_queries": 8,
+      "uncapped_successes": 8,
+      "expected_disabled": false,
+      "mutation_transaction_rollback_restart": true
+    },
+    "candidate_docker": [
+      {
+        "name": "preflight-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r31-preflight",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 11.645014870009618
+      },
+      {
+        "name": "preflight-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r31-preflight",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/preflight-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.22585645399522
+      },
+      {
+        "name": "preflight-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r31-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03195939199940767
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r31-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r31-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06408278699382208
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r31-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/minivectordb-docker-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03193823099718429
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r31-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06408415999612771
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0038889080024091527
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007663833996048197
+      }
+    ],
+    "restored_docker": [
+      {
+        "name": "restored-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r31-restored",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 3.3763897700118832
+      },
+      {
+        "name": "restored-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r31-restored",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/restored-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.326211346997297
+      },
+      {
+        "name": "restored-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r31-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03206628598854877
+      },
+      {
+        "name": "restored-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r31-restored-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r31-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06402198899013456
+      },
+      {
+        "name": "restored-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r31-restored-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/minivectordb-docker-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03204080900468398
+      },
+      {
+        "name": "restored-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r31-restored-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0640510310040554
+      },
+      {
+        "name": "restored-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003792905990849249
+      },
+      {
+        "name": "restored-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.00763139700575266
+      }
+    ],
+    "build": "make -j1 CXX=g++-13; candidate/restoredexit0, logs build.log/restored-build.log",
+    "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2"
+  },
+  "source_review": {
+    "residual_invariant": "clustered_probes iff ivf.mode==Clustered and eq_index==nullptr. Before any mutation/traversal, eq_index==nullptr && !residual.empty returns fallback. residual is const and no query mutation. Thus clustered loop sees empty residual. No filter can be skipped.",
+    "posting_extent": "start<=end<=postings.size(); prefetch_end=end-min(8,end-start) is within[start,end]. If length<=8 prefixempty. Otherwise position<prefetch_end=end-8 proves position+8<end and no overflow. Tail startsatprefetch_end, visits all remaining rows exactlyonce inoriginalorder.",
+    "vector_extent": "dim>0, count<=vectors.size()/dim checkedonce; future_row<count proves row*dim withinstorage. Invalid futurepostings suppresshint and retain later consider_row fallback.",
+    "semantics": "same candidatecallorder, earlyfallbackpoint, coarse arithmetic, heap, rerank, actualprobes andmemory ownership. No newallocation.",
+    "evidence": "native-ann-main.asm: minimumrowsdiv0x341e5 beforeclusterloop; prefetcht0 at0x3433f inprefixloop0x34313..0x34376; no innerdivision. R30 addresses inpriorreport do notapply.",
+    "limits": "structuralboundsproof; prefetchnonfaulting meansASANalone insufficient. No measuredcausalityclaim.",
+    "minimum_work": "dim in[1,4095] makes16384+dim-1<=20478; integerdivision exactceilrowthreshold, max9 ensures end-8cannotunderflowifprefixenabled. Onlyprefetchpresence changes; tail visits allrows otherwise. No newallocation."
+  },
+  "native_instructions": {
+    "binary_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+    "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951",
+    "prefetch_window": [
+      "   342f9:\t44 89 e8             \tmov    %r13d,%eax",
+      "   342fc:\t41 0f 42 fd          \tcmovb  %r13d,%edi",
+      "   34300:\t48 c1 e0 02          \tshl    $0x2,%rax",
+      "   34304:\t48 89 85 b8 c5 ff ff \tmov    %rax,-0x3a48(%rbp)",
+      "   3430b:\t89 bd b0 c5 ff ff    \tmov    %edi,-0x3a50(%rbp)",
+      "   34311:\teb 5a                \tjmp    3436d <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x146d>",
+      "   34313:\t48 8b 85 28 c6 ff ff \tmov    -0x39d8(%rbp),%rax",
+      "   3431a:\t48 8b 90 98 08 08 00 \tmov    0x80898(%rax),%rdx",
+      "   34321:\t41 8d 45 08          \tlea    0x8(%r13),%eax",
+      "   34325:\t8b 0c 82             \tmov    (%rdx,%rax,4),%ecx",
+      "   34328:\t48 3b 8d 38 c6 ff ff \tcmp    -0x39c8(%rbp),%rcx",
+      "   3432f:\t73 12                \tjae    34343 <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x1443>",
+      "   34331:\t8b 85 34 c6 ff ff    \tmov    -0x39cc(%rbp),%eax",
+      "   34337:\t48 0f af c1          \timul   %rcx,%rax",
+      "   3433b:\t48 8b 4b 40          \tmov    0x40(%rbx),%rcx",
+      "   3433f:\t0f 18 0c 81          \tprefetcht0 (%rcx,%rax,4)",
+      "   34343:\t48 8b 85 b8 c5 ff ff \tmov    -0x3a48(%rbp),%rax",
+      "   3434a:\t48 8b bd a0 c5 ff ff \tmov    -0x3a60(%rbp),%rdi",
+      "   34351:\t8b 34 02             \tmov    (%rdx,%rax,1),%esi",
+      "   34354:\te8 97 47 fe ff       \tcall   18af0 <_ZZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultEENKUljE_clEj>",
+      "   34359:\t48 83 85 b8 c5 ff ff \taddq   $0x4,-0x3a48(%rbp)",
+      "   34360:\t04 ",
+      "   34361:\t84 c0                \ttest   %al,%al",
+      "   34363:\t0f 84 ba f1 ff ff    \tje     33523 <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x623>",
+      "   34369:\t41 83 c5 01          \tadd    $0x1,%r13d",
+      "   3436d:\t8b 85 b0 c5 ff ff    \tmov    -0x3a50(%rbp),%eax",
+      "   34373:\t41 39 c5             \tcmp    %eax,%r13d",
+      "   34376:\t72 9b                \tjb     34313 <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x1413>",
+      "   34378:\t44 89 e8             \tmov    %r13d,%eax",
+      "   3437b:\t48 c1 e0 02          \tshl    $0x2,%rax",
+      "   3437f:\t48 89 85 b8 c5 ff ff \tmov    %rax,-0x3a48(%rbp)",
+      "   34386:\t48 8d 85 d0 c6 ff ff \tlea    -0x3930(%rbp),%rax"
+    ],
+    "integer_divisions": [
+      "   33000:\t48 f7 f7             \tdiv    %rdi",
+      "   33b01:\t48 f7 fe             \tidiv   %rsi",
+      "   341e5:\tf7 f7                \tdiv    %edi"
+    ]
+  },
+  "image_instructions": {
+    "binary_sha256": "441c93663016fa9de3f59fadf833833b9b29a3a8e999306c9380a3bcac2a69ce",
+    "prefetch_window": [
+      "  435adc:\t41 0f 42 fd          \tcmovb  %r13d,%edi",
+      "  435ae0:\t48 c1 e0 02          \tshl    $0x2,%rax",
+      "  435ae4:\t48 89 85 b8 c5 ff ff \tmov    %rax,-0x3a48(%rbp)",
+      "  435aeb:\t89 bd b0 c5 ff ff    \tmov    %edi,-0x3a50(%rbp)",
+      "  435af1:\teb 5a                \tjmp    435b4d <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x146d>",
+      "  435af3:\t48 8b 85 28 c6 ff ff \tmov    -0x39d8(%rbp),%rax",
+      "  435afa:\t48 8b 90 98 08 08 00 \tmov    0x80898(%rax),%rdx",
+      "  435b01:\t41 8d 45 08          \tlea    0x8(%r13),%eax",
+      "  435b05:\t8b 0c 82             \tmov    (%rdx,%rax,4),%ecx",
+      "  435b08:\t48 3b 8d 38 c6 ff ff \tcmp    -0x39c8(%rbp),%rcx",
+      "  435b0f:\t73 12                \tjae    435b23 <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x1443>",
+      "  435b11:\t8b 85 34 c6 ff ff    \tmov    -0x39cc(%rbp),%eax",
+      "  435b17:\t48 0f af c1          \timul   %rcx,%rax",
+      "  435b1b:\t48 8b 4b 40          \tmov    0x40(%rbx),%rcx",
+      "  435b1f:\t0f 18 0c 81          \tprefetcht0 (%rcx,%rax,4)",
+      "  435b23:\t48 8b 85 b8 c5 ff ff \tmov    -0x3a48(%rbp),%rax",
+      "  435b2a:\t48 8b bd a0 c5 ff ff \tmov    -0x3a60(%rbp),%rdi",
+      "  435b31:\t8b 34 02             \tmov    (%rdx,%rax,1),%esi",
+      "  435b34:\te8 97 47 fe ff       \tcall   41a2d0 <_ZZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultEENKUljE_clEj>",
+      "  435b39:\t48 83 85 b8 c5 ff ff \taddq   $0x4,-0x3a48(%rbp)",
+      "  435b40:\t04 ",
+      "  435b41:\t84 c0                \ttest   %al,%al",
+      "  435b43:\t0f 84 ba f1 ff ff    \tje     434d03 <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x623>",
+      "  435b49:\t41 83 c5 01          \tadd    $0x1,%r13d",
+      "  435b4d:\t8b 85 b0 c5 ff ff    \tmov    -0x3a50(%rbp),%eax",
+      "  435b53:\t41 39 c5             \tcmp    %eax,%r13d",
+      "  435b56:\t72 9b                \tjb     435af3 <_ZN4mvdb8Database12ann_try_topkERKNS0_10SelectPlanERKNS0_5TableERKNS0_12CompactCacheERKSt6vectorINS0_14BoundPredicateESaISB_EEPKNS0_20CompactEqualityIndexEjmRNS_10ExecResultE+0x1413>",
+      "  435b58:\t44 89 e8             \tmov    %r13d,%eax",
+      "  435b5b:\t48 c1 e0 02          \tshl    $0x2,%rax",
+      "  435b5f:\t48 89 85 b8 c5 ff ff \tmov    %rax,-0x3a48(%rbp)"
+    ],
+    "integer_divisions": [
+      "  4347e0:\t48 f7 f7             \tdiv    %rdi",
+      "  4352e1:\t48 f7 fe             \tidiv   %rsi",
+      "  4359c5:\tf7 f7                \tdiv    %edi"
+    ]
+  },
+  "function_shape_equality": {
+    "coarse_shape_equal": {
+      "R17_R30": true,
+      "R17_R31": true,
+      "R30_R31": true
+    },
+    "row_selector_shape_equal": {
+      "R17_R30": true,
+      "R17_R31": true,
+      "R30_R31": true
+    }
+  },
+  "shape_comparison_limits": "Instructionshape comparison normalizesRIPdisplacements andabsolutetargetaddresses; notsemanticequivalenceorperformancecausalityproof.",
+  "span_diagnostic": {
+    "status": "diagnostic only, no timing",
+    "metadata": {
+      "type": "metadata",
+      "name": "tight256",
+      "rows": 10000,
+      "dim": 256,
+      "trace_visits": 13438,
+      "empty_traces": 0,
+      "checked_sql_rows": 160,
+      "production_compact_bytes": 10828148,
+      "setup_seconds_not_benchmark": 0.255304033
+    },
+    "policy": {
+      "type": "policy_summary",
+      "minimum_rows": 64,
+      "old_hints": 12752,
+      "new_hints": 12237,
+      "disabled_runs": 29
+    },
+    "span_count": 88,
+    "span_min": 2,
+    "span_max": 313,
+    "disabled_spans": [
+      {
+        "type": "span",
+        "query": 0,
+        "cluster": 56,
+        "rows": 63,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 0,
+        "cluster": 25,
+        "rows": 12,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 1,
+        "cluster": 57,
+        "rows": 26,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 2,
+        "cluster": 9,
+        "rows": 23,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 2,
+        "cluster": 40,
+        "rows": 5,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 3,
+        "cluster": 45,
+        "rows": 10,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 3,
+        "cluster": 36,
+        "rows": 9,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 3,
+        "cluster": 29,
+        "rows": 16,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 4,
+        "cluster": 28,
+        "rows": 20,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 5,
+        "cluster": 5,
+        "rows": 57,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 5,
+        "cluster": 61,
+        "rows": 8,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 6,
+        "cluster": 46,
+        "rows": 40,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 6,
+        "cluster": 19,
+        "rows": 49,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 6,
+        "cluster": 53,
+        "rows": 2,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 7,
+        "cluster": 14,
+        "rows": 59,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 7,
+        "cluster": 58,
+        "rows": 13,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 9,
+        "cluster": 41,
+        "rows": 36,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 9,
+        "cluster": 25,
+        "rows": 12,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 9,
+        "cluster": 56,
+        "rows": 63,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 11,
+        "cluster": 9,
+        "rows": 23,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 11,
+        "cluster": 40,
+        "rows": 5,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 12,
+        "cluster": 45,
+        "rows": 10,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 13,
+        "cluster": 28,
+        "rows": 20,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 13,
+        "cluster": 55,
+        "rows": 43,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 13,
+        "cluster": 20,
+        "rows": 12,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 14,
+        "cluster": 61,
+        "rows": 8,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 14,
+        "cluster": 5,
+        "rows": 57,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 14,
+        "cluster": 52,
+        "rows": 2,
+        "policy_enabled": false
+      },
+      {
+        "type": "span",
+        "query": 15,
+        "cluster": 57,
+        "rows": 26,
+        "policy_enabled": false
+      }
+    ],
+    "R31_trace_identical_to_R17_R28_trace": true,
+    "trace_sha256": "1081a7448c4f69822ca48abe909fff31f39ca59e219d2bb3767d5c4c367c845a",
+    "build_exit_code": 0,
+    "run_exit_code": 0,
+    "limits": "Test-onlytraceinstrumentation, actualSQLresultbits160verifiedagainstexistingindependentfixture. Prefetchpolicy derivedfromactualfullcluster spans andsourceformula; no CPUhardwarecachemissmeasurement or causalproof."
+  },
+  "span_diagnostic_evidence": {
+    "source": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/span-diagnostic.cpp",
+    "instrumented_source": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/span-diagnostic/src/db.cpp",
+    "raw": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/span-raw.jsonl",
+    "build_log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/span-build.log",
+    "build_command": "g++-13 -std=c++17 -O3 -DNDEBUG -ffp-contract=off -fno-fast-math -fexcess-precision=standard -I.validation/optimization-20261114-r31/span-diagnostic/src .validation/optimization-20261114-r31/span-diagnostic.cpp build/json.o build/sql.o build/util.o -o .validation/optimization-20261114-r31/span-diagnostic-bin",
+    "run_command": "env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 .validation/optimization-20261114-r31/span-diagnostic-bin .validation/optimization-20261114-r31/span-tight256 .validation/optimization-20261114-r31/span-tight256/data tight256 0",
+    "build_exit_code": 0,
+    "run_exit_code": 0
+  },
+  "candidate_archive": {
+    "path": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/prefetch-cluster-work-r31",
+    "native_sha256": "66dc2c40e7ba79750ffe50fd18676722db6533728e1f3265b5e5c08f17296d10",
+    "source_sha256": "00932739bee0b36b9270e7c5a44bd167f3cf3e032b8023caa01b1a6898432951"
+  },
+  "restored_sha256": {
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "build/minivectordb": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "tests/ann_counter_helper.cpp": "60ca7d7d5eabc77429d8b832edc730a3157c965068668f9cf5e2ed69c516ad87",
+    "tests/ann_preflight_tests.py": "f0fe0619ecc39916c0e9a55810115ea9517aea14c26f55b5177bbcfe92c925ed"
+  },
+  "restored_actual_image_elf_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+  "image_freshprocess_plan": {
+    "status": "predeclared before any finalimage performance measurement; execute only ifexistingnativegatespass",
+    "purpose": "Validate actual Docker-produced ELF and process-allocation variation; differentartifact/method, notnativecandidate rerun/rescue",
+    "baseline": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r29/minivectordb-docker-restored",
+    "candidate": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r31/minivectordb-docker-preflight",
+    "shapes": [
+      "island128 100rows at(100,0,...) withgaussian.1 seed2401,remainingbroad128",
+      "tight8 64clusters scale40",
+      "tight128 32clusters scale25",
+      "broad128 32clusters scale25 spread2",
+      "tight256 32clusters scale25"
+    ],
+    "rows": 10000,
+    "data_seed": 303,
+    "rounds": 12,
+    "orders": "6ABBA+6BAAB shuffle3131+case;6AB+6BA launchshuffle3137+case",
+    "queries_per_block": 5000,
+    "queries_per_version": 120000,
+    "fresh_processes": "newA/newB andnewownedDBs everyround; load/index/firstquery/100warmqueries excludedfromsteadytime andrecorded",
+    "outputs": "Everytimedresponse exactPK/doublebits checked againstindependentfullsort for16querypool",
+    "gate": "Allcontrol meanreg+2SE<.02 andmedianedge<.05; broad128targetupper<0. All12roundsretained; stopafterfullfailedcase; no unchangedretry",
+    "ordinary": "afterfourpass: actualimageANN128/exact128/exact256 A/B/A60000uniquequeries each,AA<=5%,candidatewithin2%bothbaselines",
+    "statistics": "Descriptive mean+2SE, notindependence-provenCI. Freshprocesses varysomeheap/stackaddresses, notfullcode-layout randomization orStabilizerimplementation. Fixedbinary andnativehostexecution, notofficialcgroupperformance/score.",
+    "references": [
+      {
+        "url": "https://people.cs.umass.edu/~emery/pubs/stabilizer-asplos13.pdf",
+        "use": "Motivationtolimitlayoutcausalclaims; noimportedtool/dependency andnoequivalenceclaim"
+      }
+    ],
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "441c93663016fa9de3f59fadf833833b9b29a3a8e999306c9380a3bcac2a69ce",
+    "first_gate": "island128 same2%controlgate; allnativegates mustpass beforeactualimageperf"
+  },
+  "image_freshprocess_status": "UNRUN: predeclared nativegatefailed; syntaxcheckedonly, no resultclaim",
+  "next": {
+    "next_round": "R32 not implemented",
+    "previous_turn": "progress: R31measured/rejected, actualspan diagnosticcomplete; R17source/native/imageexactlyrestored andDocker20passed",
+    "candidate": "StartfromR30safeahead8splitloop. Permitprefetchonlyif approximate shortlist is alreadyfull atentry tothiscluster; firstseedcluster(s) useordinaryloop. Reuseone shortlist_ready bool for existingradius-prunecheck andprefixselection. No64KiB/dimensionthreshold, no newcounter/division/allocation.",
+    "rationale": "R31 actualtight256traces13,438visits/88spans include29smallspans; per-cluster64KiBpolicy suppresses515of12,752hints. Smallspanscanoccurinsideawidequery; cannotattribute10.93%reg solelytothesehints. Existingheapreadiness gives algorithmphase distinction withoutestimatingcachecapacity. Hypothesis only.",
+    "source_constraints": [
+      "Allrows anddistance/PKheap/rerank/caps/filters stayunchanged",
+      "Preserveonce/queryextentguard andfuture_row<count; prefixend=end-min(8,end-start) onlyifshortlist_ready, else start",
+      "heapreadiness computedbeforeanyrowofcurrentcluster andsameboolusedforalready-existingpruning; no heapmutationduringpruningcheck",
+      "No productionlayoutduplication ornewdependencies; onlydb.cppchange"
+    ],
+    "primary_performance_target": "ActualDocker-produced staticELF comparedtoR17 actualstaticELF, executedlocally CPU15 withfreshprocesses/databases eachround. Nativeperformance becomessecondary diagnostic; do notclaimnativegain asimagegain. This isprospectivemethodchange fornewcandidate, notrescueofR29/30/31.",
+    "reason_target_change": "DeploymentusesDockerstaticELF, priornativeproxydifferentartifact. R30preparedfreshprocessmethodhasneverrun. ASPLOSStabilizer motivates cautionaboutlayout; freshprocess methoddoesnotfullyrandomizebinarylayout.",
+    "validation_order": [
+      "Nativefocused+21pairs, actualcandidateDocker20, verifyactualimageT0instructions",
+      "Actualimage freshpaired16rounds8ABBA8BAAB,5000queries/block,160k/version: island128 then tight8 then tight256 then tight128 then broad128target; alloutputs16pool independentbits, controlsupper2%,targetupper<0,medianedge5%,allblocksretained",
+      "Addcounter-verified splitisland2x50 fixture D128: rarecenters(100,+25,0,..)/(100,-25,0,..),gaussian.1,queryaround(100,0,..), verifytwoactualclusters andindependentbits beforeperformance; ifcoveragewrong recordgapandinspect, notfakepass",
+      "Actualimage far128,largeN/additionalseeds andordinaryANN/exact128/256; cold/loadseparatelyrecorded, broadfullsamegates aspriorplan",
+      "Fullnative/noSIMD/ASAN/privatebounds/lifecycle before retain; finalDocker20; failuresarchive+exactR17restore+Docker20"
+    ],
+    "statistics": "mean+2SE descriptive, noindependence-provenCI, noofficialcgroupperformance/score; repeatedfixturesnotblindholdouts; no unchangedretries",
+    "references": [
+      "https://people.cs.umass.edu/~emery/pubs/stabilizer-asplos13.pdf",
+      "https://raw.githubusercontent.com/facebookresearch/faiss/main/faiss/utils/prefetch.h"
+    ],
+    "unrun_R31": "thresholdneighbors,far/large/seeds/ordinary,imageperformance/fullnoSIMDASAN; helper/harnesspreparedonly",
+    "goal": "active; no stop request; no onlineauthorization"
+  },
+  "goal": "active; userhasnotaskedstop",
+  "online": "not authorized, not submitted",
+  "limits": [
+    "Localnative diagnostic timings, notofficialcgroup/hidden/formalscore",
+    "Alltimedresponses compare16querypoolbits; islandpoolhas3distinctvectors, not16independentworkloads",
+    "Mean+2SE descriptive, notindependence-proven confidenceinterval",
+    "Prefetchinstructionsnonfaulting; sourceboundsproof required, noASAN claimthisround",
+    "Actualimageinstructioncheck andpublic20 passed, actualimageperformancenotrun"
+  ]
+}

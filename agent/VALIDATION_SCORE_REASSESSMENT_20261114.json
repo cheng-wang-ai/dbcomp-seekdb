@@ -1,0 +1,119 @@
+{
+  "status": "R46 retained; R47 next-up cutoff rejected on aggregate score and fully restored; optimization continues",
+  "date": "2026-11-14",
+  "user_rule_url": "https://oceanbase.yuque.com/org-wiki-obtech-vh7w9r/hc3pio/lg8enxlmwg69unt6",
+  "objective": "maximize expected combined leaderboard rank points subject to official correctness and hard limits",
+  "effective_metric_weights": {
+    "write_T": 0.2,
+    "write_B": 0.06666666666666667,
+    "write_M": 0.06666666666666667,
+    "query_T": 0.4,
+    "query_B": 0.13333333333333333,
+    "query_M": 0.13333333333333333
+  },
+  "important_interpretations": [
+    "A slower microcase is not a veto; a gain below5% is not a failure.",
+    "Sum latency over actual mixed query sequence, rather than averaging percent gains across arbitrary workloads.",
+    "Apply f(R) before phase weighting; marginal benefit depends on official baseline and smoothing.",
+    "Three full-run E values are aggregated by median, not per-metric best values.",
+    "Ranking is discontinuous: improvements matter when overtaking other valid entries;1rank=.5points until the floor.",
+    "Default128D exact mixed query evidence has priority over optionalANN and256D diagnostics.",
+    "Prompt evidence must remain genuine and paired with same code submission; no fabricated student involvement."
+  ],
+  "reviewed_reports": 27,
+  "priority_candidates": [
+    {
+      "candidate": "R33 prefetch seed-prefix",
+      "priority": "high; next compare againstR17/R43",
+      "reopened_reason": "Historical actualimageELF exact128mixed gain6.03..6.99%; rejected over exact256regression1.27..2.54%, outside publisheddefaultdimension.",
+      "other_benefit": "12ANNshape comparisons completed, several4..10%gains",
+      "caveats": [
+        "Historic timing is host-runELF, not own-cgroup.",
+        "Fullnative/noSIMD/ASAN and21pairboundary tests remainunrun.",
+        "Incidental exactcode-layout effects maynot survive combinationwithR43."
+      ],
+      "evidence": "agent/VALIDATION_PREFETCH_SEED_PREFIX_EXPERIMENT_20261114.json",
+      "fresh_result": "36owncontainers default128Dmixedexact:queryreg2.45..15.06%, surrogateEdelta-.009345; notadopted onaggregate."
+    },
+    {
+      "candidate": "R12cached quotedscanner ported asR43",
+      "priority": "high; measured36localcontainers, longerconfirmationrunning",
+      "reopened_reason": "Original rejection favoredANNnonregression overwrite+exactweightedobjective.",
+      "fresh_query_seed_gains_percent": [
+        3.638436592148675,
+        -4.109848725602716,
+        7.214832915565661
+      ],
+      "fresh_write_seed_gains_percent": [
+        3.1736858910281995,
+        3.889427344145513,
+        3.0555347294595303
+      ],
+      "validation": "nativelegacy/stage4/stage5;58558lexerinputs baseline/candidate/ASAN exacttranscripts;Dockerpublic20",
+      "aggregate_evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/r43-aggregate-analysis.json",
+      "decision": "R43 retained; bothpublicshapeandlongconfirmationaggregatepositive;finalDocker20passed",
+      "evidence": "agent/VALIDATION_SQL_QUOTE_SCAN_EXPERIMENT_20261113.json"
+    },
+    {
+      "candidate": "R41 budgetedcluster copy",
+      "priority": "conditionalANNscenario; exactscoreevidenceincomplete",
+      "reopened_reason": "ANN128gain12.03% vs exact256meanreg.534%; oldupper2.54%gate nottotalscore.",
+      "score_specific_caveat": "ANN-onlycopybenefit doesnotautomaticallyapplydefault exact; additional~5.12MBcopy mustbepriced intoqueryM.",
+      "evidence": "agent/VALIDATION_BUDGETED_CLUSTER_COPY_EXPERIMENT_20261114.json"
+    },
+    {
+      "candidate": "R39 unrolled4prefix / R40 batch4prefix",
+      "priority": "reopened smallgaincandidates; needexact128scoreworkload",
+      "reopened_reason": "ANNprimarygains2.39%/1.59% rejectedsolelyfornotreaching5%.",
+      "score_specific_caveat": "Existing primaryscripts sendmodeann; nameExactPrefixisnot evidenceofdefaultexactacceleration."
+    },
+    {
+      "candidate": "R36 inplace layout diagnostic",
+      "priority": "low fordefault exact; notdeployablecandidate",
+      "reopened_reason": "ANNlarge128gain49.5% canbevaluableonlyifrepresentativeweightedgain exceedsphysicalexact/EQcost.",
+      "score_specific_caveat": "128Dexactreg32.408% andhalfEQ23.456% weakenpublisheddefaultobjective; diagnosticC++execute timingsnotJSON/container."
+    },
+    {
+      "candidate": "R16 inlinepreflight",
+      "priority": "secondary; compare againstcurrentR17 beforeporting",
+      "reopened_reason": "Old128Dexactgain2.05..3.87%; was rejectedover256Dreg5.70..6.24%.",
+      "score_specific_caveat": "Differentoldbaseline;R17alreadyretainsoutlinedpreflight, cannottransferoldgains."
+    }
+  ],
+  "official_research": {
+    "github_branch_head": "f4d4e26653af823a7601668802f80e374ad6643c",
+    "head_date": "2026-11-10T03:30:03Z",
+    "no_new_performance_tool_in_public_root": true,
+    "forum_sources": [
+      "https://ask.oceanbase.com/t/topic/35653700",
+      "https://ask.oceanbase.com/t/topic/35653823",
+      "https://ask.oceanbase.com/t/topic/35653825"
+    ],
+    "forum_result": "Announcementpoints toYuquefor scoring; protocolinquiries repliedalreadyforwardedNov12, noEscaleexplanation.",
+    "unresolved": "PublicformulaEbounded0..1 whilevisibleleaderboardthousands; scaling/formulachangenotverified. UserprovidedYuqueruleusedforlocalobjective; noofficialscoreprediction."
+  },
+  "source_status": {
+    "retained_baseline": "R46",
+    "source_hashes": {
+      "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18"
+    },
+    "native_sha256": "5cc851a0def04a78732acbb7900c182a9683a9fa86efbe9fc099387ede39f2c2"
+  },
+  "online_submission": false,
+  "goal": "active",
+  "completed_reports": [
+    "agent/VALIDATION_SCORE_QUOTE_RETAINED_20261114.json",
+    "agent/VALIDATION_SCORE_R33_REASSESSMENT_20261114.json",
+    "agent/VALIDATION_SCORE_LOCALE_HOIST_20261114.json",
+    "agent/VALIDATION_SCORE_JSON_SIMD_RETAINED_20261114.json",
+    "agent/VALIDATION_SCORE_NEXTUP_CUTOFF_20261114.json"
+  ]
+}

@@ -5,8 +5,39 @@
 #include <string>
 #include <vector>
 
+#if defined(__SSE2__) && !defined(MVDB_JSON_TEST_NO_SIMD)
+#include <emmintrin.h>
+#endif
+
 namespace mvdb {
 namespace {
+
+size_t string_run_end(std::string_view input, size_t position) {
+#if defined(__SSE2__) && !defined(MVDB_JSON_TEST_NO_SIMD)
+    // Inspect only complete in-bounds blocks. High UTF-8 bytes are ordinary
+    // string bytes here; only ASCII controls, quote and backslash stop a run.
+    // Escape decoding and all error handling remain in the scalar parser.
+    while (input.size() - position >= 16) {
+        const __m128i bytes = _mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(input.data() + position));
+        const __m128i controls = _mm_cmpeq_epi8(
+            _mm_and_si128(bytes, _mm_set1_epi8(static_cast<char>(0xe0))),
+            _mm_setzero_si128());
+        const __m128i special = _mm_or_si128(controls, _mm_or_si128(
+            _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"')),
+            _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'))));
+        const unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(special));
+        if (mask != 0) return position + static_cast<size_t>(__builtin_ctz(mask));
+        position += 16;
+    }
+#endif
+    while (position < input.size()) {
+        const unsigned char byte = static_cast<unsigned char>(input[position]);
+        if (byte < 0x20 || byte == '"' || byte == '\\') break;
+        ++position;
+    }
+    return position;
+}
 
 class JsonParser {
 public:
@@ -211,12 +242,7 @@ private:
         out.clear();
         while (pos_ < input_.size()) {
             const size_t start = pos_;
-            while (pos_ < input_.size()) {
-                const unsigned char safe =
-                    static_cast<unsigned char>(input_[pos_]);
-                if (safe < 0x20 || safe == '"' || safe == '\\') break;
-                ++pos_;
-            }
+            pos_ = string_run_end(input_, pos_);
             if (pos_ > start) {
                 out.append(input_.data() + start, pos_ - start);
             }

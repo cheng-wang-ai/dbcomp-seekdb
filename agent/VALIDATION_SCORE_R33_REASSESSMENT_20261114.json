@@ -1,0 +1,80 @@
+{
+  "round": 44,
+  "candidate": "ImmutablearchivedR33, R17reference",
+  "decision": "Notadopted afterfresh score-oriented aggregatecomparison, notbecauseof256Dper-caseveto. R43remainsretained.",
+  "performance": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.25009546450019116,
+          "query_s": 0.26661696950759506
+        },
+        "B": {
+          "write_s": 0.24981630399997812,
+          "query_s": 0.2869737150031142
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.001116215764931705,
+        "query_s": 0.0763520249034233
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.24166419000539463,
+          "query_s": 0.30684845650102943
+        },
+        "B": {
+          "write_s": 0.253070464998018,
+          "query_s": 0.35306413349462673
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.04719886298573539,
+        "query_s": 0.15061401162186483
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.22735135150287533,
+          "query_s": 0.27255736949882703
+        },
+        "B": {
+          "write_s": 0.22748848700575763,
+          "query_s": 0.2792349534938694
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.000603187541995176,
+        "query_s": 0.024499737458286264
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "aggregate": {
+    "whole_run_E_medians": {
+      "A": 0.4983796612472878,
+      "B": 0.4890344161799503
+    },
+    "median_difference": -0.009345245067337471,
+    "paired_delta_mean": -0.01047510994757309,
+    "paired_delta_standard_error": 0.002647500224369268,
+    "grid_positive_count": 0,
+    "grid_count": 256
+  },
+  "timing_exit_code": 0,
+  "cases": "36freshcontainers,3seeds,3ABBA/BAABroundsperseed,10000x128rows,1000mixedexactqueries,batch100durablewrites",
+  "correctness": "All36000queryresponses equalR17bits;12independentfullsorttruthsacross3seeds,eachreturnedrowdistancechecked; notnew fullR33ASAN/boundaryacceptance.",
+  "scope": "Localcgroup/JSONLcontainerdiagnostic, published-formula surrogate withR17reference. Not official E. Not headtohead R43/R33.",
+  "historical_evidence_preserved": "R33host-runDockerELF earlierexact128gain6.03..6.99%stillrecorded; newcontainerworkloaddoesnotreproduceit. No causalclaimexplainingdifference.",
+  "source_changes": "None; existingcandidateimageonly; activeR43sourceunchanged.",
+  "remaining_validation": "FullR33native/noSIMD/ASANandseedboundarytestsnotrunbecausefreshaggregatecomparisonunfavorable.",
+  "online": false
+}

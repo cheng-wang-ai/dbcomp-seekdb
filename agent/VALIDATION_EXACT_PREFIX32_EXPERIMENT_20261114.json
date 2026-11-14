@@ -1,0 +1,127 @@
+{
+  "round": 37,
+  "decision": "Rejected; exact validated R17 restored. No adopted performance improvement.",
+  "candidate": "Original-first32 float coarse screen, finite matching Clustered cache certificate, bounded query-local trial/profitability backoff. V2 explicit fixed32 leaf preserves generic32 arithmetic order.",
+  "candidate_source_sha256": "16b9e99a31ac7bbabdf1074a4391ee21e10e575667364988954ca53168f98b00",
+  "candidate_native_sha256": "bdecbd6932e7f058ec844e6bacb05858245a5d8f49b344c8e602bcc35824cf06",
+  "candidate_static_sha256": "5d292aa3d8effbe28cb86abe4b6302f35f087456b4f01952d1963dce03e2074e",
+  "performance": {
+    "name": "broad128",
+    "mean_relative_regression": 0.002381363890897393,
+    "standard_error": 0.0046947776266445555,
+    "mean_plus_two_se": 0.011770919144186504,
+    "median_edge_drift": 0.007662746089542788,
+    "rounds": 16,
+    "queries_per_version": 640000,
+    "passed": false,
+    "all_outputs_match_independent_bit_oracle": true,
+    "all_output_hashes_equal": true,
+    "cpu": 15,
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "5d292aa3d8effbe28cb86abe4b6302f35f087456b4f01952d1963dce03e2074e",
+    "blocks": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/image-performance/broad128/blocks.json",
+    "setup_costs": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/image-performance/broad128/setup.json"
+  },
+  "primary_descriptive_mean_minus_two_se": -0.007008191362391718,
+  "performance_scope": "Actual Docker ELF JSONL request latency, CPU15, 16 balanced rounds, 640000 queries/version. Every response matches independent full-sort bits for the fixed16 pool. mean +/-2SE descriptive only; no independence-proven CI or official score.",
+  "correctness": {
+    "v2_numeric": {
+      "passed": true,
+      "cases": 4800,
+      "bound_checks": 971,
+      "cutoff_checks": 30746,
+      "certified_rejections": 2259,
+      "tie_checks": 2883,
+      "guard_page_prefix": true
+    },
+    "v2_generic_vs_fixed32_bit_cases": 4800,
+    "focused_checks_per_build": 105,
+    "focused_builds": [
+      "native",
+      "noSIMD",
+      "ASAN/UBSAN"
+    ],
+    "focused_scope": "Independent output bits, baseline comparisons, short/residual/FlatOnly guards, both backoffs, dimensions, ties/LIMITs, mutations/transactions/restart, multi-table LRU, extension fault invalidation, nonfinite persisted tails. Three abnormal-FP requests check disabled screening, not an RNE output oracle.",
+    "asan_leak_detection": false,
+    "native_legacy_range_adversarial_preflight_exit_codes": 0,
+    "v1_and_v2_candidate_public_docker_cases_each": 20,
+    "restored_public_docker_cases": 20
+  },
+  "codegen_evidence": [
+    "v2/prefix-static.asm",
+    "v2/compact-static.asm",
+    "v2/pre-performance-audit.json"
+  ],
+  "retained_sources_sha256": {
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18"
+  },
+  "retained_native_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "retained_static_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+  "unrun": [
+    "All 3 ordinary controls (script prepared only)",
+    "10 warm exact/filter controls",
+    "Remaining11 clustered controls",
+    "6 cold range controls and4 EQ controls",
+    "Later full native stage4/stage5/compact/topk/threshold/UTF8/ANN adversarial/ANN suites and additional ASAN suites for candidate acceptance"
+  ],
+  "script_correction": {
+    "initial_exit_code": 1,
+    "initial_log": "preflight-docker-run.log",
+    "cause": "Mechanical final-to-preflight name replacement also changed Python finally to preflightly; SyntaxError before any Docker operation.",
+    "correction": "Restored finally keyword and parsed script successfully. Original script preserved as preflight_docker-v1.py. Production candidate unchanged.",
+    "rerun_log": "preflight-docker-run-v2.log"
+  },
+  "commands_and_logs": [
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/build-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/focused-v1-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/instrumented-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/preflight-docker-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/v2/build-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/v2/focused-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/v2/instrumented-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/v2/verify-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/v2/preflight-docker-commands.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/restored-docker-commands.json"
+  ],
+  "manual_commands": [
+    {
+      "command": "python3 tests/exact_prefix_tests.py --counter-helper .validation/optimization-20261114-r37/ann_counter_helper --baseline-helper .validation/optimization-20261114-r17/ann_counter_helper --work-dir .validation/optimization-20261114-r37/prefix-focused-v3",
+      "exit_code": 0,
+      "log": "prefix-focused-v3.log"
+    },
+    {
+      "command": "python3 .validation/optimization-20261114-r37/image-performance/primary_routes.py",
+      "exit_code": 0,
+      "log": "image-performance/primary-routes-run.log"
+    },
+    {
+      "command": "python3 .validation/optimization-20261114-r37/image-performance/primary_pairs.py",
+      "exit_code": 0,
+      "test_passed": false,
+      "log": "image-performance/primary-timing-run.log"
+    },
+    {
+      "command": "make -j1 CXX=g++-13",
+      "exit_code": 0,
+      "scope": "restored R17",
+      "log": "restored-native-build.log"
+    }
+  ],
+  "evidence_directory": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37",
+  "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/exact-prefix32-r37",
+  "limits": [
+    "No online evaluation/submission.",
+    "Primary gate failure stops the planned sequence; later tests are not inferred passing.",
+    "No causal attribution from timing alone.",
+    "V1 had no performance run; v2 refinement preceded first timing and kept gates unchanged.",
+    "R38-style first4 ordered-double prefix is research only, not implemented or tested."
+  ]
+}

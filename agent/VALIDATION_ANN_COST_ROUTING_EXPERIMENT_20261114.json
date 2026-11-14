@@ -1,0 +1,2768 @@
+{
+  "round": "R21",
+  "status": "rejected for now; R17 source/tests/binary exactly restored; restored Docker20 passed",
+  "change": "For weak-boundary uncapped clustered ANN, outlined full count of rows in zero-triangle-bound clusters. More thanN/4 mandatory rows selects complete ordered exact scan before any ANN candidate visits. New cost counter separate from capped preflight/proactive truncation. No storage ownership/budget/numeric kernel changes.",
+  "references": [
+    {
+      "url": "https://github.com/facebookresearch/faiss/wiki/FAQ#what-does-it-mean-when-a-search-returns--1-ids",
+      "use": "Faiss explains that IVF approaching exhaustive scan can be slower than Flat. Supports cost investigation, not our empiricalquarterthreshold."
+    }
+  ],
+  "native_mode_comparison": [
+    {
+      "shape": "broad128-success",
+      "paired_relative_exact_vs_ann_mean": -0.20273711092190705,
+      "standard_error": 0.003765675633883732,
+      "mean_plus_two_se": -0.19520575965413958,
+      "median_edge_relative_drift": 0.004974236421159373,
+      "exact_faster_gate": true,
+      "queries_per_mode": 160000,
+      "query_indices": [
+        1,
+        2,
+        4,
+        6,
+        7,
+        12,
+        13,
+        15
+      ],
+      "every_response_matches_independent_bit_oracle": true,
+      "cold_query_s": {
+        "A": 0.030814969999482855,
+        "B": 0.020533526003418956
+      },
+      "binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+      "cpu": 15,
+      "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/modes-broad128-success/blocks.json"
+    },
+    {
+      "shape": "tight128",
+      "paired_relative_exact_vs_ann_mean": 1.4982972550855038,
+      "standard_error": 0.011841384881648305,
+      "mean_plus_two_se": 1.5219800248488005,
+      "median_edge_relative_drift": 0.008286169272300798,
+      "exact_faster_gate": false,
+      "queries_per_mode": 160000,
+      "query_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "every_response_matches_independent_bit_oracle": true,
+      "cold_query_s": {
+        "A": 0.03093490799801657,
+        "B": 0.020541304002108518
+      },
+      "binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+      "cpu": 15,
+      "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/modes-tight128/blocks.json"
+    }
+  ],
+  "mode_comparison_plan": {
+    "previous_goal_turn": "progress: R20 actual prefetch enabled, paired broad128 gain but tight128 regression; exact R17 restored and Docker20 passed.",
+    "production_state": "unchanged R17 native28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "purpose": "Read-only native ANN-vs-exact samebinary comparison before selecting new optimization; sampling profiles are not native timing evidence.",
+    "shapes": [
+      {
+        "name": "broad128-success",
+        "spread": 2.0,
+        "query_indices": [
+          1,
+          2,
+          4,
+          6,
+          7,
+          12,
+          13,
+          15
+        ]
+      },
+      {
+        "name": "tight128",
+        "spread": 0.25,
+        "query_indices": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ]
+      }
+    ],
+    "common": "10krows128dim32clusters scale25 seed303, K10, nofilter",
+    "method": "16rounds8ABBA+8BAAB shuffled seed2116; A=ANN B=exact,5000queries/block160000queries/mode,CPU15",
+    "oracle": "everypoolquery independently fullsort exactbinary64 then everyresponse checked bitwise",
+    "decision": "Prefer exact only if mean exact-vs-ANN regression+2SE<0 and median withinroundsame-mode drift<5%; use for cost-model investigation, not blanketroutechange",
+    "keep_all_blocks": true,
+    "stats_limit": "descriptive local diagnostic, not independence-proven CI"
+  },
+  "diagnostic_build": {
+    "command": [
+      "g++-13",
+      "-std=c++17",
+      "-O3",
+      "-ffp-contract=off",
+      "-fno-fast-math",
+      "-fexcess-precision=standard",
+      "-I/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/diagnostic/src",
+      "-DMVDB_STAGE1_TEST_COUNTERS",
+      "-DMVDB_STAGE2_TEST_COUNTERS",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/diagnostic/src/db.cpp",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/diagnostic/ann_counter_helper.cpp",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/counters/sql.o",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/counters/json.o",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/counters/util.o",
+      "-o",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/diagnostic/ann_counter_helper"
+    ],
+    "exit_code": 0,
+    "diagnostic_only": true,
+    "production_source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "production_binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "diagnostic_source_sha256": "6ba86b48231bc189097259b9599ed010495a8cb509e1b7dbeb99722c69e6b97f",
+    "objects": {
+      "sql": "9eab1ddca7fd33e805bd87fd90295f602cdb2c47d84a4a82f3425e956c1d71e5",
+      "json": "a22aaca283309e03ef0612468adc91d035ffb6c1ddb7448c4425c4ca319d08a7",
+      "util": "7be1ae2fe2402de74937ffe8be96d21325b8ea2b609c43569f907ad3453c9a37"
+    }
+  },
+  "diagnostic_routes": [
+    {
+      "shape": "tight128",
+      "dim": 128,
+      "spread": 0.25,
+      "seed": 303,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 3,
+          "candidate_visits": 900,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 3,
+          "candidate_visits": 939,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 7
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 2,
+          "candidate_visits": 626,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 4
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 3,
+          "candidate_visits": 936,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 2,
+          "candidate_visits": 936,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 4
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 1,
+          "candidate_visits": 939,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 3
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 1,
+          "candidate_visits": 626,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 2
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 2,
+          "candidate_visits": 887,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 2,
+          "candidate_visits": 573,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 4
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 2,
+          "candidate_visits": 929,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 2,
+          "candidate_visits": 939,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 2,
+          "candidate_visits": 939,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 2,
+          "candidate_visits": 624,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 5
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 312,
+          "mandatory_clusters": 1,
+          "candidate_visits": 936,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 1,
+          "candidate_visits": 939,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 5
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 313,
+          "mandatory_clusters": 3,
+          "candidate_visits": 626,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 5
+        }
+      ],
+      "input_sha256": "e208b3b9cafad2677190c033cfdb459fb5f3a016441644df8a3939d4be432d10"
+    },
+    {
+      "shape": "mid128",
+      "dim": 128,
+      "spread": 1.0,
+      "seed": 303,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 1569,
+          "mandatory_clusters": 13,
+          "candidate_visits": 3121,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 21
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1565,
+          "mandatory_clusters": 10,
+          "candidate_visits": 2188,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1178,
+          "mandatory_clusters": 7,
+          "candidate_visits": 1807,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1464,
+          "mandatory_clusters": 7,
+          "candidate_visits": 2180,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1387,
+          "mandatory_clusters": 8,
+          "candidate_visits": 1886,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1394,
+          "mandatory_clusters": 11,
+          "candidate_visits": 1559,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1232,
+          "mandatory_clusters": 6,
+          "candidate_visits": 2187,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1502,
+          "mandatory_clusters": 9,
+          "candidate_visits": 1796,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 1113,
+          "mandatory_clusters": 4,
+          "candidate_visits": 3332,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 18
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1570,
+          "mandatory_clusters": 11,
+          "candidate_visits": 1616,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1552,
+          "mandatory_clusters": 8,
+          "candidate_visits": 2163,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1549,
+          "mandatory_clusters": 10,
+          "candidate_visits": 1839,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1446,
+          "mandatory_clusters": 7,
+          "candidate_visits": 1877,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1560,
+          "mandatory_clusters": 10,
+          "candidate_visits": 2013,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1551,
+          "mandatory_clusters": 12,
+          "candidate_visits": 1551,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1520,
+          "mandatory_clusters": 8,
+          "candidate_visits": 2167,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 0,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 12
+        }
+      ],
+      "input_sha256": "9c501e62dbfa93bdca01a53885b948d75f823e4a31700493b54fcc8021499c7a"
+    },
+    {
+      "shape": "broad128",
+      "dim": 128,
+      "spread": 2.0,
+      "seed": 303,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3581,
+          "mandatory_clusters": 21,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3549,
+          "mandatory_clusters": 21,
+          "candidate_visits": 7767,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 47
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3555,
+          "mandatory_clusters": 21,
+          "candidate_visits": 8180,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 47
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3770,
+          "mandatory_clusters": 22,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3606,
+          "mandatory_clusters": 23,
+          "candidate_visits": 7694,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 49
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3290,
+          "mandatory_clusters": 21,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3399,
+          "mandatory_clusters": 20,
+          "candidate_visits": 7946,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 48
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3584,
+          "mandatory_clusters": 20,
+          "candidate_visits": 8248,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 49
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3394,
+          "mandatory_clusters": 20,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3458,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3513,
+          "mandatory_clusters": 22,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3461,
+          "mandatory_clusters": 20,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3342,
+          "mandatory_clusters": 19,
+          "candidate_visits": 7673,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 47
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3574,
+          "mandatory_clusters": 22,
+          "candidate_visits": 7892,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 50
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3701,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3423,
+          "mandatory_clusters": 20,
+          "candidate_visits": 8213,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 50
+        }
+      ],
+      "input_sha256": "6d2208d4c0c98fd9a120e3ebf2db4cd3edbe80dc026a34dea885aaa8ed9ba61f"
+    },
+    {
+      "shape": "broad128-seed404",
+      "dim": 128,
+      "spread": 2.0,
+      "seed": 404,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3710,
+          "mandatory_clusters": 19,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3507,
+          "mandatory_clusters": 23,
+          "candidate_visits": 8062,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 51
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3445,
+          "mandatory_clusters": 28,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3632,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3388,
+          "mandatory_clusters": 18,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3431,
+          "mandatory_clusters": 17,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3636,
+          "mandatory_clusters": 23,
+          "candidate_visits": 7776,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 51
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3336,
+          "mandatory_clusters": 24,
+          "candidate_visits": 7888,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 52
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3409,
+          "mandatory_clusters": 20,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3472,
+          "mandatory_clusters": 17,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3648,
+          "mandatory_clusters": 24,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3355,
+          "mandatory_clusters": 26,
+          "candidate_visits": 7819,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 52
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3499,
+          "mandatory_clusters": 23,
+          "candidate_visits": 7998,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 51
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3578,
+          "mandatory_clusters": 18,
+          "candidate_visits": 7859,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 46
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3724,
+          "mandatory_clusters": 19,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3413,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        }
+      ],
+      "input_sha256": "282f90c863e3fa9f12011acf67fe2b7d497a788ab065061d09a3e4d85cb1faca"
+    },
+    {
+      "shape": "broad128-seed505",
+      "dim": 128,
+      "spread": 2.0,
+      "seed": 505,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3730,
+          "mandatory_clusters": 19,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3516,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3637,
+          "mandatory_clusters": 25,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3333,
+          "mandatory_clusters": 24,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3688,
+          "mandatory_clusters": 20,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3417,
+          "mandatory_clusters": 19,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3571,
+          "mandatory_clusters": 23,
+          "candidate_visits": 7677,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 49
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3736,
+          "mandatory_clusters": 24,
+          "candidate_visits": 7815,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 52
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3514,
+          "mandatory_clusters": 22,
+          "candidate_visits": 8034,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 50
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3307,
+          "mandatory_clusters": 18,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3786,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3505,
+          "mandatory_clusters": 23,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3520,
+          "mandatory_clusters": 24,
+          "candidate_visits": 7899,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 50
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 3159,
+          "mandatory_clusters": 18,
+          "candidate_visits": 7842,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 48
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3584,
+          "mandatory_clusters": 19,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 3560,
+          "mandatory_clusters": 24,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        }
+      ],
+      "input_sha256": "c0ddbe19d0ddf53ff94042f8c40918ef165eec408fd6dc390edb6a7f95f72855"
+    },
+    {
+      "shape": "wide128",
+      "dim": 128,
+      "spread": 3.0,
+      "seed": 303,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5889,
+          "mandatory_clusters": 35,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5871,
+          "mandatory_clusters": 33,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5721,
+          "mandatory_clusters": 35,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5622,
+          "mandatory_clusters": 33,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5331,
+          "mandatory_clusters": 33,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5679,
+          "mandatory_clusters": 35,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5533,
+          "mandatory_clusters": 31,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5704,
+          "mandatory_clusters": 35,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5910,
+          "mandatory_clusters": 34,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5426,
+          "mandatory_clusters": 31,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 6100,
+          "mandatory_clusters": 34,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5913,
+          "mandatory_clusters": 36,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5548,
+          "mandatory_clusters": 33,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5917,
+          "mandatory_clusters": 36,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 6086,
+          "mandatory_clusters": 37,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5547,
+          "mandatory_clusters": 32,
+          "candidate_visits": 10000,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 64
+        }
+      ],
+      "input_sha256": "f61d8873a12ad7ff5b1492fc9366e215a1add7daa31e524a1325fece490c8bbe"
+    },
+    {
+      "shape": "broad8",
+      "dim": 8,
+      "spread": 2.0,
+      "seed": 303,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1103,
+          "mandatory_clusters": 7,
+          "candidate_visits": 1512,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 10
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1046,
+          "mandatory_clusters": 5,
+          "candidate_visits": 1279,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 7
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 656,
+          "mandatory_clusters": 5,
+          "candidate_visits": 1470,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 9
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 822,
+          "mandatory_clusters": 6,
+          "candidate_visits": 1484,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 10
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 859,
+          "mandatory_clusters": 5,
+          "candidate_visits": 1269,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 8
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1123,
+          "mandatory_clusters": 6,
+          "candidate_visits": 1262,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 7
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 648,
+          "mandatory_clusters": 4,
+          "candidate_visits": 1002,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 965,
+          "mandatory_clusters": 6,
+          "candidate_visits": 1476,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 9
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 668,
+          "mandatory_clusters": 3,
+          "candidate_visits": 1037,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 6
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1066,
+          "mandatory_clusters": 8,
+          "candidate_visits": 1366,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 9
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1043,
+          "mandatory_clusters": 6,
+          "candidate_visits": 1251,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 7
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 916,
+          "mandatory_clusters": 6,
+          "candidate_visits": 1449,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 9
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 539,
+          "mandatory_clusters": 4,
+          "candidate_visits": 1025,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 7
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 990,
+          "mandatory_clusters": 6,
+          "candidate_visits": 1449,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 9
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 1076,
+          "mandatory_clusters": 5,
+          "candidate_visits": 1517,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 8
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 691,
+          "mandatory_clusters": 5,
+          "candidate_visits": 978,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 7
+        }
+      ],
+      "input_sha256": "651b2697321a9da2f006c5dcf4b73a8d1d95281f0929a383f46d8400692e7e19"
+    },
+    {
+      "shape": "broad256",
+      "dim": 256,
+      "spread": 2.0,
+      "seed": 303,
+      "rows": 10000,
+      "exact_ANN_bits_equal_all16": true,
+      "records": [
+        {
+          "query_index": 0,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 4592,
+          "mandatory_clusters": 26,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 1,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 4745,
+          "mandatory_clusters": 30,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        },
+        {
+          "query_index": 2,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 4834,
+          "mandatory_clusters": 32,
+          "candidate_visits": 9997,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 62
+        },
+        {
+          "query_index": 3,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 4939,
+          "mandatory_clusters": 28,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 4,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5254,
+          "mandatory_clusters": 28,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 5,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5235,
+          "mandatory_clusters": 32,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 6,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 4753,
+          "mandatory_clusters": 29,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        },
+        {
+          "query_index": 7,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5214,
+          "mandatory_clusters": 28,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 8,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 4747,
+          "mandatory_clusters": 29,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        },
+        {
+          "query_index": 9,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5143,
+          "mandatory_clusters": 27,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 10,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5117,
+          "mandatory_clusters": 33,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        },
+        {
+          "query_index": 11,
+          "ivf_mode": 2,
+          "weak_boundary": 0,
+          "mandatory_rows": 5097,
+          "mandatory_clusters": 33,
+          "candidate_visits": 0,
+          "exact_visits": 10000,
+          "preflight_fallbacks": 1,
+          "ann_success": 0,
+          "fallbacks": 1,
+          "nprobe_last": 0
+        },
+        {
+          "query_index": 12,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 4822,
+          "mandatory_clusters": 26,
+          "candidate_visits": 9997,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 62
+        },
+        {
+          "query_index": 13,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5313,
+          "mandatory_clusters": 31,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        },
+        {
+          "query_index": 14,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5180,
+          "mandatory_clusters": 30,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        },
+        {
+          "query_index": 15,
+          "ivf_mode": 2,
+          "weak_boundary": 1,
+          "mandatory_rows": 5133,
+          "mandatory_clusters": 30,
+          "candidate_visits": 9999,
+          "exact_visits": 0,
+          "preflight_fallbacks": 0,
+          "ann_success": 1,
+          "fallbacks": 0,
+          "nprobe_last": 63
+        }
+      ],
+      "input_sha256": "6b9d2f383bb9386efbccdee8a9db0ac0123597f0f3275cb1db119fb9fd80df4f"
+    }
+  ],
+  "plan": {
+    "change": "Weak-boundary uncapped clustered ANN only: compute mandatoryzero-bound posting row count; if >N/4 select complete exact scan before candidatevisits. Existing hard-cap preflight and all cutoffs/budgets untouched.",
+    "reason": "Native mode comparison shows broadsuccess exact20.27%faster vs tight exact149.83%slower; eight diagnostic shapes show broadmandatory~32%-61% vs tight~3% and mid~11%-16%. Threshold1/4 is empirical cost heuristic, not a performance proof or correctness approximation.",
+    "allocation": "none; outlined scanof64clusters; checked offsets and nonoverflow row sum; persistent IVF/cache ownership unchanged.",
+    "gate": "Paired all16broad128 ANN baseline-vs-candidate primary,16balancedrounds10000/block,320000/version seed2117; gain mean+2SE<0, medianedge<5%. Controls and heldoutbroadseeds404/505,wide128,broad256,tight/mid/lowdim afterward.",
+    "tests": "New cost counter distinct from proactivecap, oldinevitablecap asserted8 plusnewcost8; preserve weak-boundary radius regression unchanged; independent exact-bit matrix; full native/noSIMD/ASAN/Docker before retaining.",
+    "online": "not authorized, no submission"
+  },
+  "decision": {
+    "decision": "reject for now",
+    "reason": "Primary broad128 pairedgain7.926% (mean+2SE gain7.387%) passes; tight8passes. Tight128 meanregression1.869%, mean+2SE3.431% fails predeclared2%protection gate; uncertainty does not establish acceptable nonregression.",
+    "not_run": [
+      "tight256performance",
+      "additional seeds404/505 andwide128/broad256performance",
+      "ordinary exact/ANNperformance",
+      "fullnativeANN/noSIMD/ASAN validation"
+    ],
+    "next": "Inspect existing IVF build-quality metadata as a cheap prerequisite to avoid descriptor-count pass on sparse/tight queries; consider outlined boolean cost helper with early exit afterthreshold. Do not assert cause oftight128regression; code-layout and timing variation not isolated. Preserve provenmandatory-rowguard andexactfallback semantics."
+  },
+  "restoration": {
+    "command": [
+      "make",
+      "-j1",
+      "CXX=g++-13"
+    ],
+    "exit_code": 0,
+    "restored_source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "restored_binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "baseline_binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/ann-cost-routing-r21"
+  },
+  "performance": {
+    "primary_broad128": [
+      {
+        "name": "broad128",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": -0.07926386803978214,
+        "standard_error": 0.002696027493251751,
+        "mean_plus_two_se": -0.07387181305327864,
+        "median_edge_relative_drift": 0.005825274815911783,
+        "rounds": 16,
+        "queries_per_version": 320000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/paired-broad128/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "4e3dde8c0a9c97a9f92243b1cd8eb46eb9c91645e7e6ca92d5d015b961bb6ddf",
+        "source_sha256": "cb92e38e20355b38532eaaf283844111d1c98311cfa748eca17fb13f10b4b44a",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/paired-target-plan.json"
+      }
+    ],
+    "tight_controls": [
+      {
+        "name": "tight8",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": -0.029639466982865702,
+        "standard_error": 0.005856559231270318,
+        "mean_plus_two_se": -0.017926348520325066,
+        "median_edge_relative_drift": 0.006105874291496635,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/paired-tight8/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "4e3dde8c0a9c97a9f92243b1cd8eb46eb9c91645e7e6ca92d5d015b961bb6ddf",
+        "source_sha256": "cb92e38e20355b38532eaaf283844111d1c98311cfa748eca17fb13f10b4b44a",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/paired-control-plan.json"
+      },
+      {
+        "name": "tight128",
+        "passed_control_gate": false,
+        "paired_relative_regression_mean": 0.018691667302128352,
+        "standard_error": 0.007810641016068259,
+        "mean_plus_two_se": 0.03431294933426487,
+        "median_edge_relative_drift": 0.01326088091678005,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/paired-tight128/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "candidate_sha256": "4e3dde8c0a9c97a9f92243b1cd8eb46eb9c91645e7e6ca92d5d015b961bb6ddf",
+        "source_sha256": "cb92e38e20355b38532eaaf283844111d1c98311cfa748eca17fb13f10b4b44a",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/paired-control-plan.json"
+      }
+    ],
+    "control_plan": {
+      "purpose": "tight8/128/256 controls for cost-counting overhead and preservation of normal ANN",
+      "rounds": 16,
+      "order": "8ABBA+8BAAB shuffledseed2119",
+      "queries_per_block": 15000,
+      "queries_per_version": 480000,
+      "control_gate": "mean_relative_regression+2SE <2%; median same-version edge drift<5%",
+      "outputs": "all16 querypool independent exactbits; everyresponse checked",
+      "statistics": "descriptive local diagnostic, not proven-independent CI",
+      "retain_all_blocks": true,
+      "early_stop": "Stop after any full16-round shape fails control gate; retain every measured block and do not run further controls for an already rejected candidate."
+    },
+    "interpretation": "Native samebinary comparison shows broadsuccessfulqueries exact20.274%faster andtight exact149.830%slower. Actualcandidate all16broadqueries mean gain7.926%(mean+2SEgain7.387%) andtight8mean gain2.964%pass. Tight128mean regression1.869%, upper3.431%failspredeclared2%controlgate. Causes ofsmalltight regression not isolated. No meaningful gain retained yet."
+  },
+  "validation": {
+    "focused_commands": [
+      {
+        "name": "counter-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+          "BUILD_DIR=.validation/optimization-20261114-r21/counters"
+        ],
+        "exit_code": 0,
+        "duration_s": 10.700913316999504
+      },
+      {
+        "name": "build-exact_simd_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/exact_simd_helper.cpp",
+          ".validation/optimization-20261114-r21/counters/db.o",
+          ".validation/optimization-20261114-r21/counters/sql.o",
+          ".validation/optimization-20261114-r21/counters/json.o",
+          ".validation/optimization-20261114-r21/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r21/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5670827300054953
+      },
+      {
+        "name": "build-ann_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/ann_counter_helper.cpp",
+          ".validation/optimization-20261114-r21/counters/db.o",
+          ".validation/optimization-20261114-r21/counters/sql.o",
+          ".validation/optimization-20261114-r21/counters/json.o",
+          ".validation/optimization-20261114-r21/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r21/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6166013330002897
+      },
+      {
+        "name": "build-stage1_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/stage1_counter_helper.cpp",
+          ".validation/optimization-20261114-r21/counters/db.o",
+          ".validation/optimization-20261114-r21/counters/sql.o",
+          ".validation/optimization-20261114-r21/counters/json.o",
+          ".validation/optimization-20261114-r21/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r21/stage1_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5661263689980842
+      },
+      {
+        "name": "exact_simd_helper",
+        "command": [
+          ".validation/optimization-20261114-r21/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.016120118998514954
+      },
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r21/run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.465305083002022
+      },
+      {
+        "name": "range_postings_tests",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r21/range_postings_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.0211954330006847
+      },
+      {
+        "name": "ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r21/ann_filter_adversarial_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5659052770060953
+      }
+    ],
+    "routing_commands": [
+      {
+        "name": "cost-routing",
+        "command": [
+          "python3",
+          "tests/ann_cost_routing_tests.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r21/ann_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261114-r21/cost-routing"
+        ],
+        "exit_code": 0
+      },
+      {
+        "name": "preflight-routing",
+        "command": [
+          "python3",
+          "tests/ann_preflight_tests.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r21/ann_counter_helper",
+          "--work-dir",
+          ".validation/optimization-20261114-r21/preflight-routing"
+        ],
+        "exit_code": 0
+      },
+      {
+        "name": "original-preflight",
+        "command": [
+          "python3",
+          "tests/ann_preflight_tests.py",
+          "--counter-helper",
+          ".validation/optimization-20261114-r17/ann_counter_helper",
+          "--expect-original-routing",
+          "--work-dir",
+          ".validation/optimization-20261114-r21/original-preflight"
+        ],
+        "exit_code": 0
+      }
+    ],
+    "cost_routing": {
+      "passed": true,
+      "expected_disabled": false,
+      "shapes": [
+        {
+          "shape": "tight128",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 2,
+          "cost_fallbacks": 0,
+          "preserved_uncapped_successes": 2
+        },
+        {
+          "shape": "mid128",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 2,
+          "cost_fallbacks": 0,
+          "preserved_uncapped_successes": 2
+        },
+        {
+          "shape": "broad128",
+          "independent_exact_bit_pairs": 19,
+          "cost_checks": 11,
+          "cost_fallbacks": 11,
+          "preserved_uncapped_successes": 0
+        },
+        {
+          "shape": "broad128-seed404",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 6,
+          "cost_fallbacks": 6,
+          "preserved_uncapped_successes": 0
+        },
+        {
+          "shape": "broad128-seed505",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 5,
+          "cost_fallbacks": 5,
+          "preserved_uncapped_successes": 0
+        },
+        {
+          "shape": "wide128",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 13,
+          "cost_fallbacks": 13,
+          "preserved_uncapped_successes": 0
+        },
+        {
+          "shape": "broad8",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 1,
+          "cost_fallbacks": 0,
+          "preserved_uncapped_successes": 1
+        },
+        {
+          "shape": "broad256",
+          "independent_exact_bit_pairs": 16,
+          "cost_checks": 9,
+          "cost_fallbacks": 9,
+          "preserved_uncapped_successes": 0
+        }
+      ],
+      "independent_exact_bit_pairs": 131
+    },
+    "preflight_routing": {
+      "passed": true,
+      "independent_exact_bit_query_pairs": 21,
+      "preflight_queries": 8,
+      "uncapped_successes": 0,
+      "cost_fallbacks": 8,
+      "expected_disabled": false,
+      "mutation_transaction_rollback_restart": true
+    },
+    "original_baseline_preflight": {
+      "passed": true,
+      "independent_exact_bit_query_pairs": 21,
+      "preflight_queries": 8,
+      "uncapped_successes": 8,
+      "cost_fallbacks": 0,
+      "expected_disabled": false,
+      "mutation_transaction_rollback_restart": true
+    },
+    "candidate_docker_commands": [
+      {
+        "name": "preflight-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r21-preflight",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 14.64780833000259
+      },
+      {
+        "name": "preflight-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r21-preflight",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/preflight-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.2252868469950045
+      },
+      {
+        "name": "preflight-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r21-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.031940736997057684
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r21-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r21-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06393929399928311
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r21-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/minivectordb-docker-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03186099899903638
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r21-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06394045799970627
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0037234760020510294
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007617324001330417
+      }
+    ],
+    "candidate_public": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 261
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 242
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 235
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 249
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 232
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 237
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 464
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 233
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 429
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 426
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 246
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 233
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 437
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 423
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 427
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 437
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    },
+    "candidate_image_id": "sha256:1bb4b1c543d9843b7087bd8c19148d439d076c75f5474b2b4ab54186d9dc7483",
+    "not_run": "After failedtight128gate, stopped perplan: tight256,additionaldistribution/ordinary performancecontrols andfullnativeANN/noSIMD/ASAN validation. Scripts prepared but notexecuted do not count as passing tests. No leak-detection claim.",
+    "restored_docker_commands": [
+      {
+        "name": "restored-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r21-restored",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.31485898599930806
+      },
+      {
+        "name": "restored-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r21-restored",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/restored-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.276645499005099
+      },
+      {
+        "name": "restored-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r21-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03221442300127819
+      },
+      {
+        "name": "restored-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r21-restored-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r21-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06405748399993172
+      },
+      {
+        "name": "restored-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r21-restored-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21/minivectordb-docker-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03199566299736034
+      },
+      {
+        "name": "restored-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r21-restored-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0641784569961601
+      },
+      {
+        "name": "restored-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.00375437100592535
+      },
+      {
+        "name": "restored-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007746260998828802
+      }
+    ],
+    "restored_public": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 278
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 269
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 244
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 254
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 239
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 238
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 242
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 429
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 242
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 236
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 432
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 432
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 233
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 235
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 437
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 428
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 432
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 423
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    },
+    "restored_image_id": "sha256:259a7def4c8d3114abf41a75b85451d5c661c9b337fa145834b6addc29ecaa42"
+  },
+  "candidate_source_sha256": "cb92e38e20355b38532eaaf283844111d1c98311cfa748eca17fb13f10b4b44a",
+  "candidate_binary_sha256": "4e3dde8c0a9c97a9f92243b1cd8eb46eb9c91645e7e6ca92d5d015b961bb6ddf",
+  "supervisor_review_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+  "evidence_directory": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r21",
+  "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/ann-cost-routing-r21",
+  "limits": "Local diagnostic only; no online submission or formal score. Allblocks retained; paired mean+2SE descriptive, not proven-independent CI. Additional seedroutes inspected before design, so prepared additionalperformance cases are notblindholdouts. Source/testsnapshot inarchive is required to reproduce newcounter/testcommands afterrootrestoration.",
+  "build_quality_observation_after_rejection": {
+    "diagnostic_only": true,
+    "values": [
+      {
+        "shape": "broad128",
+        "final_quality_ppm": 433668
+      },
+      {
+        "shape": "broad128-seed404",
+        "final_quality_ppm": 434884
+      },
+      {
+        "shape": "broad128-seed505",
+        "final_quality_ppm": 435537
+      },
+      {
+        "shape": "broad256",
+        "final_quality_ppm": 608221
+      },
+      {
+        "shape": "broad8",
+        "final_quality_ppm": 40502
+      },
+      {
+        "shape": "mid128",
+        "final_quality_ppm": 160305
+      },
+      {
+        "shape": "tight128",
+        "final_quality_ppm": 11762
+      },
+      {
+        "shape": "wide128",
+        "final_quality_ppm": 631030
+      }
+    ],
+    "note": "Read after R21rejection to plan distinct R22cheap-gating hypothesis; does not change R21decision or provide timing evidence."
+  },
+  "next_investigation": "Distinct R22candidate: inspect ann_build qualitydefinition; consider quality>0.25 as cheap prerequisite before weak-boundary mandatoryrowcount, retainingmandatory>N/4 asfinalcostgate. Observedqualityratio tight.011762,mid.160305,broad8.040502 vsbroad128~.434,wide128.631,broad256.608; do not assume these fewshapes prove universality. Outlineboolean policyhelper and stopcount once thresholdcrossed. Protecttight128 first, thenretesttarget/otherdatasets. No unchanged timing retry or claimthat overhead causedR21regression."
+}

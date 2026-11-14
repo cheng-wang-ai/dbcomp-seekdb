@@ -1,0 +1,34 @@
+{
+  "candidate": "R53 folio-mlp4",
+  "submission_authorization": "User explicitly requested one official submission in this chat on 2026-11-14.",
+  "source_sha256": {
+    "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+    "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+    "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "9ef11c82c15cb1fab7f47004651cfdc382f04c48a149f96d0ce3b8180c9776d8",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+  },
+  "Dockerfile_sha256": "3a8fbb0b1087d1c44f4e990181a602a6ec6508cb8815f78d63dee9a445559640",
+  "conversation_sha256": "b39546a804dca8041f8355bada826c185b90de9a5c33d1fc71de43c6d3285004",
+  "conversation_bytes": 59663,
+  "local_validation": {
+    "docker_build_exit_code": 0,
+    "image_tag": "minivectordb:formal-submit-20261114-r53",
+    "build_manifest_list": "sha256:ef9f822b1d6d93d63b9e23de9f7fdd93a254f24e8cff0a5ff4cfe9d096389c4a",
+    "protocol_check_exit_code": 0,
+    "public_cases_passed": 20,
+    "public_cases_total": 20,
+    "evidence_path": ".validation/formal-submit-20261114-r53/public20/result.json",
+    "frozen_upstream_diff_exit_code": 0,
+    "conversation_format_and_24_references": "PASS"
+  },
+  "limits": [
+    "Public20 is local validation, not full formal admission or a score.",
+    "Conversation is unchanged from reviewed SHA b39546a804dca8041f8355bada826c185b90de9a5c33d1fc71de43c6d3285004.",
+    "Official evaluation is a separate platform action; this record does not claim submission acceptance."
+  ]
+}

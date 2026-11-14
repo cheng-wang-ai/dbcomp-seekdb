@@ -1,0 +1,1537 @@
+{
+  "round": "R13 profiling and paired coarse-screen experiment",
+  "completed_local_date": "2026-11-14",
+  "status": "REJECTED both variants; R11 restored",
+  "decision": {
+    "status": "REJECT both paired-screen variants",
+    "reason": "Initial valid exact128 regression5.1%-6.9%, ANN128~9%; register revision valid ANN regression13.3%-15.2% violates predeclared5% gate. Bitwise correctness and reduced query load count do not establish performance gain.",
+    "measurements_preserved": [
+      "benchmark-summary.json",
+      "register/benchmark-summary.json",
+      "profile-results.json",
+      "profile-exact/gprof.txt",
+      "profile-ann/gprof.txt",
+      "pair-asm-raw.txt",
+      "register/pair-asm.txt"
+    ],
+    "known_nonconclusions": [
+      "Register256 query run invalid18.69% baseline drift: no slowdown magnitude claimed from it.",
+      "Profiling is -pg instrumented, not a production timing comparison. Some optimized callgraph attribution can be misleading; coarse-call count matches20,100*(7,500-10)=150,549,000.",
+      "No claim of proven causal breakdown between instruction/register/branch overhead and memory bandwidth."
+    ],
+    "checks_run": [
+      "Both normal variants: paired kernel7288 bitwise/guard cases and existing exact numerical helper; legacy, range and ANN-filter suites.",
+      "Both variants production counter oracle confirms reuse and filtered fallback with exact output bits.",
+      "Docker public20 for initial passed; register and restored checks recorded separately when completed."
+    ],
+    "checks_not_run": "Broad validate.py including ASAN/noSIMD was deliberately not executed once timing gates failed; do not claim these passed for rejected versions.",
+    "next": "Restore byte-identical R11. Use baseline hotspot evidence for a change confined to original single-row kernel (e.g. fixed dimension specialization), retaining per-row scan control. Consider sampling-only instrumentation to reduce gprof call-hook bias before causal conclusions."
+  },
+  "plan": {
+    "hypothesis": "Paired coarse distance kernels share query loads and halve function calls in dominant exact-screen workload. Each individual f32 operation and reduction order identical; exact fallback, thresholds, heap encounter order unchanged.",
+    "baseline_sha256": "655c77d3568c475ece858067bda6b628b7803fe70834be40277a8781175073f5",
+    "design": "Two candidate rows, only when no residual predicates and existing float-screen guards enabled; one pending float on stack; no persistent cache or row array.",
+    "timings": {
+      "rows": 10000,
+      "queries": 30000,
+      "warmup": 100,
+      "dim": [
+        128,
+        256,
+        127,
+        129
+      ],
+      "shapes": [
+        "exact128",
+        "ann128",
+        "exact256",
+        "zero128",
+        "tail127",
+        "tail129"
+      ],
+      "runs": [
+        "A1",
+        "B",
+        "A2"
+      ],
+      "drift_limit": 0.05
+    },
+    "acceptance": "Require valid broad query improvement, retain all invalid/negative timings; reject material >5% regression vs both baselines. Full exact-bit, numeric guard, noSIMD, sanitizer, adversarial ANN and local official Docker20 checks before retention.",
+    "research": {
+      "source": "https://github.com/facebookresearch/faiss/blob/main/faiss/utils/distances.h",
+      "observation": "Faiss exposes performance-oriented batch4 distance functions sharing a query across multiple candidates.",
+      "adaptation": "Independent pair2 implementation preserving our existing4-accumulator FMA and reduction order per row. No source/library copied, no reduced exactness or changed ANN policy."
+    }
+  },
+  "register_revision_plan": {
+    "basis": "Initial variant valid regressions >5% in ordinary queries. Native assembly shows query loads folded separately into two vsubps operands (no actual load sharing), reference outputs require memory stores.",
+    "revision": "Return pair of floats in aggregate ABI; empty GNU read-write SIMD-register constraints retain shared query loads. No assembly arithmetic, no change to per-row rounding operations.",
+    "research": "https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html",
+    "gate": "First test exact128,ann128,exact256 with30000-query A/B/A; if valid >5% regression against both baselines reject and do not proceed to unnecessary broader timings. If passes, broaden zeros/tails and full sanitizer/noSIMD checks. Preserve initial results."
+  },
+  "profiling": {
+    "plan": {
+      "baseline_binary_sha256": "655c77d3568c475ece858067bda6b628b7803fe70834be40277a8781175073f5",
+      "perf_probe": {
+        "command": "perf record -e cpu-clock:u -o .validation/optimization-20261113-r13/probe.data -- /usr/bin/true",
+        "exit_code": 255,
+        "result": "Kernel perf_event_paranoid=4 prevents event recording; no system settings changed."
+      },
+      "fallback": "gprof -pg instrumented isolated test binary; profile only our DB; no other process inspection.",
+      "workload": {
+        "rows": 10000,
+        "dim": 128,
+        "query_pool": 128,
+        "measured_queries": 20000,
+        "warmup_queries": 100,
+        "modes": [
+          "exact",
+          "ann"
+        ],
+        "filters": "half unfiltered, half category equality"
+      },
+      "scope": "Function call counts and sampled hotspot ranking only. Instrumentation overhead means profile timings are not performance comparison evidence."
+    },
+    "build_command": [
+      "make",
+      "-j1",
+      "CXX=g++-13",
+      "CXXFLAGS=-std=c++17 -O3 -g -pg -DNDEBUG -Wall -Wextra -Wpedantic",
+      "BUILD_DIR=.validation/optimization-20261113-r13/gprof"
+    ],
+    "build_exit_code": 0,
+    "runs": [
+      {
+        "mode": "exact",
+        "command": [
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/gprof/minivectordb",
+          "--data-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-exact/data"
+        ],
+        "cwd": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-exact",
+        "exit_code": 0,
+        "requests_checked": 20203,
+        "wall_seconds_instrumented_not_benchmark": 3.888247645001684,
+        "gprof_command": [
+          "gprof",
+          "-b",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/gprof/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-exact/gmon.out"
+        ],
+        "gprof_exit_code": 0,
+        "cpu": 15,
+        "requests_sha256": "5c27d44f826278522e077927e5c9f88f1b69293a63426d7ef8b34ca31810240f",
+        "profile_binary_sha256": "62973d258f2411e5cd23cc427d762549f6c5ccfcbbe01cb4bf2ce5ef2d1ee1d6"
+      },
+      {
+        "mode": "ann",
+        "command": [
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/gprof/minivectordb",
+          "--data-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-ann/data"
+        ],
+        "cwd": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-ann",
+        "exit_code": 0,
+        "requests_checked": 20203,
+        "wall_seconds_instrumented_not_benchmark": 3.82971748199634,
+        "gprof_command": [
+          "gprof",
+          "-b",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/gprof/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-ann/gmon.out"
+        ],
+        "gprof_exit_code": 0,
+        "cpu": 15,
+        "requests_sha256": "624c364058da18860753b57ada49ec5eaf3f83998166259681e175289d0e8011",
+        "profile_binary_sha256": "62973d258f2411e5cd23cc427d762549f6c5ccfcbbe01cb4bf2ce5ef2d1ee1d6"
+      }
+    ],
+    "observations": "Instrumented gprof coarse float kernel self-time61.41%-68.70%, compact scanner20.61%-26.56%. Coarse calls150,549,000 in each mode exactly match20100*(average7500candidates-10initialheaprows). Parser functions minor in this profile. Profiling proportions are not native performance measurements.",
+    "raw": [
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-exact/gprof.txt",
+      "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/profile-ann/gprof.txt"
+    ]
+  },
+  "variants": {
+    "initial": {
+      "source_sha256": "f0b725e25e4247beea2f829d3d274d68ddf574edbde4fd91bba715e9c98ada06",
+      "binary_sha256": "26466b79ae51abe35987fd1a3570bdf54c9596ac98903e9a5817f9c9e6bce6b2",
+      "commands": [
+        {
+          "name": "counter-build",
+          "command": [
+            "make",
+            "-j1",
+            "CXX=g++-13",
+            "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+            "BUILD_DIR=.validation/optimization-20261113-r13/counters"
+          ],
+          "exit_code": 0,
+          "duration_s": 11.142615778997424
+        },
+        {
+          "name": "build-exact_pair_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/exact_pair_helper.cpp",
+            ".validation/optimization-20261113-r13/counters/db.o",
+            ".validation/optimization-20261113-r13/counters/sql.o",
+            ".validation/optimization-20261113-r13/counters/json.o",
+            ".validation/optimization-20261113-r13/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/exact_pair_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.41588433799915947
+        },
+        {
+          "name": "build-exact_simd_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/exact_simd_helper.cpp",
+            ".validation/optimization-20261113-r13/counters/db.o",
+            ".validation/optimization-20261113-r13/counters/sql.o",
+            ".validation/optimization-20261113-r13/counters/json.o",
+            ".validation/optimization-20261113-r13/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/exact_simd_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5660174529984943
+        },
+        {
+          "name": "build-ann_counter_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/ann_counter_helper.cpp",
+            ".validation/optimization-20261113-r13/counters/db.o",
+            ".validation/optimization-20261113-r13/counters/sql.o",
+            ".validation/optimization-20261113-r13/counters/json.o",
+            ".validation/optimization-20261113-r13/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/ann_counter_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6157992980006384
+        },
+        {
+          "name": "build-stage1_counter_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/stage1_counter_helper.cpp",
+            ".validation/optimization-20261113-r13/counters/db.o",
+            ".validation/optimization-20261113-r13/counters/sql.o",
+            ".validation/optimization-20261113-r13/counters/json.o",
+            ".validation/optimization-20261113-r13/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/stage1_counter_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6163047590016504
+        },
+        {
+          "name": "exact_pair_helper",
+          "command": [
+            ".validation/optimization-20261113-r13/exact_pair_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06528689800325083
+        },
+        {
+          "name": "exact_simd_helper",
+          "command": [
+            ".validation/optimization-20261113-r13/exact_simd_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0163867660012329
+        },
+        {
+          "name": "run_tests",
+          "command": [
+            "python3",
+            "tests/run_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261113-r13/run_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.4652931040036492
+        },
+        {
+          "name": "range_postings_tests",
+          "command": [
+            "python3",
+            "tests/range_postings_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261113-r13/range_postings_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 2.018471169001714
+        },
+        {
+          "name": "ann_filter_adversarial_tests",
+          "command": [
+            "python3",
+            "tests/ann_filter_adversarial_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261113-r13/ann_filter_adversarial_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5653670319952653
+        }
+      ],
+      "normal_kernel_checks": "paired bits + guard tails: PASS checks=7288; unsupported rounding disabled\n",
+      "existing_numeric_checks": "PASS exact_simd checks=583\nPASS exact_simd next_down_checks=89\n",
+      "route_oracle": {
+        "passed": true,
+        "disabled": false,
+        "cases": [
+          {
+            "where": "",
+            "k": 1,
+            "calls": 1000,
+            "reuses": 1000,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "",
+            "k": 10,
+            "calls": 995,
+            "reuses": 995,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "",
+            "k": 65,
+            "calls": 968,
+            "reuses": 968,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "g=1",
+            "k": 10,
+            "calls": 495,
+            "reuses": 495,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "s>=40 AND s<50",
+            "k": 10,
+            "calls": 95,
+            "reuses": 95,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "g=1 AND s!=50",
+            "k": 10,
+            "calls": 0,
+            "reuses": 0,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "",
+            "k": 4096,
+            "calls": 0,
+            "reuses": 0,
+            "bitwise_oracle": true
+          }
+        ]
+      },
+      "route_command": [
+        "python3",
+        "tests/exact_pair_tests.py",
+        "--counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/ann_counter_helper",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/pair-route"
+      ],
+      "route_exit_code": 0,
+      "timings": [
+        {
+          "name": "pair-random128",
+          "valid": true,
+          "drift": 0.01639769410198149,
+          "gain_A1": -0.051349750251551196,
+          "gain_A2": -0.06887686613511956,
+          "cold_A1": 0.020761323998158332,
+          "cold_B": 0.02136589399742661,
+          "cold_A2": 0.020431149001524318,
+          "load_s": {
+            "A1": 0.18904736900003627,
+            "B": 0.19241089199931594,
+            "A2": 0.18781866599601926
+          }
+        },
+        {
+          "name": "pair-ann128",
+          "valid": true,
+          "drift": 0.00010369916457033659,
+          "gain_A1": -0.09023746499317009,
+          "gain_A2": -0.09012442000153831,
+          "cold_A1": 0.02129904000321403,
+          "cold_B": 0.0204162299996824,
+          "cold_A2": 0.02041770899813855,
+          "load_s": {
+            "A1": 0.1942236690010759,
+            "B": 0.19594303899793886,
+            "A2": 0.18765446599718416
+          }
+        },
+        {
+          "name": "pair-random256",
+          "valid": true,
+          "drift": 0.00016019998224291206,
+          "gain_A1": -0.20664770755488804,
+          "gain_A2": -0.20684104346862187,
+          "cold_A1": 0.024914975998399314,
+          "cold_B": 0.02521467000042321,
+          "cold_A2": 0.025463725003646687,
+          "load_s": {
+            "A1": 0.2881282079979428,
+            "B": 0.2907605959990178,
+            "A2": 0.29274325300502824
+          }
+        },
+        {
+          "name": "pair-zeros128",
+          "valid": true,
+          "drift": 0.004663215545639437,
+          "gain_A1": 0.021994526355859856,
+          "gain_A2": 0.026534008102427897,
+          "cold_A1": 0.02190437800163636,
+          "cold_B": 0.02169124400097644,
+          "cold_A2": 0.02478995700221276,
+          "load_s": {
+            "A1": 0.10359371599770384,
+            "B": 0.1059851410027477,
+            "A2": 0.10802190299727954
+          }
+        },
+        {
+          "name": "pair-tail127",
+          "valid": true,
+          "drift": 0.04857586208222638,
+          "gain_A1": -0.12631414763243498,
+          "gain_A2": -0.07413701608182999,
+          "cold_A1": 0.02167092199670151,
+          "cold_B": 0.02176614799827803,
+          "cold_A2": 0.021798475994728506,
+          "load_s": {
+            "A1": 0.19539941100083524,
+            "B": 0.1974658930048463,
+            "A2": 0.19297263900079997
+          }
+        },
+        {
+          "name": "pair-tail129",
+          "valid": true,
+          "drift": 0.014713582890746247,
+          "gain_A1": -0.09328482802903282,
+          "gain_A2": -0.07743194381457918,
+          "cold_A1": 0.021928777001448907,
+          "cold_B": 0.020780239996383898,
+          "cold_A2": 0.02131608199852053,
+          "load_s": {
+            "A1": 0.19893131800199626,
+            "B": 0.1982407420000527,
+            "A2": 0.18894078000448644
+          }
+        }
+      ],
+      "source_review": {
+        "review_file_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+        "review_file_unchanged_since_full_read": true,
+        "source_sha256": "f0b725e25e4247beea2f829d3d274d68ddf574edbde4fd91bba715e9c98ada06",
+        "proof": [
+          "Pair uses identical per-row four8-lane FMA accumulators, same block/tail sequencing and same fixed joins/reduction as original kernel. Query loads are shared, each row arithmetic is not reassociated.",
+          "Existing AVX2/FMA and FP guards remain. Pending results are only consumed under current finite float cutoff and current heap worst, never the old cutoff.",
+          "Candidate encounter order, exact binary64 distance, sqrt, signed PK heap ordering, ANN policy and residual predicate semantics unchanged.",
+          "Pair lookahead admitted only for empty residual and two remaining candidates, with posting row bound validated. No filtered-out vectors are read by the pair optimization.",
+          "One pending float and candidate index are query-local; no dynamic/persistent allocation. Cache vectors/postings remain immutable during synchronous scan.",
+          "RNE operation interleaving across independent rows preserves values; FP sticky flags are not promised unchanged, as before."
+        ],
+        "limits": [
+          "Implemented-agent source review, not an independent review.",
+          "Bitwise kernel evidence is on pinned compiler/target; unchanged compiler and numeric guards are required.",
+          "gprof self time is instrumented sampling; tiny function percentages and some optimized alias/tail-call call attribution are not authoritative. Dominant coarse-kernel call count approximately matches20,100*7,500 rows."
+        ]
+      }
+    },
+    "register": {
+      "source_sha256": "bf1ac8476aebd61640faf69cb041579cdca9cbf5d5c009d8ff1ec2709817e541",
+      "binary_sha256": "f08dea001a7060b19cc075a29f19cd9ef1117e2b4ae6e0807a6c73c23fdc22bc",
+      "commands": [
+        {
+          "name": "counter-build",
+          "command": [
+            "make",
+            "-j1",
+            "CXX=g++-13",
+            "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+            "BUILD_DIR=.validation/optimization-20261113-r13/register/counters"
+          ],
+          "exit_code": 0,
+          "duration_s": 11.100925111000834
+        },
+        {
+          "name": "build-exact_pair_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/exact_pair_helper.cpp",
+            ".validation/optimization-20261113-r13/register/counters/db.o",
+            ".validation/optimization-20261113-r13/register/counters/sql.o",
+            ".validation/optimization-20261113-r13/register/counters/json.o",
+            ".validation/optimization-20261113-r13/register/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/register/exact_pair_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.41530433699517744
+        },
+        {
+          "name": "build-exact_simd_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/exact_simd_helper.cpp",
+            ".validation/optimization-20261113-r13/register/counters/db.o",
+            ".validation/optimization-20261113-r13/register/counters/sql.o",
+            ".validation/optimization-20261113-r13/register/counters/json.o",
+            ".validation/optimization-20261113-r13/register/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/register/exact_simd_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5664133020036388
+        },
+        {
+          "name": "build-ann_counter_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/ann_counter_helper.cpp",
+            ".validation/optimization-20261113-r13/register/counters/db.o",
+            ".validation/optimization-20261113-r13/register/counters/sql.o",
+            ".validation/optimization-20261113-r13/register/counters/json.o",
+            ".validation/optimization-20261113-r13/register/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/register/ann_counter_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6162309339997591
+        },
+        {
+          "name": "build-stage1_counter_helper",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/stage1_counter_helper.cpp",
+            ".validation/optimization-20261113-r13/register/counters/db.o",
+            ".validation/optimization-20261113-r13/register/counters/sql.o",
+            ".validation/optimization-20261113-r13/register/counters/json.o",
+            ".validation/optimization-20261113-r13/register/counters/util.o",
+            "-o",
+            ".validation/optimization-20261113-r13/register/stage1_counter_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6160016459980397
+        },
+        {
+          "name": "exact_pair_helper",
+          "command": [
+            ".validation/optimization-20261113-r13/register/exact_pair_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0644898579994333
+        },
+        {
+          "name": "exact_simd_helper",
+          "command": [
+            ".validation/optimization-20261113-r13/register/exact_simd_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.016593389002082404
+        },
+        {
+          "name": "run_tests",
+          "command": [
+            "python3",
+            "tests/run_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261113-r13/register/run_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.4653673249995336
+        },
+        {
+          "name": "range_postings_tests",
+          "command": [
+            "python3",
+            "tests/range_postings_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261113-r13/register/range_postings_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.9686398080011713
+        },
+        {
+          "name": "ann_filter_adversarial_tests",
+          "command": [
+            "python3",
+            "tests/ann_filter_adversarial_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261113-r13/register/ann_filter_adversarial_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5653020850004395
+        }
+      ],
+      "normal_kernel_checks": "paired bits + guard tails: PASS checks=7288; unsupported rounding disabled\n",
+      "existing_numeric_checks": "PASS exact_simd checks=583\nPASS exact_simd next_down_checks=89\n",
+      "route_oracle": {
+        "passed": true,
+        "disabled": false,
+        "cases": [
+          {
+            "where": "",
+            "k": 1,
+            "calls": 1000,
+            "reuses": 1000,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "",
+            "k": 10,
+            "calls": 995,
+            "reuses": 995,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "",
+            "k": 65,
+            "calls": 968,
+            "reuses": 968,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "g=1",
+            "k": 10,
+            "calls": 495,
+            "reuses": 495,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "s>=40 AND s<50",
+            "k": 10,
+            "calls": 95,
+            "reuses": 95,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "g=1 AND s!=50",
+            "k": 10,
+            "calls": 0,
+            "reuses": 0,
+            "bitwise_oracle": true
+          },
+          {
+            "where": "",
+            "k": 4096,
+            "calls": 0,
+            "reuses": 0,
+            "bitwise_oracle": true
+          }
+        ]
+      },
+      "route_command": [
+        "python3",
+        "tests/exact_pair_tests.py",
+        "--counter-helper",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/register/ann_counter_helper",
+        "--work-dir",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/register/pair-route"
+      ],
+      "route_exit_code": 0,
+      "timings": [
+        {
+          "name": "pair-random128",
+          "valid": true,
+          "drift": 0.024992717434445148,
+          "gain_A1": -0.06906657469807054,
+          "gain_A2": -0.042999190642000196,
+          "cold_A1": 0.020653886000218336,
+          "cold_B": 0.020504411004367284,
+          "cold_A2": 0.021702479003579356,
+          "load_s": {
+            "A1": 0.1947128480023821,
+            "B": 0.1905593659976148,
+            "A2": 0.1926428200022201
+          }
+        },
+        {
+          "name": "pair-ann128",
+          "valid": true,
+          "drift": 0.015970749950567346,
+          "gain_A1": -0.13313138764345167,
+          "gain_A2": -0.15152205850235556,
+          "cold_A1": 0.020828859000175726,
+          "cold_B": 0.020900541996525135,
+          "cold_A2": 0.020940207003150135,
+          "load_s": {
+            "A1": 0.1910083980037598,
+            "B": 0.19146147100400412,
+            "A2": 0.19282758700137492
+          }
+        },
+        {
+          "name": "pair-random256",
+          "valid": false,
+          "drift": 0.18693095271353816,
+          "gain_A1": -0.1698683293299943,
+          "gain_A2": -0.438830236170366,
+          "cold_A1": 0.02660117000050377,
+          "cold_B": 0.02646903699496761,
+          "cold_A2": 0.024426955002127215,
+          "load_s": {
+            "A1": 0.29513334300281713,
+            "B": 0.29222547500103246,
+            "A2": 0.2829092839965597
+          }
+        }
+      ],
+      "source_review": {
+        "review_file_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+        "review_file_unchanged_since_full_read": true,
+        "source_sha256": "bf1ac8476aebd61640faf69cb041579cdca9cbf5d5c009d8ff1ec2709817e541",
+        "proof": [
+          "Pair uses identical per-row four8-lane FMA accumulators, same block/tail sequencing and same fixed joins/reduction as original kernel. Query loads are shared, each row arithmetic is not reassociated.",
+          "Existing AVX2/FMA and FP guards remain. Pending results are only consumed under current finite float cutoff and current heap worst, never the old cutoff.",
+          "Candidate encounter order, exact binary64 distance, sqrt, signed PK heap ordering, ANN policy and residual predicate semantics unchanged.",
+          "Pair lookahead admitted only for empty residual and two remaining candidates, with posting row bound validated. No filtered-out vectors are read by the pair optimization.",
+          "One pending float and candidate index are query-local; no dynamic/persistent allocation. Cache vectors/postings remain immutable during synchronous scan.",
+          "RNE operation interleaving across independent rows preserves values; FP sticky flags are not promised unchanged, as before.",
+          "Register revision uses empty asm with read-write SIMD-register operand, no instructions/clobbers; arithmetic unchanged. Each query load feeds both subtractions in inspected native loop. Pair aggregate returns two floats by value, no references escape."
+        ],
+        "limits": [
+          "Implemented-agent source review, not an independent review.",
+          "Bitwise kernel evidence is on pinned compiler/target; unchanged compiler and numeric guards are required.",
+          "gprof self time is instrumented sampling; tiny function percentages and some optimized alias/tail-call call attribution are not authoritative. Dominant coarse-kernel call count approximately matches20,100*7,500 rows.",
+          "GCC/Clang GNU inline-asm extension; target-bound empty-asm constraint and aggregate ABI require compiler-specific validation. No universal portability claim."
+        ]
+      }
+    }
+  },
+  "assembly_evidence": {
+    "initial": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/pair-asm-raw.txt",
+    "register": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/register/pair-asm.txt",
+    "observation": "Initial native loop folds query into both memory-input subtractions; register revision visibly loads query once and uses it twice. The revision still regresses end-to-end. No asserted causal allocation of slowdown among loop bookkeeping/register pressure/frontend/memory costs.",
+    "gcc_reference": "https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html"
+  },
+  "docker": {
+    "initial": {
+      "commands": [
+        {
+          "name": "pair-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261113-r13-pair",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 17.316424748998543
+        },
+        {
+          "name": "pair-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261113-r13-pair",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/pair-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.175852020001912
+        },
+        {
+          "name": "pair-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261113-r13-pair"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03208831100346288
+        },
+        {
+          "name": "extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r13-extract-20261113",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261113-r13-pair"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0640405600061058
+        },
+        {
+          "name": "extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r13-extract-20261113:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/minivectordb-docker-pair"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03191568300098879
+        },
+        {
+          "name": "extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r13-extract-20261113"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03188699499878567
+        },
+        {
+          "name": "frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0036530829966068268
+        },
+        {
+          "name": "diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0077452450059354305
+        }
+      ],
+      "public_result": {
+        "scope": "public-protocol-check",
+        "passed": true,
+        "cases": [
+          {
+            "id": "sql_crud",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 239
+          },
+          {
+            "id": "sql_comparisons",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 242
+          },
+          {
+            "id": "sql_ordering",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 246
+          },
+          {
+            "id": "sql_empty",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 243
+          },
+          {
+            "id": "sql_primary_key",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 243
+          },
+          {
+            "id": "sql_unicode",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 228
+          },
+          {
+            "id": "sql_bigint",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 236
+          },
+          {
+            "id": "sql_unsupported",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 238
+          },
+          {
+            "id": "storage_restart",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 433
+          },
+          {
+            "id": "vector_euclidean",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 235
+          },
+          {
+            "id": "transaction_commit",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 241
+          },
+          {
+            "id": "transaction_rollback",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 232
+          },
+          {
+            "id": "storage_mutations",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 422
+          },
+          {
+            "id": "storage_multiple_tables",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 431
+          },
+          {
+            "id": "vector_ties_and_filter",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 235
+          },
+          {
+            "id": "vector_float32",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 230
+          },
+          {
+            "id": "vector_index_maintenance",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 444
+          },
+          {
+            "id": "transaction_failed_insert",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 435
+          },
+          {
+            "id": "transaction_autocommit_atomic",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 427
+          },
+          {
+            "id": "transaction_shutdown_rollback",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 422
+          }
+        ],
+        "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+      },
+      "image_id": "sha256:c5e0107c9c9ff7dceb23266f1b84079e819743e3b88eb4b1fa2264668b4f9fcc",
+      "image_binary_sha256": "bdff003939240d4278d1ac49ba457f2e99b25075e56042f9c0a051f90f2e6e31"
+    },
+    "register/": {
+      "commands": [
+        {
+          "name": "pair-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261113-r13-pair-register",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 11.84341949899681
+        },
+        {
+          "name": "pair-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261113-r13-pair-register",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/register/pair-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.176699447001738
+        },
+        {
+          "name": "pair-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261113-r13-pair-register"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.032103406003443524
+        },
+        {
+          "name": "extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r13-register-extract-20261113",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261113-r13-pair-register"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06409818199608708
+        },
+        {
+          "name": "extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r13-register-extract-20261113:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/register/minivectordb-docker-pair"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.032016805998864584
+        },
+        {
+          "name": "extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r13-register-extract-20261113"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06419357700360706
+        },
+        {
+          "name": "frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.003962239999964368
+        },
+        {
+          "name": "diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.007744688002276234
+        }
+      ],
+      "public_result": {
+        "scope": "public-protocol-check",
+        "passed": true,
+        "cases": [
+          {
+            "id": "sql_crud",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 240
+          },
+          {
+            "id": "sql_comparisons",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 236
+          },
+          {
+            "id": "sql_ordering",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 233
+          },
+          {
+            "id": "sql_empty",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 237
+          },
+          {
+            "id": "sql_primary_key",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 241
+          },
+          {
+            "id": "sql_unicode",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 238
+          },
+          {
+            "id": "sql_bigint",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 229
+          },
+          {
+            "id": "sql_unsupported",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 245
+          },
+          {
+            "id": "storage_restart",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 422
+          },
+          {
+            "id": "vector_euclidean",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 240
+          },
+          {
+            "id": "transaction_commit",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 238
+          },
+          {
+            "id": "transaction_rollback",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 245
+          },
+          {
+            "id": "storage_mutations",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 422
+          },
+          {
+            "id": "storage_multiple_tables",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 438
+          },
+          {
+            "id": "vector_ties_and_filter",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 242
+          },
+          {
+            "id": "vector_float32",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 245
+          },
+          {
+            "id": "vector_index_maintenance",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 431
+          },
+          {
+            "id": "transaction_failed_insert",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 439
+          },
+          {
+            "id": "transaction_autocommit_atomic",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 421
+          },
+          {
+            "id": "transaction_shutdown_rollback",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 422
+          }
+        ],
+        "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+      },
+      "image_id": "sha256:a8c7cf95b7f61fd2309d24b1567096c037409d8f1ccd10a9605b4760caac882f",
+      "image_binary_sha256": "e065317c0cf677ab0e8196b5acc3eea13306ac9900c7309cd62520fd4c674e38"
+    },
+    "restored/": {
+      "commands": [
+        {
+          "name": "pair-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261113-r13-restored",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 0.3157931230016402
+        },
+        {
+          "name": "pair-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261113-r13-restored",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/restored/pair-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.3792325089962105
+        },
+        {
+          "name": "pair-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261113-r13-restored"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03209160400001565
+        },
+        {
+          "name": "extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r13-restored-extract-20261113",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261113-r13-restored"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06412525199993979
+        },
+        {
+          "name": "extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r13-restored-extract-20261113:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13/restored/minivectordb-docker-pair"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0318951509980252
+        },
+        {
+          "name": "extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r13-restored-extract-20261113"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06407390399544965
+        },
+        {
+          "name": "frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.004221163995680399
+        },
+        {
+          "name": "diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.007753856996714603
+        }
+      ],
+      "public_result": {
+        "scope": "public-protocol-check",
+        "passed": true,
+        "cases": [
+          {
+            "id": "sql_crud",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 312
+          },
+          {
+            "id": "sql_comparisons",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 265
+          },
+          {
+            "id": "sql_ordering",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 242
+          },
+          {
+            "id": "sql_empty",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 237
+          },
+          {
+            "id": "sql_primary_key",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 247
+          },
+          {
+            "id": "sql_unicode",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 246
+          },
+          {
+            "id": "sql_bigint",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 244
+          },
+          {
+            "id": "sql_unsupported",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 241
+          },
+          {
+            "id": "storage_restart",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 435
+          },
+          {
+            "id": "vector_euclidean",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 241
+          },
+          {
+            "id": "transaction_commit",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 239
+          },
+          {
+            "id": "transaction_rollback",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 244
+          },
+          {
+            "id": "storage_mutations",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 433
+          },
+          {
+            "id": "storage_multiple_tables",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 426
+          },
+          {
+            "id": "vector_ties_and_filter",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 240
+          },
+          {
+            "id": "vector_float32",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 230
+          },
+          {
+            "id": "vector_index_maintenance",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 420
+          },
+          {
+            "id": "transaction_failed_insert",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 440
+          },
+          {
+            "id": "transaction_autocommit_atomic",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 465
+          },
+          {
+            "id": "transaction_shutdown_rollback",
+            "status": "PASS",
+            "message": "",
+            "duration_ms": 471
+          }
+        ],
+        "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+      },
+      "image_id": "sha256:db7f799d2db049520cbbf6fdbf9108fdd20a360ca4f0dcc784a413a5bb492768",
+      "image_binary_sha256": "0e0af27dcafe0c518a36e93868f540733182d4c2c46eb070c12e66367b5e0114"
+    }
+  },
+  "restore": {
+    "command": [
+      "make",
+      "-j1",
+      "CXX=g++-13"
+    ],
+    "exit_code": 0,
+    "duration_s": 7.58528312999988,
+    "all_sources_byte_identical": true,
+    "binary_sha256": "655c77d3568c475ece858067bda6b628b7803fe70834be40277a8781175073f5",
+    "binary_matches_baseline": true,
+    "counter_helper_restored": true
+  },
+  "final_source_hashes": {
+    "src/db.cpp": "efc569c8e18edda3757568957388309ea46b55ffa3a5fd69b7feedf7375444f8",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+  },
+  "validation_limits": [
+    "Both variants passed7288 normal kernel bit/guard checks,583 existing exact numerical checks plus89 next-down checks, legacy/range/ANN-filter suites and7 real SQL counter-oracle cases.",
+    "Guard-page vector tails tested1..1024floats; other normal numerical dimensions through65536. Unsafe rounding disables pair seam.",
+    "Full ASAN/noSIMD/broad adversarial scripts prepared but NOT RUN after mandatory timing rejection. No sanitizer pass claim for experimental variants.",
+    "All measured outputs compare exact IDs and binary64 distances with both baseline runs;5 independent Python truth queries per shape.",
+    "Initial6 timing groups pass5% baseline drift; register256 comparison fails18.69% drift and is unusable. Preserve negative and invalid evidence.",
+    "Local native CPU15 A/B/A is not exclusive-host or official cgroup E. No online submission, no official score claim.",
+    "Retained R11 exactly matches prior fully validated/sanitized source and native binary; fresh restored Docker public20 additionally passed."
+  ],
+  "baseline_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r11-before-pair-r13",
+  "experiment_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/coarse-pair-r13",
+  "raw_evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r13",
+  "next": "Keep original per-row control loop. Investigate specialization within existing single-row coarse kernel without adding lookahead/pending-state branches. Consider sampling-only profiling to reduce call-hook bias; do not repeat rejected pairing unchanged."
+}

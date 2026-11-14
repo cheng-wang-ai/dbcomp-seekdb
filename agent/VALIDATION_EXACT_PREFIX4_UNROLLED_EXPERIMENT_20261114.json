@@ -1,0 +1,117 @@
+{
+  "round": 39,
+  "decision": "Rejected; exact R17 restored. No adopted improvement.",
+  "candidate": "Original first4 ordered binary64 prefix; matching finite Clustered snapshot; query-local trial/backoff. Generic always-inline helper with four explicit ordered terms compiled to straight-line scalar arithmetic.",
+  "candidate_hashes": {
+    "baseline": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r38/minivectordb-docker-restored",
+    "candidate": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r39/minivectordb-docker-preflight",
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "1093218216649d0d3e6a5c87fc53eb9cf2044f4e27ff914f0eb683a3c56ec30a",
+    "source_sha256": "15cfc9eca174b5c3d8cc7203d9d085f5e71af8b2740f41832efed0ba93d14497",
+    "native_sha256": "7383e557c73311c088cb11dde416723a2d5de0aedd9bb616b9b5c3080084ea11",
+    "prospective_protocol_sha256": "1721e18dbdc924d670773dd608fc0cd2a828d927f4d1219034e9cf219b3c0a3a",
+    "candidate_revision": "R39 straight-line4 ordered-double prefix; no prior timing",
+    "method": "16 balanced ABBA/BAAB rounds,20000/block,CPU15; target mean<=-5%,upper<0,edge<5%; protected upper<2%; no retries."
+  },
+  "performance": {
+    "name": "broad128",
+    "mean_relative_regression": -0.02390182629286135,
+    "standard_error": 0.004029521631980573,
+    "mean_plus_two_se": -0.015842783028900204,
+    "median_edge_drift": 0.007399378247667976,
+    "rounds": 16,
+    "queries_per_version": 640000,
+    "passed": false,
+    "all_outputs_match_independent_bit_oracle": true,
+    "all_output_hashes_equal": true,
+    "cpu": 15,
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "1093218216649d0d3e6a5c87fc53eb9cf2044f4e27ff914f0eb683a3c56ec30a",
+    "blocks": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r39/image-performance/broad128/blocks.json",
+    "setup_costs": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r39/image-performance/broad128/setup.json"
+  },
+  "mean_minus_two_se": -0.031960869556822494,
+  "scope": "Actual Docker ELF local JSONL request latency, CPU15, 16 balanced fresh-process pairs, 640000 queries/version. Independent full-sort bits for every fixed16-pool response; descriptive mean +/-2SE only, no independence-proven confidence interval or formal score.",
+  "correctness": {
+    "numeric": {
+      "passed": true,
+      "cases": 6080,
+      "bound_checks": 6080,
+      "cutoff_checks": 60800,
+      "certified_rejections": 7706,
+      "tie_checks": 6080,
+      "guard_page_prefix": true
+    },
+    "focused_checks_each": 115,
+    "builds": [
+      "native",
+      "noSIMD",
+      "ASAN/UBSAN"
+    ],
+    "asan_leak_detection": false,
+    "native_legacy_range_adversarial_preflight": "passed",
+    "candidate_public_docker": 20,
+    "restored_public_docker": 20
+  },
+  "audit": {
+    "numeric": {
+      "passed": true,
+      "cases": 6080,
+      "bound_checks": 6080,
+      "cutoff_checks": 60800,
+      "certified_rejections": 7706,
+      "tie_checks": 6080,
+      "guard_page_prefix": true
+    },
+    "focused_per_build": {
+      "native": 115,
+      "nosimd": 115,
+      "asan_ubsan_no_leaks": 115
+    },
+    "native_codegen": "Four cvtss2sd/subsd, four mulsd, four ordered addsd including initial+0; no coordinate loop or prefix call. compact-native.asm36947..369a9.",
+    "static_codegen": "Same straight-line sequence in compact-static.asm438127..438189. Separate mulsd/addsd, no FMA; coordinate order fixed.",
+    "full_float_kernels": "Unchanged R17 source, same as R38; no prefix float kernel.",
+    "route_preflight_passed": true,
+    "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "performance_started": false
+  },
+  "retained_source_hashes": {
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18"
+  },
+  "retained_native_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "retained_static_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+  "commands_and_logs": [
+    "build-commands.json",
+    "focused-commands.json",
+    "instrumented-commands.json",
+    "verify-commands.json",
+    "preflight-docker-commands.json",
+    "restored-docker-commands.json",
+    "restore-native-command.json",
+    "performance-command-record.json",
+    "image-performance/primary-run.log"
+  ],
+  "unrun": [
+    "3 ordinary controls",
+    "10 warm exact/filter controls",
+    "11 remaining cluster controls",
+    "6 cold range and4 EQ controls",
+    "Later full native and additional ASAN acceptance suites"
+  ],
+  "limits": [
+    "No online evaluation/submission.",
+    "No causal attribution from timing alone.",
+    "3 abnormal-FP SQL requests check screening disabled, not an RNE output oracle.",
+    "Later controls were not run because the first complete gate failed."
+  ],
+  "evidence_directory": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r39",
+  "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/exact-prefix4-unrolled-r39"
+}

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -168,12 +169,27 @@ private:
         const size_t content_start = pos_;
         std::string owned;
         bool owning = false;
+        // Remember the next quote across ordinary backslash escapes. Each
+        // quote-search starts after the previous quote was consumed; escapes
+        // search only the remaining prefix. Neither scan revisits a long tail.
+        size_t next_quote = input_.find(quote, pos_);
         while (true) {
             const size_t segment_start = pos_;
-            while (pos_ < input_.size() && input_[pos_] != quote &&
-                   !(escapes && input_[pos_] == '\\')) {
-                ++pos_;
+            if (next_quote < pos_) next_quote = input_.find(quote, pos_);
+            size_t stop = next_quote == std::string_view::npos
+                              ? input_.size() : next_quote;
+            if (escapes && pos_ < stop) {
+                if (input_[pos_] == '\\') {
+                    stop = pos_;
+                } else {
+                    const char *slash = static_cast<const char *>(std::memchr(
+                        input_.data() + pos_, '\\', stop - pos_));
+                    if (slash != nullptr) {
+                        stop = static_cast<size_t>(slash - input_.data());
+                    }
+                }
             }
+            pos_ = stop;
             if (!owning) {
                 if (pos_ >= input_.size()) {
                     lex_fail("syntax_error", std::string("unterminated ") + what);

@@ -1,0 +1,559 @@
+{
+  "date": "2026-11-13",
+  "decision": "REJECTED and reverted: valid random128 query regression of 2.6%-6.1%; valid zero load regression 0.8%-2.9%; query carries higher contest weight.",
+  "change": "SSE2 bounded block scan of unescaped JSON strings; no dependencies",
+  "reference": "https://arxiv.org/abs/1902.08318",
+  "correctness": {
+    "differential_cases": 176416,
+    "guard_page_tails": true,
+    "sanitizers": "ASAN+UBSAN helper pass; detect_leaks=0",
+    "scalar_fallback": "forced scalar helper passes identical corpus",
+    "commands": [
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/validated-run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5154681390049518
+      },
+      {
+        "name": "stage4_tests",
+        "command": [
+          "python3",
+          "tests/stage4_tests.py",
+          "--binary",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/minivectordb-docker",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/validated-stage4_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.11470753399771638
+      },
+      {
+        "name": "stage5_tests",
+        "command": [
+          "python3",
+          "tests/stage5_tests.py",
+          "--binary",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/minivectordb-docker",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/validated-stage5_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.2646275929946569
+      },
+      {
+        "name": "compact_v4_tests",
+        "command": [
+          "python3",
+          "tests/compact_v4_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/validated-compact_v4_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.21453847900556866
+      },
+      {
+        "name": "topk_v3_tests",
+        "command": [
+          "python3",
+          "tests/topk_v3_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/validated-topk_v3_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0641188890003832
+      },
+      {
+        "name": "ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/minivectordb-docker",
+          "--work-dir",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/validated-ann_filter_adversarial_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6156761439997354
+      },
+      {
+        "name": "json-candidate-asan-build",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O1",
+          "-g",
+          "-fsanitize=address,undefined",
+          "-fno-omit-frame-pointer",
+          "-Isrc",
+          "-c",
+          "src/json.cpp",
+          "-o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/candidate-json-asan.o"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.2195604579974315
+      },
+      {
+        "name": "json-baseline-asan-build",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O1",
+          "-g",
+          "-fsanitize=address,undefined",
+          "-fno-omit-frame-pointer",
+          "-Isrc",
+          "-Dmvdb=mvdb_reference",
+          "-c",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/baseline/src/json.cpp",
+          "-o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/reference-json-asan.o"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.219157075996918
+      },
+      {
+        "name": "json-asan-link",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O1",
+          "-g",
+          "-fsanitize=address,undefined",
+          "-fno-omit-frame-pointer",
+          "-Isrc",
+          "tests/json_scan_differential.cpp",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/candidate-json-asan.o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/reference-json-asan.o",
+          "-o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/json-differential-asan"
+        ],
+        "exit_code": 0,
+        "duration_s": 1.3176568100025179
+      },
+      {
+        "name": "json-asan",
+        "command": [
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/json-differential-asan"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.8161867590024485
+      },
+      {
+        "name": "json-scalar-build",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-Isrc",
+          "-DMVDB_JSON_TEST_NO_SIMD",
+          "-c",
+          "src/json.cpp",
+          "-o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/candidate-json-scalar.o"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5152433160037617
+      },
+      {
+        "name": "json-scalar-link",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-Isrc",
+          "tests/json_scan_differential.cpp",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/candidate-json-scalar.o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/reference-json.o",
+          "-o",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/json-differential-scalar"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6655260879997513
+      },
+      {
+        "name": "json-scalar",
+        "command": [
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/json-differential-scalar"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.11407706900354242
+      }
+    ],
+    "docker": [
+      {
+        "name": "docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261113-r9",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 15.549721626994142
+      },
+      {
+        "name": "public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261113-r9",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.376364384996123
+      },
+      {
+        "name": "image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261113-r9"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.031962982000550255
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r9-extract-20261113",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261113-r9"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06406782600242877
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r9-extract-20261113:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/minivectordb-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.031970903000910766
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r9-extract-20261113"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06400608400144847
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0038044140019337647
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0036653659990406595
+      }
+    ],
+    "public_passed": true
+  },
+  "query": [
+    {
+      "name": "final-random128",
+      "valid": true,
+      "drift": 0.032655393392598334,
+      "gain_A1": -0.026312079067077,
+      "gain_A2": -0.06095808262836311,
+      "cold_A1": 0.02282530500087887,
+      "cold_B": 0.022892984001373406,
+      "cold_A2": 0.022707101998094004,
+      "load_s": {
+        "A1": 0.20864310600154568,
+        "B": 0.20345119400008116,
+        "A2": 0.23000031200353988
+      }
+    },
+    {
+      "name": "final-random256",
+      "valid": false,
+      "drift": 0.11244890789620618,
+      "gain_A1": -0.05420343711590081,
+      "gain_A2": 0.052357883914377235,
+      "cold_A1": 0.025854558996798005,
+      "cold_B": 0.025833776999206748,
+      "cold_A2": 0.027202254001167603,
+      "load_s": {
+        "A1": 0.2908983930028626,
+        "B": 0.27884422300121514,
+        "A2": 0.2914652629988268
+      }
+    },
+    {
+      "name": "final-zeros128",
+      "valid": true,
+      "drift": 0.007966861468601405,
+      "gain_A1": 0.004425848434711499,
+      "gain_A2": 0.01229475925950263,
+      "cold_A1": 0.022088825004175305,
+      "cold_B": 0.022249235000344925,
+      "cold_A2": 0.022489708004286513,
+      "load_s": {
+        "A1": 0.10700634900422301,
+        "B": 0.1088866380014224,
+        "A2": 0.10660568900493672
+      }
+    }
+  ],
+  "load": [
+    {
+      "name": "random128",
+      "rows": 50000,
+      "dim": 128,
+      "batch_size": 100,
+      "pinned_cpu": 15,
+      "load_digest": "82efcc1a028a2213238296a1346f9163fc3503e9d88a5e38a3c320ef67774e12",
+      "runs": {
+        "A1": {
+          "load_s": 0.9909871229974669,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf"
+        },
+        "B": {
+          "load_s": 0.9480074849998346,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "4aa632d3258a37390bbbe0c8058688f8d5c36d19598eaa6cf6a0fce638b79753"
+        },
+        "A2": {
+          "load_s": 0.9909762449970003,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf"
+        }
+      },
+      "valid": true,
+      "drift": 1.0976934224650356e-05,
+      "gain_A1": 0.04337053126142609,
+      "gain_A2": 0.043360030287401874,
+      "scope": "native local durable batch-load timing; not official score or cgroup resource measurement"
+    },
+    {
+      "name": "random256",
+      "rows": 50000,
+      "dim": 256,
+      "batch_size": 100,
+      "pinned_cpu": 15,
+      "load_digest": "afaf1fee5bfc9db713252ab99638287ea03995dd04afe240fac5cf4bc1267a78",
+      "runs": {
+        "A1": {
+          "load_s": 1.58952984699863,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf"
+        },
+        "B": {
+          "load_s": 1.4360747919999994,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "4aa632d3258a37390bbbe0c8058688f8d5c36d19598eaa6cf6a0fce638b79753"
+        },
+        "A2": {
+          "load_s": 1.5225749039964285,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf"
+        }
+      },
+      "valid": true,
+      "drift": 0.042122482398570096,
+      "gain_A1": 0.096541159820551,
+      "gain_A2": 0.056811728453808774,
+      "scope": "native local durable batch-load timing; not official score or cgroup resource measurement"
+    },
+    {
+      "name": "zeros128",
+      "rows": 50000,
+      "dim": 128,
+      "batch_size": 100,
+      "pinned_cpu": 15,
+      "load_digest": "bff894da021adcc41d810161f62c3be224514871f7251ddba6951a3cf42d0668",
+      "runs": {
+        "A1": {
+          "load_s": 0.5471595199996955,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf"
+        },
+        "B": {
+          "load_s": 0.5517783629984478,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "4aa632d3258a37390bbbe0c8058688f8d5c36d19598eaa6cf6a0fce638b79753"
+        },
+        "A2": {
+          "load_s": 0.5360568030009745,
+          "restart_ids_checked": 50000,
+          "restart_vectors_checked": 5,
+          "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf"
+        }
+      },
+      "valid": true,
+      "drift": 0.020291554095096778,
+      "gain_A1": -0.008441492526265248,
+      "gain_A2": -0.029328160578245388,
+      "scope": "native local durable batch-load timing; not official score or cgroup resource measurement"
+    }
+  ],
+  "candidate_sha256": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+  "limitations": "Local timing, no official score or cgroup resource claim. Invalid drift comparisons retained without inferred benefit.",
+  "restored": {
+    "source_matches_baseline": true,
+    "binary_matches_baseline": true,
+    "binary_sha256": "29da6acdc27c3342b26903da79ae7a506b20959c95e3f548e8b4bf2580010baf",
+    "image_id": "sha256:b7528ea0c600a1a4dc84951e809cff7025f406178030a1ab9fceca4772aca776",
+    "public_passed": true,
+    "commands": [
+      {
+        "name": "restored-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261113-r9-restored",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.26475347399536986
+      },
+      {
+        "name": "restored-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261113-r9-restored",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/restored-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.276540457998635
+      },
+      {
+        "name": "restored-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261113-r9-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06431705399882048
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r9-extract-20261113",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261113-r9-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06407252499775495
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r9-extract-20261113:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261113-r9/minivectordb-docker-restored"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.031948520001606084
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r9-extract-20261113"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06415329499577638
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003927561003365554
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.00382530899514677
+      }
+    ],
+    "build_note": "copy2 restored an old source timestamp, so the first make performed no build. Touched restored json.cpp, rebuilt, and proved binary equality before final Docker verification."
+  },
+  "baseline_archived_at": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r8-before-json-r9",
+  "rejected_artifacts_archived_at": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/json-simd-r9"
+}

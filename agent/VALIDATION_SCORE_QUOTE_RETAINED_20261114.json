@@ -1,0 +1,310 @@
+{
+  "round": 43,
+  "decision": "Retained as new local score-oriented baseline, based on positive aggregate comparisons despite a slower queryseed. Not an official score claim.",
+  "change": "Port cachedSQLquote scanner from rejectedR12 onto validatedR17; onlysrc/sql.cpp productionchange.",
+  "reason": "Both1000-query public-shape and independent10000-query diagnostic favor aggregatepublishedformula surrogate; per-case regression veto removed byusersteering.",
+  "validation": {
+    "passed": true,
+    "lexer_transcripts_identical": true,
+    "lexer_cases_each": 58558,
+    "asan_ubsan": true,
+    "leak_detection": false,
+    "candidate_native_sha256": "b4d13f6876f58568b8e4825f978de6a6dcdf82cf912a762ca07628a0f6bb1002",
+    "build_note": "Initial make after copy2 was a no-op due preserved old mtime; touched sql.cpp and rebuilt before any candidate execution."
+  },
+  "docker": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r43-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 11.941901266996865
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r43-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r43/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.326345663997927
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r43-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.031921440007863566
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r43-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r43-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06394684300175868
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r43-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r43/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03184180200332776
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r43-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.063998679004726
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.003812681999988854
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007688272002269514
+    }
+  ],
+  "source_proof": {
+    "changed_sources": {
+      "src/sql.cpp": {
+        "baseline": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+        "candidate": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6"
+      }
+    },
+    "all_other_source_hashes_match_R17": true,
+    "source_hashes": {
+      "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+      "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+      "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "b4d13f6876f58568b8e4825f978de6a6dcdf82cf912a762ca07628a0f6bb1002",
+    "docker_executable_sha256": "cbeadd29ea8f5fb01d58f93e02dd0c420d68494e253d3757c0f916d94655e255",
+    "source_review": "Cached next-quote is recomputed only after consumed; backslash memchr length is bounded byquote/inputend; quote/error/token borrowing semantics independently differentialchecked. No storage,transaction,vectorarithmetic orbudgetchange.",
+    "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2"
+  },
+  "public_shape_results": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.2478751759917941,
+          "query_s": 0.2832558774971403
+        },
+        "B": {
+          "write_s": 0.2400083965039812,
+          "query_s": 0.27294979200087255
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.031736858910281995,
+        "query_s": -0.03638436592148675
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.2269233799961512,
+          "query_s": 0.31317846149613615
+        },
+        "B": {
+          "write_s": 0.21809736000432167,
+          "query_s": 0.3260496225047973
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.03889427344145513,
+        "query_s": 0.04109848725602716
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.22839753500011284,
+          "query_s": 0.305157392496767
+        },
+        "B": {
+          "write_s": 0.2214187689969549,
+          "query_s": 0.28314079649862833
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.030555347294595303,
+        "query_s": -0.07214832915565661
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "long_confirmation_results": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.2423341435060138,
+          "query_s": 2.7429777090073912
+        },
+        "B": {
+          "write_s": 0.23216362400125945,
+          "query_s": 2.700305053993361
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.04196899106997665,
+        "query_s": -0.015557054974928097
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.22166468150680885,
+          "query_s": 2.8498110260043177
+        },
+        "B": {
+          "write_s": 0.2092564280028455,
+          "query_s": 2.903307804997894
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.05597758478985393,
+        "query_s": 0.018772044358528417
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.2178260475047864,
+          "query_s": 2.706245443005173
+        },
+        "B": {
+          "write_s": 0.20438653950259322,
+          "query_s": 2.674474472500151
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.06169835130437218,
+        "query_s": -0.011739870301542776
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "aggregate_files": [
+    ".validation/score-reassessment-20261114/r43-aggregate-analysis.json",
+    ".validation/score-reassessment-20261114/r43-confirm-aggregate-analysis.json"
+  ],
+  "local_proxy_differences": {
+    "public_shape_median_E_delta": 0.004563203805423077,
+    "long_confirmation_median_E_delta": 0.004746451365704396
+  },
+  "selection_basis": "Expected aggregate benefit under userprovidedpublicformula. Not a claim ofeveryseedimprovement or statisticalcertainty; paired+/-2SE includeszero ineachstudy.",
+  "known_limits": [
+    "ReferenceT/B/M calibratedfromretainedR17, officialfixedbaselineunavailable.",
+    "Own-cgroup snapshots include pagecache/setup but endbeforeshutdown; write/query sharecontainer.",
+    "Cold-cache processnotcontrolled; noI/Ooptimizationclaim.",
+    "Uniformlocalgeneratorand128MiBcap arediagnostic, notassertedofficialbenchmarkconfiguration.",
+    "Longconfirmationuses10000uniquequeries andscalesTby10onlyforsurrogate.",
+    "OnlychangedlexerASAN/UBSAN wasrerun; notnewfullprogramsanitizer orleakvalidation.",
+    "Public20pass isnotformal29pass; noonlineevaluation."
+  ],
+  "retained_previous_snapshot": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r17-before-heap-r18",
+  "new_test": "tests/sql_quote_differential.cpp",
+  "next": "R33 reassessment completed: aggregate worse onnew publicshapecontainer benchmark; continueothercandidatesagainstretainedR43.",
+  "goal": "active",
+  "online_submission": false,
+  "final_validation": {
+    "command": [
+      "python3",
+      "protocol_check/run.py",
+      "--image",
+      "sha256:47d7d664201ad8fe248230461130fc51de506a67eb4cc4e98ef9b11b4801d044",
+      "--output",
+      ".validation/optimization-20261114-r43/final-public-docker"
+    ],
+    "exit_code": 0,
+    "public_cases": 20,
+    "frozen_and_whitespace": [
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0
+      }
+    ]
+  }
+}

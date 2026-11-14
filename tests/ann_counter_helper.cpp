@@ -35,6 +35,8 @@ extern uint64_t mvdb_stage2_ann_eq_bucket_rows;
 extern uint64_t mvdb_stage2_ann_quality_ppm;
 extern uint64_t mvdb_stage2_ann_skipped_clusters;
 extern uint64_t mvdb_stage2_ann_proactive_truncations;
+extern uint64_t mvdb_stage2_ann_preflight_fallbacks;
+extern uint64_t mvdb_stage2_ann_mandatory_probes_last;
 extern uint64_t mvdb_stage2_ann_complete_underfulls;
 extern uint64_t mvdb_stage2_ann_incomplete_underfulls;
 extern uint64_t mvdb_stage2_ann_flat_builds;
@@ -190,6 +192,8 @@ void print_state(const mvdb::Database &db) {
               << " skipped=" << mvdb_stage2_ann_skipped_clusters
               << " proactive_truncations="
               << mvdb_stage2_ann_proactive_truncations
+              << " preflight_fallbacks=" << mvdb_stage2_ann_preflight_fallbacks
+              << " mandatory_probes_last=" << mvdb_stage2_ann_mandatory_probes_last
               << " complete_underfulls="
               << mvdb_stage2_ann_complete_underfulls
               << " incomplete_underfulls="

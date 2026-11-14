@@ -1,0 +1,649 @@
+{
+  "round": "R17 conditional outlined ANN preflight",
+  "completed_local_date": "2026-11-14",
+  "status": "RETAINED; continuous optimization remains active",
+  "change": "After centroid ordering determines that hard caps are active, an outlined query-local scan stops after17 clusters with certified zero triangle lower bound. Such clusters cannot be pruned by the existing cutoff; >16 mandatory probes force the same eventual exact fallback. Uncapped sweeps skip the preflight in production.",
+  "changed_files": [
+    "src/db.cpp",
+    "tests/ann_counter_helper.cpp",
+    "tests/ann_preflight_tests.py"
+  ],
+  "baseline_binary_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+  "current_binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "source_hashes": {
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+  },
+  "test_hashes": {
+    "tests/ann_counter_helper.cpp": "60ca7d7d5eabc77429d8b832edc730a3157c965068668f9cf5e2ed69c516ad87",
+    "tests/ann_preflight_tests.py": "f0fe0619ecc39916c0e9a55810115ea9517aea14c26f55b5177bbcfe92c925ed"
+  },
+  "plan": {
+    "hypothesis": "Outline the mandatory-probe scan and invoke only when hard caps are active; do not add a live count to centroid distance calculations. Stop counting after17 certified mandatory clusters. This is a structural revision of rejected R16, not an unchanged timing retry.",
+    "baseline_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+    "proof": "A center_lower<=radius yields triangle lower0 and cannot be skipped by a strict lower>nonnegative cutoff. >16 such clusters cannot complete under maximum16 probes. Weak boundaries disable caps and must never preflight-fallback.",
+    "first_gate": "Ordinary mixed exact256 A/B/A30000queries on10000rows, CPU15. Must pass5% drift and have no>5% regression against both baselines before target timing.",
+    "remaining_gates": "Broad128 target must improve vs both baselines; tight8/128/256 and mixed exact128/ANN128 controls must show no>5% regression vs both. Prefer predeclared balanced paired blocks for short tight controls if initial A/B/A is invalid; preserve all results. Full normal/noSIMD/ASAN and Docker20 before retention.",
+    "invariants": [
+      "No new persistent metadata or allocations; synchronous borrowed order/radii remain valid.",
+      "No changes to centroids, radius bounds, budget values, weak-boundary heuristic, exact keys or output semantics.",
+      "Test-only diagnostic count also evaluates the uncapped lane for regression proof, saturated at17; production skips this work."
+    ],
+    "tests": "Reuse archived R16 independent21-query-pair oracle and mutation/transaction/rollback/restart test without weakening assertions.",
+    "limitation": "R16 ordinary256 regression cause remains unproven; no code alignment tuning or claim that outlining necessarily fixes it."
+  },
+  "source_review": {
+    "source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "review_file_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "test_file_sha256": "f0fe0619ecc39916c0e9a55810115ea9517aea14c26f55b5177bbcfe92c925ed",
+    "proof": "A center_lower<=radius yields triangle lower0 and cannot be skipped by a strict lower>nonnegative cutoff. >16 such clusters cannot complete under maximum16 probes. Weak boundaries disable caps and must never preflight-fallback.",
+    "review": [
+      "The outlined lambda borrows sorted query-local cluster bounds and current immutable radii synchronously. No allocation, mutation or persistent data.",
+      "Native build invokes the helper only when weak_probe_boundary is false and stops after max_probes+1 mandatory clusters.",
+      "The old centroid norm loop is untouched; no extra counter lives across its distance calls.",
+      "Diagnostic-only build also counts the uncapped lane and saturates at17; the guard still prevents false early fallback there.",
+      "Result fallback always runs the existing exact compact scanner; no change to exact keys or candidate eligibility."
+    ],
+    "limits": [
+      "Implementer review, not independent external review.",
+      "R16 exact256 regression cause was not isolated; outlining is a separately measured structural candidate, not a proven fix for code-layout effects."
+    ],
+    "comment_only_binary_binding": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/comment-only-binding.json",
+    "counter_helper_sha256": "145b83d8777e8fb292663068c1fd14ffaa636041bab1efedc1aeea156b206fb2",
+    "counter_build_record": ".validation/optimization-20261114-r17/focused-commands.json",
+    "counter_build_note": "Counter helper built before a comment-only wording correction; no executable/token changes and line count unchanged."
+  },
+  "comment_only_binding": {
+    "before_source_sha256": "ab7bbf2dabda95a05b528f13d9fb4bba5384d4c2a8b6fc1260b55a1f298b5f2f",
+    "final_source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "binary_sha256_unchanged": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "comment": "Clarify lower bound cannot exceed cutoff; no executable change.",
+    "build_exit_code": 0
+  },
+  "routing": {
+    "queries": [
+      {
+        "query": 0,
+        "baseline_candidates": 1672,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 1,
+        "baseline_candidates": 7767,
+        "candidate_candidates": 7767,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 2,
+        "baseline_candidates": 8180,
+        "candidate_candidates": 8180,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 3,
+        "baseline_candidates": 2170,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 4,
+        "baseline_candidates": 7694,
+        "candidate_candidates": 7694,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 5,
+        "baseline_candidates": 1961,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 6,
+        "baseline_candidates": 7946,
+        "candidate_candidates": 7946,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 7,
+        "baseline_candidates": 8248,
+        "candidate_candidates": 8248,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 8,
+        "baseline_candidates": 1978,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 9,
+        "baseline_candidates": 2015,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 10,
+        "baseline_candidates": 2198,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 11,
+        "baseline_candidates": 2206,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 12,
+        "baseline_candidates": 7673,
+        "candidate_candidates": 7673,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 13,
+        "baseline_candidates": 7892,
+        "candidate_candidates": 7892,
+        "preflight": 0,
+        "successes": 1
+      },
+      {
+        "query": 14,
+        "baseline_candidates": 1697,
+        "candidate_candidates": 0,
+        "preflight": 1,
+        "successes": 0
+      },
+      {
+        "query": 15,
+        "baseline_candidates": 8213,
+        "candidate_candidates": 8213,
+        "preflight": 0,
+        "successes": 1
+      }
+    ],
+    "saved_ann_candidates": 15897,
+    "preflight_count": 8,
+    "successful_uncapped_count": 8,
+    "all_ann_results_bitwise_equal": true
+  },
+  "timing": {
+    "status": "All timing gates and full validation complete; retain",
+    "target": {
+      "name": "broad128",
+      "valid": true,
+      "drift": 0.004671108672862817,
+      "gain_A1": 0.12909339357118021,
+      "gain_A2": 0.12500620245476546,
+      "cold_s": {
+        "A1": 0.03162691200122936,
+        "B": 0.03199791799852392,
+        "A2": 0.031489964996580966
+      }
+    },
+    "first_exact256_control": {
+      "name": "preflight-random256",
+      "valid": true,
+      "drift": 0.037726909387003064,
+      "gain_A1": 0.0012628534753793552,
+      "gain_A2": 0.037572276973538266,
+      "cold_A1": 0.026050346001284197,
+      "cold_B": 0.02585906499734847,
+      "cold_A2": 0.02606630299851531,
+      "load_s": {
+        "A1": 0.33716374399955384,
+        "B": 0.28478480099875014,
+        "A2": 0.31028141499700723
+      }
+    },
+    "tight_cluster_controls": [
+      {
+        "name": "tight8",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": -0.008718474497238862,
+        "standard_error": 0.002672339709485286,
+        "mean_plus_two_se": -0.003373795078268289,
+        "median_edge_relative_drift": 0.011582167306079298,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-tight8/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+        "candidate_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-control-plan.json"
+      },
+      {
+        "name": "tight128",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": -0.03871878167598317,
+        "standard_error": 0.0033765142120511177,
+        "mean_plus_two_se": -0.03196575325188094,
+        "median_edge_relative_drift": 0.015330272121481909,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-tight128/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+        "candidate_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-control-plan.json"
+      },
+      {
+        "name": "tight256",
+        "passed_control_gate": true,
+        "paired_relative_regression_mean": 0.0001921033867785514,
+        "standard_error": 0.009525053562479825,
+        "mean_plus_two_se": 0.019242210511738203,
+        "median_edge_relative_drift": 0.01919543089357404,
+        "rounds": 16,
+        "queries_per_version": 480000,
+        "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-tight256/blocks.json",
+        "all_outputs_match_independent_bit_oracle": true,
+        "all_output_hashes_equal": true,
+        "baseline_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+        "candidate_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+        "source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+        "cpu": 15,
+        "plan_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-control-plan.json"
+      }
+    ],
+    "ordinary_exact128_control": {
+      "name": "preflight-random128",
+      "valid": true,
+      "drift": 0.016156544635079283,
+      "gain_A1": 0.01691072413534922,
+      "gain_A2": 0.032541510405076024,
+      "cold_A1": 0.020546577994537074,
+      "cold_B": 0.020849785003520083,
+      "cold_A2": 0.021111853995535057,
+      "load_s": {
+        "A1": 0.1984711539989803,
+        "B": 0.19544051899720216,
+        "A2": 0.19355402899964247
+      }
+    },
+    "invalid_uniform_global_aba": {
+      "name": "preflight-ann128",
+      "valid": false,
+      "drift": 0.1302351014408467,
+      "gain_A1": 0.0068035073308303495,
+      "gain_A2": 0.12124787895631395,
+      "cold_A1": 0.02043532000243431,
+      "cold_B": 0.020450666001124773,
+      "cold_A2": 0.021250848993076943,
+      "load_s": {
+        "A1": 0.1920466640003724,
+        "B": 0.19144616599805886,
+        "A2": 0.19063158099743305
+      }
+    },
+    "paired_uniform_control": {
+      "passed_control_gate": true,
+      "paired_relative_regression_mean": 0.00026470181227785343,
+      "standard_error": 0.0028004494382908663,
+      "mean_plus_two_se": 0.005865600688859586,
+      "median_edge_relative_drift": 0.011128098948546935,
+      "queries_per_version": 160000,
+      "all_outputs_match_baseline_bits": true,
+      "independent_truths": {
+        "checked": 6,
+        "ok": true,
+        "checks": [
+          {
+            "query": 0,
+            "filtered": true,
+            "expected_ids": [
+              2492,
+              4566,
+              9748,
+              7692,
+              9808,
+              4776,
+              980,
+              2560,
+              8950,
+              4020
+            ],
+            "actual_ids": [
+              2492,
+              4566,
+              9748,
+              7692,
+              9808,
+              4776,
+              980,
+              2560,
+              8950,
+              4020
+            ],
+            "ok": true
+          },
+          {
+            "query": 1,
+            "filtered": false,
+            "expected_ids": [
+              3394,
+              1575,
+              891,
+              7246,
+              3145,
+              411,
+              8079,
+              1688,
+              9281,
+              6584
+            ],
+            "actual_ids": [
+              3394,
+              1575,
+              891,
+              7246,
+              3145,
+              411,
+              8079,
+              1688,
+              9281,
+              6584
+            ],
+            "ok": true
+          },
+          {
+            "query": 7500,
+            "filtered": true,
+            "expected_ids": [
+              1724,
+              1798,
+              3420,
+              7868,
+              9576,
+              5634,
+              9568,
+              2240,
+              110,
+              9488
+            ],
+            "actual_ids": [
+              1724,
+              1798,
+              3420,
+              7868,
+              9576,
+              5634,
+              9568,
+              2240,
+              110,
+              9488
+            ],
+            "ok": true
+          },
+          {
+            "query": 15000,
+            "filtered": true,
+            "expected_ids": [
+              6812,
+              2552,
+              8934,
+              1742,
+              6792,
+              8488,
+              5696,
+              1144,
+              4688,
+              8368
+            ],
+            "actual_ids": [
+              6812,
+              2552,
+              8934,
+              1742,
+              6792,
+              8488,
+              5696,
+              1144,
+              4688,
+              8368
+            ],
+            "ok": true
+          },
+          {
+            "query": 22500,
+            "filtered": true,
+            "expected_ids": [
+              8078,
+              5514,
+              7676,
+              1980,
+              5104,
+              5656,
+              4056,
+              2516,
+              8368,
+              568
+            ],
+            "actual_ids": [
+              8078,
+              5514,
+              7676,
+              1980,
+              5104,
+              5656,
+              4056,
+              2516,
+              8368,
+              568
+            ],
+            "ok": true
+          },
+          {
+            "query": 29999,
+            "filtered": false,
+            "expected_ids": [
+              7246,
+              6388,
+              8089,
+              6237,
+              517,
+              5501,
+              757,
+              9095,
+              3145,
+              2058
+            ],
+            "actual_ids": [
+              7246,
+              6388,
+              8089,
+              6237,
+              517,
+              5501,
+              757,
+              9095,
+              3145,
+              2058
+            ],
+            "ok": true
+          }
+        ]
+      },
+      "baseline_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+      "candidate_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+      "source_sha256": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+      "cpu": 15,
+      "blocks_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/paired-uniform128/blocks.json"
+    },
+    "limits": [
+      "Local native CPU15 timing only, not official cgroup score.",
+      "UniformANN initial A/B/A has13.02% drift and is unusable; preserved, not used for gain claims.",
+      "Paired statistics use predeclared blocks and all outcomes. They are local stability diagnostics, not proof of independent samples or general confidence intervals.",
+      "Only comment wording changed between early gates and later controls; native binary was rebuilt and proved byte-identical."
+    ]
+  },
+  "validation": {
+    "normal_focused_commands": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/focused-commands.json",
+    "full_commands": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/preflight-validation-commands.json",
+    "full_command_count": 27,
+    "all_commands_exit_zero": true,
+    "suite_summaries": [
+      {
+        "suite": "preflight-ann-tests",
+        "passed": true,
+        "test_groups": 28,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-asan-compact_v4_tests",
+        "passed": true,
+        "test_groups": 5,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-asan-range_postings_tests",
+        "passed": true,
+        "test_groups": 1,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-asan-routing",
+        "passed": true,
+        "test_groups": 0,
+        "independent_exact_bit_query_pairs": 21
+      },
+      {
+        "suite": "preflight-asan-run_tests",
+        "passed": true,
+        "test_groups": 18,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-docker-range",
+        "passed": true,
+        "test_groups": 1,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-legacy-postings",
+        "passed": true,
+        "test_groups": 4,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-native-compact_v4_tests",
+        "passed": true,
+        "test_groups": 6,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-native-exact_threshold_tests",
+        "passed": true,
+        "test_groups": 7,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-native-stage4_tests",
+        "passed": true,
+        "test_groups": 2,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-native-stage5_tests",
+        "passed": true,
+        "test_groups": 3,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-native-topk_v3_tests",
+        "passed": true,
+        "test_groups": 2,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-native-utf8_order_tests",
+        "passed": true,
+        "test_groups": 1,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-nosimd-range",
+        "passed": true,
+        "test_groups": 1,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-nosimd-routing",
+        "passed": true,
+        "test_groups": 0,
+        "independent_exact_bit_query_pairs": 21
+      },
+      {
+        "suite": "preflight-range-counter-corrected",
+        "passed": true,
+        "test_groups": 1,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "preflight-routing-tests",
+        "passed": true,
+        "test_groups": 0,
+        "independent_exact_bit_query_pairs": 21
+      },
+      {
+        "suite": "range_postings_tests",
+        "passed": true,
+        "test_groups": 1,
+        "independent_exact_bit_query_pairs": null
+      },
+      {
+        "suite": "run_tests",
+        "passed": true,
+        "test_groups": 19,
+        "independent_exact_bit_query_pairs": null
+      }
+    ],
+    "native_and_asan_numerical_checks": "583 exact checks plus89 next-down checks each; noSIMD disabled guard passes.",
+    "preflight_tests": "Native, noSIMD and ASAN each21 independently computed exact-bit query pairs, including mutation/transaction/rollback/restart; enabled builds8preflights and8uncapped successes.",
+    "docker_public_cases": 20,
+    "docker_passed": true,
+    "docker_image_id": "sha256:9fff5de10d6535de47f3b209adf43880618aaba71f5ef6628c156e9a77ab1316",
+    "docker_binary_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "docker_commands": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17/preflight-docker-commands.json",
+    "frozen_inputs_unchanged": true,
+    "diff_check_passed": true
+  },
+  "baseline_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r14-before-outlined-preflight-r17",
+  "raw_evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r17",
+  "validation_limits": [
+    "All measurements local/native CPU15; no exclusive-host or official cgroup score claim. No online submission/evaluation.",
+    "Ordinary uniformANN initial A/B/A was invalid13.02% drift. It remains recorded;16predeclared paired rounds passed the control gate instead. No gain is inferred from that invalid A/B/A.",
+    "Paired diagnostics retain every block and use mean regression+2SE and median edge drift gates. They are not independence-proven confidence intervals or general performance guarantees.",
+    "ASAN/UBSAN controlled environment sets detect_leaks=0 because of ptrace constraints; leak detection was not run.",
+    "No independent external review; source proof, assembly, independent query oracles and full regression suites are the evidence.",
+    "R16 inline regression cause remains unproven. This version materially changes work placement, but no claim is made that register liveness or code layout alone explains the different timings."
+  ],
+  "next": "Preserve R17 as the new baseline. Investigate remaining cost in successful broad-cluster sweeps or oversized-data scans using route evidence and profiling before another implementation; do not change exactness, memory budgets or formal-submission policy."
+}

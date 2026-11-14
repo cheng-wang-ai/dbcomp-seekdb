@@ -1,0 +1,369 @@
+{
+  "round": 45,
+  "change": "Hoist cached dot-decimal initialization guard to once per vector",
+  "decision": "Rejected on aggregate expected score; restored R43. No individual-case regression veto used.",
+  "baseline_snapshot": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r43-before-locale-r45",
+  "archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/locale-hoist-r45",
+  "native_validation": {
+    "passed": true,
+    "differential": "acceptance, diagnostic, all f32 bits, partial error output",
+    "asan_ubsan": "parser/helper only",
+    "leak_detection": false,
+    "changed_sources": [
+      "src/util.cpp"
+    ],
+    "source_hashes": {
+      "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+      "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+      "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "3641dcec88ff19f775f2353e0753344b1f1ed64a46172ead8c0d5c7feff2d57f",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "candidate_native_sha256": "f33a2c73f5d7921e8587705b070652d9c92664d28005d43b3348e6a2663d31c2"
+  },
+  "docker_validation": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r45-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 15.09805839600449
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r45-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r45/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.376039909009705
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r45-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0319399349973537
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r45-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r45-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06405786699906457
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r45-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r45/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.032158135989448056
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r45-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06397737900260836
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0036553299869410694
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007762038992950693
+    }
+  ],
+  "performance": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.23673052399681183,
+          "query_s": 0.2932620514984592
+        },
+        "B": {
+          "write_s": 0.2403322499958449,
+          "query_s": 0.29082582850242034
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.01521445539942956,
+        "query_s": -0.008307324400107952
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.21005761450214777,
+          "query_s": 0.296711184499145
+        },
+        "B": {
+          "write_s": 0.21332049850025214,
+          "query_s": 0.30553756750305183
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.015533281218286898,
+        "query_s": 0.02974738892571893
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.2122553684966988,
+          "query_s": 0.2757072495005559
+        },
+        "B": {
+          "write_s": 0.2139581215014914,
+          "query_s": 0.2890239879998262
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.008022190519148653,
+        "query_s": 0.04830028417240961
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "aggregate": {
+    "scope": "Published-formula local surrogate; R43 reference, not official baseline or score",
+    "reference": {
+      "write": {
+        "T": 0.2133580340014305,
+        "B": 5980160.0,
+        "M": 8585216.0
+      },
+      "query": {
+        "T": 0.284986510509043,
+        "B": 5986304.0,
+        "M": 14141440.0
+      }
+    },
+    "whole_run_E_medians": {
+      "A": 0.49737690222032327,
+      "B": 0.49289367807956486
+    },
+    "median_difference": -0.004483224140758413,
+    "paired_deltas": [
+      {
+        "seed": 314159,
+        "round": 0,
+        "delta_local_E": -0.016900758311433783
+      },
+      {
+        "seed": 314159,
+        "round": 1,
+        "delta_local_E": -0.005455304298189523
+      },
+      {
+        "seed": 314159,
+        "round": 2,
+        "delta_local_E": 0.002988908449821248
+      },
+      {
+        "seed": 20260214,
+        "round": 0,
+        "delta_local_E": -0.003530300050445523
+      },
+      {
+        "seed": 20260214,
+        "round": 1,
+        "delta_local_E": 0.0029865899648885974
+      },
+      {
+        "seed": 20260214,
+        "round": 2,
+        "delta_local_E": 0.002702077842809736
+      },
+      {
+        "seed": 20261114,
+        "round": 0,
+        "delta_local_E": -0.01733751525590954
+      },
+      {
+        "seed": 20261114,
+        "round": 1,
+        "delta_local_E": -0.015005224907790105
+      },
+      {
+        "seed": 20261114,
+        "round": 2,
+        "delta_local_E": -0.0040815346820086695
+      }
+    ],
+    "paired_delta_mean": -0.005959229027584174,
+    "paired_delta_standard_error": 0.0028279531090323975,
+    "grid_positive_count": 0,
+    "grid_count": 256,
+    "limits": [
+      "Grid coverage is not a probability distribution or a confidence interval.",
+      "Reference calibration uses local R43 medians, not published official baseline values.",
+      "Local resource snapshots end before shutdown; write/query share a container.",
+      "No global cache reset. Initial R43 code reads present in some runs; no claimed I/O optimization.",
+      "Local uniform generator is not verified as the frozen official data generator.",
+      "All36 runs kept. No rerun or seed exclusion based on result."
+    ]
+  },
+  "restored_native_sha256": "b4d13f6876f58568b8e4825f978de6a6dcdf82cf912a762ca07628a0f6bb1002",
+  "restore_build_exit": 0,
+  "online_submission": false,
+  "goal": "active",
+  "restored_docker_validation": [
+    {
+      "name": "restored-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r45-restored",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 0.314804545007064
+    },
+    {
+      "name": "restored-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r45-restored",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r45/restored-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.376572961002239
+    },
+    {
+      "name": "restored-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r45-restored"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03192992399272043
+    },
+    {
+      "name": "restored-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r45-restored-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r45-restored"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0639623259921791
+    },
+    {
+      "name": "restored-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r45-restored-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r45/minivectordb-docker-restored"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03203177099931054
+    },
+    {
+      "name": "restored-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r45-restored-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0639614050014643
+    },
+    {
+      "name": "restored-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0038827740063425153
+    },
+    {
+      "name": "restored-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007775498990667984
+    }
+  ]
+}

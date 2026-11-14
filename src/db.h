@@ -527,12 +527,47 @@ private:
     // reads or otherwise mutate/evict the cache.  A cache miss is decoded into
     // a local row, passed to the callback, and not inserted.  Compact builders
     // therefore reuse hot entries without seeding a second full row cache.
+    struct SequentialWalReader {
+        static constexpr size_t kWindowBytes = 64U * 1024U;
+        static constexpr uint64_t kPageBytes = 4096U;
+        uint64_t buffer_offset = 0;
+        size_t buffer_size = 0;
+        uint64_t advised_until = 0;
+        uint64_t end_offset = 0;
+        bool evict_pages = false;
+        std::vector<char> buffer;
+
+        void init(uint64_t wal_end, bool evict) {
+            buffer_offset = 0;
+            buffer_size = 0;
+            advised_until = 0;
+            end_offset = wal_end;
+            evict_pages = evict;
+            if (buffer.empty()) buffer.resize(kWindowBytes);
+        }
+        void evict_up_to(int fd, uint64_t limit) noexcept;
+        void finish(int fd) noexcept;
+    };
+
+    void decode_row_payload_into(const Table &table, uint32_t expected_crc,
+                                 const char *payload_data, size_t payload_size,
+                                 Row &row) const;
+    void read_row_uncached_seq(const Table &table, uint64_t offset, Row &row,
+                               std::string &scratch_payload,
+                               SequentialWalReader &reader) const;
+    bool compact_covers_all_table_scalars(
+        const Table &table, uint32_t vector_column,
+        const std::vector<CompactScalarColumn> &scalars,
+        const std::vector<CompactScalarColumn> *extra = nullptr) const noexcept;
+
     template <typename Callback>
     void compact_read_row_borrowed(const Table &table, uint64_t offset,
                                    Callback &&callback,
                                    bool *seed_row_cache = nullptr,
                                    Row *scratch_row = nullptr,
-                                   std::string *scratch_payload = nullptr) const {
+                                   std::string *scratch_payload = nullptr,
+                                   SequentialWalReader *seq_reader =
+                                       nullptr) const {
         auto cached = row_cache_.find(offset);
         if (cached != row_cache_.end()) {
             if (cached->second.table_id == table.id) {
@@ -554,7 +589,12 @@ private:
         Row &row_ref = scratch_row != nullptr ? *scratch_row : local_row;
         std::string &payload_ref =
             scratch_payload != nullptr ? *scratch_payload : local_payload;
-        read_row_uncached_into(table, offset, row_ref, payload_ref);
+        if (seq_reader != nullptr) {
+            read_row_uncached_seq(table, offset, row_ref, payload_ref,
+                                  *seq_reader);
+        } else {
+            read_row_uncached_into(table, offset, row_ref, payload_ref);
+        }
         callback(row_ref);
         if (seed_row_cache != nullptr && *seed_row_cache) {
             try {
@@ -776,6 +816,9 @@ private:
                                     size_t row) const;
     bool compact_equality_invariants(const CompactCache &cache) const;
     const CompactEqualityIndex *compact_equality(uint32_t column) const;
+    const CompactEqualityIndex *compact_range_span(
+        const BoundPredicate &predicate, const std::vector<BoundPredicate> &bound,
+        size_t &first, size_t &count) const;
     bool build_equality_index(const CompactScalarColumn &scalar, size_t count,
                               CompactEqualityIndex &index, size_t max_bytes,
                               size_t &bytes) const;

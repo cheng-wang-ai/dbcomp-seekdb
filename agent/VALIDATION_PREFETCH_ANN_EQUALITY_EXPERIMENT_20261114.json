@@ -1,0 +1,807 @@
+{
+  "status": "R35 rejected: stable actualimage EQ8K10 regression exceeds predeclared2%protectiongate",
+  "primary_performance": [
+    {
+      "name": "eq8k10",
+      "mean_relative_regression": 0.040081229171178054,
+      "standard_error": 0.004552892034521628,
+      "mean_plus_two_se": 0.04918701324022131,
+      "median_edge_drift": 0.007976338960593014,
+      "rounds": 16,
+      "queries_per_version": 640000,
+      "passed": false,
+      "all_outputs_match_independent_bit_oracle": true,
+      "all_output_hashes_equal": true,
+      "cpu": 15,
+      "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+      "candidate_sha256": "eb1bda2ebb112966452fa161b3a4b59d8a5bfdb21879dc8fd93a9414a40b258e",
+      "blocks": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35/image-performance/eq8k10/blocks.json",
+      "setup_costs": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35/image-performance/eq8k10/setup.json"
+    }
+  ],
+  "route_checks": [
+    {
+      "name": "eq8k10",
+      "passed": true,
+      "routes": [
+        {
+          "label": "A",
+          "helper_sha256": "145b83d8777e8fb292663068c1fd14ffaa636041bab1efedc1aeea156b206fb2",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        },
+        {
+          "label": "B",
+          "helper_sha256": "6c7724c4b938d2d778d4340296fcddd9b2f71f5954d98ab6dca778e43e8ebed0",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        }
+      ]
+    },
+    {
+      "name": "eq128k65",
+      "passed": true,
+      "routes": [
+        {
+          "label": "A",
+          "helper_sha256": "145b83d8777e8fb292663068c1fd14ffaa636041bab1efedc1aeea156b206fb2",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        },
+        {
+          "label": "B",
+          "helper_sha256": "6c7724c4b938d2d778d4340296fcddd9b2f71f5954d98ab6dca778e43e8ebed0",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        }
+      ]
+    },
+    {
+      "name": "eq256k65",
+      "passed": true,
+      "routes": [
+        {
+          "label": "A",
+          "helper_sha256": "145b83d8777e8fb292663068c1fd14ffaa636041bab1efedc1aeea156b206fb2",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        },
+        {
+          "label": "B",
+          "helper_sha256": "6c7724c4b938d2d778d4340296fcddd9b2f71f5954d98ab6dca778e43e8ebed0",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        }
+      ]
+    },
+    {
+      "name": "eq128k129",
+      "passed": true,
+      "routes": [
+        {
+          "label": "A",
+          "helper_sha256": "145b83d8777e8fb292663068c1fd14ffaa636041bab1efedc1aeea156b206fb2",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        },
+        {
+          "label": "B",
+          "helper_sha256": "6c7724c4b938d2d778d4340296fcddd9b2f71f5954d98ab6dca778e43e8ebed0",
+          "routes_checked": 32,
+          "posting_candidates": 5000,
+          "full_scan_rows": 0,
+          "independent_output_bits": true
+        }
+      ]
+    }
+  ],
+  "candidate_native_sha256": "afcc22426dd4f4252399af1b65ada78379193e03afbd2b8777e45f5e2c4c9c82",
+  "candidate_static_sha256": "eb1bda2ebb112966452fa161b3a4b59d8a5bfdb21879dc8fd93a9414a40b258e",
+  "focused_commands": [
+    {
+      "name": "counter-build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13",
+        "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+        "BUILD_DIR=.validation/optimization-20261114-r35/counters"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.143438033002894
+    },
+    {
+      "name": "build-exact_simd_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/exact_simd_helper.cpp",
+        ".validation/optimization-20261114-r35/counters/db.o",
+        ".validation/optimization-20261114-r35/counters/sql.o",
+        ".validation/optimization-20261114-r35/counters/json.o",
+        ".validation/optimization-20261114-r35/counters/util.o",
+        "-o",
+        ".validation/optimization-20261114-r35/exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5657727979996707
+    },
+    {
+      "name": "build-ann_counter_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/ann_counter_helper.cpp",
+        ".validation/optimization-20261114-r35/counters/db.o",
+        ".validation/optimization-20261114-r35/counters/sql.o",
+        ".validation/optimization-20261114-r35/counters/json.o",
+        ".validation/optimization-20261114-r35/counters/util.o",
+        "-o",
+        ".validation/optimization-20261114-r35/ann_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6179017950053094
+    },
+    {
+      "name": "build-stage1_counter_helper",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_COUNTERS",
+        "tests/stage1_counter_helper.cpp",
+        ".validation/optimization-20261114-r35/counters/db.o",
+        ".validation/optimization-20261114-r35/counters/sql.o",
+        ".validation/optimization-20261114-r35/counters/json.o",
+        ".validation/optimization-20261114-r35/counters/util.o",
+        "-o",
+        ".validation/optimization-20261114-r35/stage1_counter_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5658433030039305
+    },
+    {
+      "name": "exact_simd_helper",
+      "command": [
+        ".validation/optimization-20261114-r35/exact_simd_helper"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.016169358990737237
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.465388297001482
+    },
+    {
+      "name": "range_postings_tests",
+      "command": [
+        "python3",
+        "tests/range_postings_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/range_postings_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.0695670029963367
+    },
+    {
+      "name": "ann_filter_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_filter_adversarial_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/ann_filter_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5656831360101933
+    },
+    {
+      "name": "ann-preflight",
+      "command": [
+        "python3",
+        "tests/ann_preflight_tests.py",
+        "--counter-helper",
+        ".validation/optimization-20261114-r35/ann_counter_helper",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/ann-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 3.2735107659973437
+    },
+    {
+      "name": "ann_prefetch_seed_tests",
+      "command": [
+        "python3",
+        "tests/ann_prefetch_seed_tests.py",
+        "--counter-helper",
+        ".validation/optimization-20261114-r35/ann_counter_helper",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/ann_prefetch_seed_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.4681933560059406
+    },
+    {
+      "name": "posting_prefetch_tests",
+      "command": [
+        "python3",
+        "tests/posting_prefetch_tests.py",
+        "--counter-helper",
+        ".validation/optimization-20261114-r35/ann_counter_helper",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/posting_prefetch_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 3.3734215990116354
+    },
+    {
+      "name": "ann_eq_prefetch_tests",
+      "command": [
+        "python3",
+        "tests/ann_eq_prefetch_tests.py",
+        "--counter-helper",
+        ".validation/optimization-20261114-r35/ann_counter_helper",
+        "--work-dir",
+        ".validation/optimization-20261114-r35/ann_eq_prefetch_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 3.473229518000153
+    }
+  ],
+  "candidate_docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r35-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 14.502826582000125
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r35-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.275862538008369
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r35-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03207648599345703
+    },
+    {
+      "name": "extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r35-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r35-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06410820200107992
+    },
+    {
+      "name": "extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r35-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.031904807008686475
+    },
+    {
+      "name": "extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r35-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06395517599594314
+    },
+    {
+      "name": "frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.003600031996029429
+    },
+    {
+      "name": "diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007729578006546944
+    }
+  ],
+  "new_test_results": {
+    "seed_pairs": 21,
+    "posting_pairs": 396,
+    "posting_routes": 792,
+    "eq_pairs": 48,
+    "actual_eq_span_routes": 40
+  },
+  "generated_code": {
+    "ann": {
+      "prefetch": [
+        "434eec:\t0f 18 0c 81          \tprefetcht0 (%rcx,%rax,4)",
+        "436007:\t0f 18 0c 81          \tprefetcht0 (%rcx,%rax,4)"
+      ],
+      "divisions": [
+        "4349f0:\t48 f7 f7             \tdiv    %rdi",
+        "435305:\t48 f7 fe             \tidiv   %rsi"
+      ]
+    },
+    "exact": {
+      "prefetch": [
+        "437551:\t0f 18 0c 81          \tprefetcht0 (%rcx,%rax,4)"
+      ],
+      "divisions": [
+        "43779f:\t49 f7 fb             \tidiv   %r11",
+        "43796e:\t49 f7 f9             \tidiv   %r9",
+        "437daa:\t49 f7 fb             \tidiv   %r11",
+        "438072:\t48 f7 f1             \tdiv    %rcx",
+        "438153:\t49 f7 fb             \tidiv   %r11",
+        "438196:\t49 f7 fb             \tidiv   %r11",
+        "438621:\t49 f7 f9             \tidiv   %r9",
+        "43870a:\t49 f7 fb             \tidiv   %r11",
+        "438743:\t49 f7 fb             \tidiv   %r11"
+      ]
+    }
+  },
+  "unrun": [
+    "remainingthreeEQperformancecases includingprimaryEQ128K65target",
+    "allordinary/range/clusterperformance",
+    "fullnative/noSIMD/ASAN",
+    "finalcandidateDocker(initialpassed20)"
+  ],
+  "archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/prefetch-ann-equality-r35",
+  "evidence_directory": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35",
+  "interpretation": "R17 actualEQlegacyhint optimizedaway, R34regeneratedperrowdivision removed byR35. RemovingdivisionvsR34 doesnotprovegainvsR17; actualR35vsR17EQ8performancefails. No causalcachemissclaim. Allrawretained, nounchangedretry.",
+  "next": "RestoreR17exactsource/native/static+Docker20. Investigate bounded in-place vectorlayout architectural alternative; no new productionlayout implemented.",
+  "restore_native_exit_code": 0,
+  "restored_native_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "restored_static_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+  "restored_docker_commands": [
+    {
+      "name": "restored-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r35-restored",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 0.26481233900994994
+    },
+    {
+      "name": "restored-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r35-restored",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35/restored-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.426295680008479
+    },
+    {
+      "name": "restored-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r35-restored"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03212331900431309
+    },
+    {
+      "name": "restored-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r35-restored-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r35-restored"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06515501999820117
+    },
+    {
+      "name": "restored-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r35-restored-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r35/minivectordb-docker-restored"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03217041400785092
+    },
+    {
+      "name": "restored-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r35-restored-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0640702199889347
+    },
+    {
+      "name": "restored-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.004098163000890054
+    },
+    {
+      "name": "restored-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007961521987454034
+    }
+  ],
+  "candidate_public_result": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "sql_crud",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 249
+      },
+      {
+        "id": "sql_comparisons",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 236
+      },
+      {
+        "id": "sql_ordering",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 241
+      },
+      {
+        "id": "sql_empty",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 246
+      },
+      {
+        "id": "sql_primary_key",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 250
+      },
+      {
+        "id": "sql_unicode",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 254
+      },
+      {
+        "id": "sql_bigint",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 244
+      },
+      {
+        "id": "sql_unsupported",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 248
+      },
+      {
+        "id": "storage_restart",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 439
+      },
+      {
+        "id": "vector_euclidean",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 238
+      },
+      {
+        "id": "transaction_commit",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 245
+      },
+      {
+        "id": "transaction_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 256
+      },
+      {
+        "id": "storage_mutations",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 424
+      },
+      {
+        "id": "storage_multiple_tables",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 430
+      },
+      {
+        "id": "vector_ties_and_filter",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 246
+      },
+      {
+        "id": "vector_float32",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 236
+      },
+      {
+        "id": "vector_index_maintenance",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 430
+      },
+      {
+        "id": "transaction_failed_insert",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 445
+      },
+      {
+        "id": "transaction_autocommit_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 424
+      },
+      {
+        "id": "transaction_shutdown_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 432
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "restored_public_result": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "sql_crud",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 320
+      },
+      {
+        "id": "sql_comparisons",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 294
+      },
+      {
+        "id": "sql_ordering",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 242
+      },
+      {
+        "id": "sql_empty",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 237
+      },
+      {
+        "id": "sql_primary_key",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 236
+      },
+      {
+        "id": "sql_unicode",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 244
+      },
+      {
+        "id": "sql_bigint",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 242
+      },
+      {
+        "id": "sql_unsupported",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 232
+      },
+      {
+        "id": "storage_restart",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 435
+      },
+      {
+        "id": "vector_euclidean",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 241
+      },
+      {
+        "id": "transaction_commit",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 241
+      },
+      {
+        "id": "transaction_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 246
+      },
+      {
+        "id": "storage_mutations",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 442
+      },
+      {
+        "id": "storage_multiple_tables",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 438
+      },
+      {
+        "id": "vector_ties_and_filter",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 242
+      },
+      {
+        "id": "vector_float32",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 242
+      },
+      {
+        "id": "vector_index_maintenance",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 450
+      },
+      {
+        "id": "transaction_failed_insert",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 436
+      },
+      {
+        "id": "transaction_autocommit_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 447
+      },
+      {
+        "id": "transaction_shutdown_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 425
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+  "source_files_restored": {
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "tests/ann_counter_helper.cpp": "60ca7d7d5eabc77429d8b832edc730a3157c965068668f9cf5e2ed69c516ad87",
+    "tests/ann_preflight_tests.py": "f0fe0619ecc39916c0e9a55810115ea9517aea14c26f55b5177bbcfe92c925ed"
+  }
+}

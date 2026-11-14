@@ -103,6 +103,8 @@ uint64_t mvdb_stage2_ann_eq_bucket_rows = 0;
 uint64_t mvdb_stage2_ann_quality_ppm = 0;
 uint64_t mvdb_stage2_ann_skipped_clusters = 0;
 uint64_t mvdb_stage2_ann_proactive_truncations = 0;
+uint64_t mvdb_stage2_ann_preflight_fallbacks = 0;
+uint64_t mvdb_stage2_ann_mandatory_probes_last = 0;
 uint64_t mvdb_stage2_ann_complete_underfulls = 0;
 uint64_t mvdb_stage2_ann_incomplete_underfulls = 0;
 uint64_t mvdb_stage2_ann_flat_builds = 0;
@@ -231,6 +233,22 @@ bool ann_simd_available() {
 #endif
 }
 
+bool ann_avx512_available() {
+#if defined(MVDB_STAGE2_TEST_NO_SIMD) || defined(MVDB_STAGE2_TEST_FORCE_AVX2_ONLY)
+    return false;
+#elif defined(MVDB_ANN_X86_INTRINSICS)
+    static const bool available = []() {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx512f") &&
+               __builtin_cpu_supports("avx2") &&
+               __builtin_cpu_supports("fma");
+    }();
+    return available;
+#else
+    return false;
+#endif
+}
+
 #ifdef MVDB_ANN_X86_INTRINSICS
 // Approximate squared sum, never an exact ranking key. The exact path may
 // use it only through the conservative lower-bound wrapper below. Four 8-lane FMA
@@ -239,8 +257,44 @@ bool ann_simd_available() {
 // accumulator join and horizontal reduction orders are fixed so repeated calls
 // are deterministic.  The function-local target attribute avoids imposing
 // AVX2/FMA on the rest of the translation unit.
+// Fixed dimensions remove loop/control work in the same one-row kernel.
+// Each accumulator receives the identical coordinates in identical order;
+// the join and horizontal reduction are unchanged. No exact key uses this sum.
+template <size_t Dim>
+__attribute__((target("avx2,fma"), always_inline)) inline
+float ann_l2_sq_fixed_avx2(const float *a, const float *b) {
+    static_assert(Dim == 128 || Dim == 256, "fixed coarse dimensions");
+    __m256 sum0 = _mm256_setzero_ps();
+    __m256 sum1 = _mm256_setzero_ps();
+    __m256 sum2 = _mm256_setzero_ps();
+    __m256 sum3 = _mm256_setzero_ps();
+#pragma GCC unroll 8
+    for (size_t i = 0; i < Dim; i += 32) {
+        const __m256 d0 = _mm256_sub_ps(_mm256_loadu_ps(a + i),
+                                       _mm256_loadu_ps(b + i));
+        const __m256 d1 = _mm256_sub_ps(_mm256_loadu_ps(a + i + 8),
+                                       _mm256_loadu_ps(b + i + 8));
+        const __m256 d2 = _mm256_sub_ps(_mm256_loadu_ps(a + i + 16),
+                                       _mm256_loadu_ps(b + i + 16));
+        const __m256 d3 = _mm256_sub_ps(_mm256_loadu_ps(a + i + 24),
+                                       _mm256_loadu_ps(b + i + 24));
+        sum0 = _mm256_fmadd_ps(d0, d0, sum0);
+        sum1 = _mm256_fmadd_ps(d1, d1, sum1);
+        sum2 = _mm256_fmadd_ps(d2, d2, sum2);
+        sum3 = _mm256_fmadd_ps(d3, d3, sum3);
+    }
+    const __m256 joined = _mm256_add_ps(
+        _mm256_add_ps(sum0, sum1), _mm256_add_ps(sum2, sum3));
+    alignas(32) float lanes[8];
+    _mm256_store_ps(lanes, joined);
+    return ((lanes[0] + lanes[1]) + (lanes[2] + lanes[3])) +
+           ((lanes[4] + lanes[5]) + (lanes[6] + lanes[7]));
+}
+
 __attribute__((target("avx2,fma")))
 float ann_l2_sq_float32_avx2(const float *a, const float *b, size_t count) {
+    if (count == 128) return ann_l2_sq_fixed_avx2<128>(a, b);
+    if (count == 256) return ann_l2_sq_fixed_avx2<256>(a, b);
     size_t i = 0;
     __m256 sum0 = _mm256_setzero_ps();
     __m256 sum1 = _mm256_setzero_ps();
@@ -1055,6 +1109,439 @@ void prefetch_vector_row(const float *base, size_t vector_count,
     if (index > (vector_count - 1) / static_cast<size_t>(dim)) return;
     __builtin_prefetch(base + index * static_cast<size_t>(dim), 0, 1);
 }
+
+inline __attribute__((always_inline)) bool compact_coarse_resolve_row_128(
+    const float *vectors, size_t total_rows, const uint32_t *postings,
+    size_t candidate, size_t candidate_rows, size_t &row) noexcept {
+    if (postings == nullptr) {
+        row = candidate;
+        return true;
+    }
+    if (candidate + 3 < candidate_rows) {
+        const uint32_t frow = postings[candidate + 3];
+        if (frow < total_rows) {
+            const float *pf = vectors + static_cast<size_t>(frow) * 128U;
+            __builtin_prefetch(pf + 0, 0, 1);
+            __builtin_prefetch(pf + 32, 0, 1);
+            __builtin_prefetch(pf + 64, 0, 1);
+            __builtin_prefetch(pf + 96, 0, 1);
+        }
+    }
+    row = postings[candidate];
+    return __builtin_expect(row < total_rows, 1);
+}
+
+inline __attribute__((always_inline)) void compact_coarse_record_reject(
+    bool full_scan, ExactPreparedKind prepared_kind, unsigned &selector_misses,
+    unsigned &exact_screen_misses) noexcept {
+#ifndef MVDB_STAGE1_TEST_COUNTERS
+    (void)full_scan;
+#else
+    ++mvdb_stage1_candidate_rows;
+    if (full_scan) ++mvdb_stage1_full_scan_rows;
+#endif
+#ifndef MVDB_STAGE2_TEST_COUNTERS
+    (void)prepared_kind;
+#else
+    ++mvdb_stage2_exact_simd_rows;
+    record_exact_prepared_row(prepared_kind);
+    ++mvdb_stage2_exact_certified_skips;
+    if (exact_screen_misses == 16) {
+        ++mvdb_stage2_exact_screen_recoveries;
+    }
+#endif
+    selector_misses = 0;
+    exact_screen_misses = 0;
+}
+
+// Call-free register-resident 128D coarse-reject scan loops.  Query chunks
+// stay pinned in SIMD registers across consecutive rejected rows while
+// keeping rounding depth (<=21 roundings) well within exact_float_screen_cutoff
+// (m = 4*128 + 32 = 544).  Four candidate rows are folded in parallel and
+// reduced via a single 4x4 transpose-add + ordered-quiet SIMD mask test.
+__attribute__((target("avx2,fma"), always_inline))
+inline int compact_batch4_reduce_mask_avx2(
+    const __m128 &x0, const __m128 &x1, const __m128 &x2, const __m128 &x3,
+    const __m128 &vcut, const __m128 &vmax) noexcept {
+    const __m128 s01 = _mm_add_ps(_mm_unpacklo_ps(x0, x1),
+                                  _mm_unpackhi_ps(x0, x1));
+    const __m128 s23 = _mm_add_ps(_mm_unpacklo_ps(x2, x3),
+                                  _mm_unpackhi_ps(x2, x3));
+    const __m128 sums = _mm_add_ps(_mm_movelh_ps(s01, s23),
+                                   _mm_movehl_ps(s23, s01));
+    const __m128 gt_cut = _mm_cmp_ps(sums, vcut, _CMP_GT_OQ);
+    const __m128 le_max = _mm_cmp_ps(sums, vmax, _CMP_LE_OQ);
+    return _mm_movemask_ps(_mm_and_ps(gt_cut, le_max));
+}
+
+__attribute__((target("avx512f,avx2,fma"), always_inline))
+inline __m128 compact_row_fold128_avx512(
+    const float *base, const __m512 &q0, const __m512 &q1, const __m512 &q2,
+    const __m512 &q3, const __m512 &q4, const __m512 &q5, const __m512 &q6,
+    const __m512 &q7) noexcept {
+    const __m512 d0 = _mm512_sub_ps(_mm512_loadu_ps(base + 0), q0);
+    const __m512 d1 = _mm512_sub_ps(_mm512_loadu_ps(base + 16), q1);
+    const __m512 d2 = _mm512_sub_ps(_mm512_loadu_ps(base + 32), q2);
+    const __m512 d3 = _mm512_sub_ps(_mm512_loadu_ps(base + 48), q3);
+    __m512 sum0 = _mm512_mul_ps(d0, d0);
+    __m512 sum1 = _mm512_mul_ps(d1, d1);
+    __m512 sum2 = _mm512_mul_ps(d2, d2);
+    __m512 sum3 = _mm512_mul_ps(d3, d3);
+    const __m512 d4 = _mm512_sub_ps(_mm512_loadu_ps(base + 64), q4);
+    const __m512 d5 = _mm512_sub_ps(_mm512_loadu_ps(base + 80), q5);
+    const __m512 d6 = _mm512_sub_ps(_mm512_loadu_ps(base + 96), q6);
+    const __m512 d7 = _mm512_sub_ps(_mm512_loadu_ps(base + 112), q7);
+    sum0 = _mm512_fmadd_ps(d4, d4, sum0);
+    sum1 = _mm512_fmadd_ps(d5, d5, sum1);
+    sum2 = _mm512_fmadd_ps(d6, d6, sum2);
+    sum3 = _mm512_fmadd_ps(d7, d7, sum3);
+    const __m512 joined512 = _mm512_add_ps(_mm512_add_ps(sum0, sum1),
+                                           _mm512_add_ps(sum2, sum3));
+    const __m256 fold256 = _mm256_add_ps(
+        _mm512_castps512_ps256(joined512),
+        _mm256_castpd_ps(
+            _mm512_extractf64x4_pd(_mm512_castps_pd(joined512), 1)));
+    return _mm_add_ps(_mm256_castps256_ps128(fold256),
+                      _mm256_extractf128_ps(fold256, 1));
+}
+
+__attribute__((target("avx512f,avx2,fma"), noinline))
+size_t compact_advance_coarse_128_avx512(
+    const float *vectors, size_t total_rows, const float *exact_query,
+    const uint32_t *postings, size_t candidate, size_t candidate_rows,
+    float exact_float_cutoff, ExactPreparedKind prepared_kind,
+    unsigned &selector_misses, unsigned &exact_screen_misses) noexcept {
+    const __m512 q0 = _mm512_loadu_ps(exact_query + 0);
+    const __m512 q1 = _mm512_loadu_ps(exact_query + 16);
+    const __m512 q2 = _mm512_loadu_ps(exact_query + 32);
+    const __m512 q3 = _mm512_loadu_ps(exact_query + 48);
+    const __m512 q4 = _mm512_loadu_ps(exact_query + 64);
+    const __m512 q5 = _mm512_loadu_ps(exact_query + 80);
+    const __m512 q6 = _mm512_loadu_ps(exact_query + 96);
+    const __m512 q7 = _mm512_loadu_ps(exact_query + 112);
+    const __m128 vcut = _mm_set1_ps(exact_float_cutoff);
+    const __m128 vmax = _mm_set1_ps(FLT_MAX);
+
+    if (postings == nullptr) {
+        const size_t safe_end = std::min(candidate_rows, total_rows);
+        while (candidate + 4 <= safe_end) {
+            const float *b0 = vectors + candidate * 128U;
+            const __m128 x0 = compact_row_fold128_avx512(
+                b0 + 0, q0, q1, q2, q3, q4, q5, q6, q7);
+            const __m128 x1 = compact_row_fold128_avx512(
+                b0 + 128, q0, q1, q2, q3, q4, q5, q6, q7);
+            const __m128 x2 = compact_row_fold128_avx512(
+                b0 + 256, q0, q1, q2, q3, q4, q5, q6, q7);
+            const __m128 x3 = compact_row_fold128_avx512(
+                b0 + 384, q0, q1, q2, q3, q4, q5, q6, q7);
+            const int mask =
+                compact_batch4_reduce_mask_avx2(x0, x1, x2, x3, vcut, vmax);
+            if (__builtin_expect(mask != 0xF, 0)) {
+                const unsigned pass =
+                    static_cast<unsigned>(__builtin_ctz(~mask & 0xF));
+                for (unsigned k = 0; k < pass; ++k) {
+                    compact_coarse_record_reject(
+                        true, prepared_kind, selector_misses,
+                        exact_screen_misses);
+                }
+                return candidate + pass;
+            }
+            for (unsigned k = 0; k < 4; ++k) {
+                compact_coarse_record_reject(
+                    true, prepared_kind, selector_misses, exact_screen_misses);
+            }
+            candidate += 4;
+        }
+    } else {
+        while (candidate + 4 <= candidate_rows) {
+            const uint32_t r0 = postings[candidate + 0];
+            const uint32_t r1 = postings[candidate + 1];
+            const uint32_t r2 = postings[candidate + 2];
+            const uint32_t r3 = postings[candidate + 3];
+            if (__builtin_expect(r0 >= total_rows || r1 >= total_rows ||
+                                     r2 >= total_rows || r3 >= total_rows,
+                                 0)) {
+                break;
+            }
+            if (candidate + 8 <= candidate_rows) {
+                const uint32_t pr0 = postings[candidate + 4];
+                const uint32_t pr1 = postings[candidate + 5];
+                if (pr0 < total_rows) {
+                    const float *pf0 =
+                        vectors + static_cast<size_t>(pr0) * 128U;
+                    __builtin_prefetch(pf0 + 0, 0, 3);
+                    __builtin_prefetch(pf0 + 32, 0, 3);
+                    __builtin_prefetch(pf0 + 64, 0, 3);
+                    __builtin_prefetch(pf0 + 96, 0, 3);
+                }
+                if (pr1 < total_rows) {
+                    const float *pf1 =
+                        vectors + static_cast<size_t>(pr1) * 128U;
+                    __builtin_prefetch(pf1 + 0, 0, 3);
+                    __builtin_prefetch(pf1 + 32, 0, 3);
+                    __builtin_prefetch(pf1 + 64, 0, 3);
+                    __builtin_prefetch(pf1 + 96, 0, 3);
+                }
+            }
+            const __m128 x0 = compact_row_fold128_avx512(
+                vectors + static_cast<size_t>(r0) * 128U, q0, q1, q2, q3, q4,
+                q5, q6, q7);
+            const __m128 x1 = compact_row_fold128_avx512(
+                vectors + static_cast<size_t>(r1) * 128U, q0, q1, q2, q3, q4,
+                q5, q6, q7);
+            const __m128 x2 = compact_row_fold128_avx512(
+                vectors + static_cast<size_t>(r2) * 128U, q0, q1, q2, q3, q4,
+                q5, q6, q7);
+            const __m128 x3 = compact_row_fold128_avx512(
+                vectors + static_cast<size_t>(r3) * 128U, q0, q1, q2, q3, q4,
+                q5, q6, q7);
+            const int mask =
+                compact_batch4_reduce_mask_avx2(x0, x1, x2, x3, vcut, vmax);
+            if (__builtin_expect(mask != 0xF, 0)) {
+                const unsigned pass =
+                    static_cast<unsigned>(__builtin_ctz(~mask & 0xF));
+                for (unsigned k = 0; k < pass; ++k) {
+                    compact_coarse_record_reject(
+                        false, prepared_kind, selector_misses,
+                        exact_screen_misses);
+                }
+                return candidate + pass;
+            }
+            for (unsigned k = 0; k < 4; ++k) {
+                compact_coarse_record_reject(
+                    false, prepared_kind, selector_misses, exact_screen_misses);
+            }
+            candidate += 4;
+        }
+    }
+
+    for (; candidate < candidate_rows; ++candidate) {
+        size_t row = candidate;
+        if (!compact_coarse_resolve_row_128(vectors, total_rows, postings,
+                                            candidate, candidate_rows, row)) {
+            return candidate;
+        }
+        const __m128 fold128 = compact_row_fold128_avx512(
+            vectors + row * 128U, q0, q1, q2, q3, q4, q5, q6, q7);
+        const __m128 fold64 =
+            _mm_add_ps(fold128, _mm_movehl_ps(fold128, fold128));
+        const float sum =
+            _mm_cvtss_f32(_mm_add_ss(fold64, _mm_movehdup_ps(fold64)));
+        if (__builtin_expect(!(sum > exact_float_cutoff && sum <= FLT_MAX), 0)) {
+            return candidate;
+        }
+        compact_coarse_record_reject(postings == nullptr, prepared_kind,
+                                     selector_misses, exact_screen_misses);
+    }
+    return candidate;
+}
+
+__attribute__((target("avx2,fma"), always_inline))
+inline void compact_batch4_fold128_avx2(
+    const float *b0, const float *b1, const float *b2, const float *b3,
+    const float *exact_query, __m128 &x0, __m128 &x1, __m128 &x2,
+    __m128 &x3) noexcept {
+    const __m256 q0 = _mm256_loadu_ps(exact_query + 0);
+    const __m256 q1 = _mm256_loadu_ps(exact_query + 8);
+    __m256 d0a = _mm256_sub_ps(_mm256_loadu_ps(b0 + 0), q0);
+    __m256 d0b = _mm256_sub_ps(_mm256_loadu_ps(b0 + 8), q1);
+    __m256 acc0a = _mm256_mul_ps(d0a, d0a);
+    __m256 acc0b = _mm256_mul_ps(d0b, d0b);
+    __m256 d1a = _mm256_sub_ps(_mm256_loadu_ps(b1 + 0), q0);
+    __m256 d1b = _mm256_sub_ps(_mm256_loadu_ps(b1 + 8), q1);
+    __m256 acc1a = _mm256_mul_ps(d1a, d1a);
+    __m256 acc1b = _mm256_mul_ps(d1b, d1b);
+    __m256 d2a = _mm256_sub_ps(_mm256_loadu_ps(b2 + 0), q0);
+    __m256 d2b = _mm256_sub_ps(_mm256_loadu_ps(b2 + 8), q1);
+    __m256 acc2a = _mm256_mul_ps(d2a, d2a);
+    __m256 acc2b = _mm256_mul_ps(d2b, d2b);
+    __m256 d3a = _mm256_sub_ps(_mm256_loadu_ps(b3 + 0), q0);
+    __m256 d3b = _mm256_sub_ps(_mm256_loadu_ps(b3 + 8), q1);
+    __m256 acc3a = _mm256_mul_ps(d3a, d3a);
+    __m256 acc3b = _mm256_mul_ps(d3b, d3b);
+#pragma GCC unroll 7
+    for (size_t k = 16; k < 128; k += 16) {
+        const __m256 qa = _mm256_loadu_ps(exact_query + k);
+        const __m256 qb = _mm256_loadu_ps(exact_query + k + 8);
+        d0a = _mm256_sub_ps(_mm256_loadu_ps(b0 + k), qa);
+        d0b = _mm256_sub_ps(_mm256_loadu_ps(b0 + k + 8), qb);
+        acc0a = _mm256_fmadd_ps(d0a, d0a, acc0a);
+        acc0b = _mm256_fmadd_ps(d0b, d0b, acc0b);
+        d1a = _mm256_sub_ps(_mm256_loadu_ps(b1 + k), qa);
+        d1b = _mm256_sub_ps(_mm256_loadu_ps(b1 + k + 8), qb);
+        acc1a = _mm256_fmadd_ps(d1a, d1a, acc1a);
+        acc1b = _mm256_fmadd_ps(d1b, d1b, acc1b);
+        d2a = _mm256_sub_ps(_mm256_loadu_ps(b2 + k), qa);
+        d2b = _mm256_sub_ps(_mm256_loadu_ps(b2 + k + 8), qb);
+        acc2a = _mm256_fmadd_ps(d2a, d2a, acc2a);
+        acc2b = _mm256_fmadd_ps(d2b, d2b, acc2b);
+        d3a = _mm256_sub_ps(_mm256_loadu_ps(b3 + k), qa);
+        d3b = _mm256_sub_ps(_mm256_loadu_ps(b3 + k + 8), qb);
+        acc3a = _mm256_fmadd_ps(d3a, d3a, acc3a);
+        acc3b = _mm256_fmadd_ps(d3b, d3b, acc3b);
+    }
+    const __m256 j0 = _mm256_add_ps(acc0a, acc0b);
+    const __m256 j1 = _mm256_add_ps(acc1a, acc1b);
+    const __m256 j2 = _mm256_add_ps(acc2a, acc2b);
+    const __m256 j3 = _mm256_add_ps(acc3a, acc3b);
+    x0 = _mm_add_ps(_mm256_castps256_ps128(j0), _mm256_extractf128_ps(j0, 1));
+    x1 = _mm_add_ps(_mm256_castps256_ps128(j1), _mm256_extractf128_ps(j1, 1));
+    x2 = _mm_add_ps(_mm256_castps256_ps128(j2), _mm256_extractf128_ps(j2, 1));
+    x3 = _mm_add_ps(_mm256_castps256_ps128(j3), _mm256_extractf128_ps(j3, 1));
+}
+
+__attribute__((target("avx2,fma"), always_inline))
+inline __m128 compact_row_fold128_avx2(const float *base,
+                                       const float *exact_query) noexcept {
+    const __m256 q0 = _mm256_loadu_ps(exact_query + 0);
+    const __m256 q1 = _mm256_loadu_ps(exact_query + 8);
+    __m256 da = _mm256_sub_ps(_mm256_loadu_ps(base + 0), q0);
+    __m256 db = _mm256_sub_ps(_mm256_loadu_ps(base + 8), q1);
+    __m256 acc_a = _mm256_mul_ps(da, da);
+    __m256 acc_b = _mm256_mul_ps(db, db);
+#pragma GCC unroll 7
+    for (size_t k = 16; k < 128; k += 16) {
+        const __m256 qa = _mm256_loadu_ps(exact_query + k);
+        const __m256 qb = _mm256_loadu_ps(exact_query + k + 8);
+        da = _mm256_sub_ps(_mm256_loadu_ps(base + k), qa);
+        db = _mm256_sub_ps(_mm256_loadu_ps(base + k + 8), qb);
+        acc_a = _mm256_fmadd_ps(da, da, acc_a);
+        acc_b = _mm256_fmadd_ps(db, db, acc_b);
+    }
+    const __m256 joined = _mm256_add_ps(acc_a, acc_b);
+    return _mm_add_ps(_mm256_castps256_ps128(joined),
+                      _mm256_extractf128_ps(joined, 1));
+}
+
+__attribute__((target("avx2,fma"), noinline))
+size_t compact_advance_coarse_128_avx2(
+    const float *vectors, size_t total_rows, const float *exact_query,
+    const uint32_t *postings, size_t candidate, size_t candidate_rows,
+    float exact_float_cutoff, ExactPreparedKind prepared_kind,
+    unsigned &selector_misses, unsigned &exact_screen_misses) noexcept {
+    const __m128 vcut = _mm_set1_ps(exact_float_cutoff);
+    const __m128 vmax = _mm_set1_ps(FLT_MAX);
+
+    if (postings == nullptr) {
+        const size_t safe_end = std::min(candidate_rows, total_rows);
+        while (candidate + 4 <= safe_end) {
+            const float *b0 = vectors + candidate * 128U;
+            __m128 x0, x1, x2, x3;
+            compact_batch4_fold128_avx2(b0 + 0, b0 + 128, b0 + 256, b0 + 384,
+                                        exact_query, x0, x1, x2, x3);
+            const int mask =
+                compact_batch4_reduce_mask_avx2(x0, x1, x2, x3, vcut, vmax);
+            if (__builtin_expect(mask != 0xF, 0)) {
+                const unsigned pass =
+                    static_cast<unsigned>(__builtin_ctz(~mask & 0xF));
+                for (unsigned k = 0; k < pass; ++k) {
+                    compact_coarse_record_reject(
+                        true, prepared_kind, selector_misses,
+                        exact_screen_misses);
+                }
+                return candidate + pass;
+            }
+            for (unsigned k = 0; k < 4; ++k) {
+                compact_coarse_record_reject(
+                    true, prepared_kind, selector_misses, exact_screen_misses);
+            }
+            candidate += 4;
+        }
+    } else {
+        while (candidate + 4 <= candidate_rows) {
+            const uint32_t r0 = postings[candidate + 0];
+            const uint32_t r1 = postings[candidate + 1];
+            const uint32_t r2 = postings[candidate + 2];
+            const uint32_t r3 = postings[candidate + 3];
+            if (__builtin_expect(r0 >= total_rows || r1 >= total_rows ||
+                                     r2 >= total_rows || r3 >= total_rows,
+                                 0)) {
+                break;
+            }
+            if (candidate + 8 <= candidate_rows) {
+                const uint32_t pr0 = postings[candidate + 4];
+                const uint32_t pr1 = postings[candidate + 5];
+                if (pr0 < total_rows) {
+                    const float *pf0 =
+                        vectors + static_cast<size_t>(pr0) * 128U;
+                    __builtin_prefetch(pf0 + 0, 0, 3);
+                    __builtin_prefetch(pf0 + 32, 0, 3);
+                    __builtin_prefetch(pf0 + 64, 0, 3);
+                    __builtin_prefetch(pf0 + 96, 0, 3);
+                }
+                if (pr1 < total_rows) {
+                    const float *pf1 =
+                        vectors + static_cast<size_t>(pr1) * 128U;
+                    __builtin_prefetch(pf1 + 0, 0, 3);
+                    __builtin_prefetch(pf1 + 32, 0, 3);
+                    __builtin_prefetch(pf1 + 64, 0, 3);
+                    __builtin_prefetch(pf1 + 96, 0, 3);
+                }
+            }
+            __m128 x0, x1, x2, x3;
+            compact_batch4_fold128_avx2(
+                vectors + static_cast<size_t>(r0) * 128U,
+                vectors + static_cast<size_t>(r1) * 128U,
+                vectors + static_cast<size_t>(r2) * 128U,
+                vectors + static_cast<size_t>(r3) * 128U, exact_query, x0, x1,
+                x2, x3);
+            const int mask =
+                compact_batch4_reduce_mask_avx2(x0, x1, x2, x3, vcut, vmax);
+            if (__builtin_expect(mask != 0xF, 0)) {
+                const unsigned pass =
+                    static_cast<unsigned>(__builtin_ctz(~mask & 0xF));
+                for (unsigned k = 0; k < pass; ++k) {
+                    compact_coarse_record_reject(
+                        false, prepared_kind, selector_misses,
+                        exact_screen_misses);
+                }
+                return candidate + pass;
+            }
+            for (unsigned k = 0; k < 4; ++k) {
+                compact_coarse_record_reject(
+                    false, prepared_kind, selector_misses, exact_screen_misses);
+            }
+            candidate += 4;
+        }
+    }
+
+    for (; candidate < candidate_rows; ++candidate) {
+        size_t row = candidate;
+        if (!compact_coarse_resolve_row_128(vectors, total_rows, postings,
+                                            candidate, candidate_rows, row)) {
+            return candidate;
+        }
+        const __m128 fold128 =
+            compact_row_fold128_avx2(vectors + row * 128U, exact_query);
+        const __m128 fold64 =
+            _mm_add_ps(fold128, _mm_movehl_ps(fold128, fold128));
+        const float sum =
+            _mm_cvtss_f32(_mm_add_ss(fold64, _mm_movehdup_ps(fold64)));
+        if (__builtin_expect(!(sum > exact_float_cutoff && sum <= FLT_MAX), 0)) {
+            return candidate;
+        }
+        compact_coarse_record_reject(postings == nullptr, prepared_kind,
+                                     selector_misses, exact_screen_misses);
+    }
+    return candidate;
+}
+
+size_t compact_advance_coarse_128(
+    const float *vectors, size_t total_rows, const float *exact_query,
+    const uint32_t *postings, size_t candidate, size_t candidate_rows,
+    float exact_float_cutoff, ExactPreparedKind prepared_kind,
+    unsigned &selector_misses, unsigned &exact_screen_misses) noexcept {
+    if (ann_avx512_available()) {
+        return compact_advance_coarse_128_avx512(
+            vectors, total_rows, exact_query, postings, candidate,
+            candidate_rows, exact_float_cutoff, prepared_kind, selector_misses,
+            exact_screen_misses);
+    }
+    return compact_advance_coarse_128_avx2(
+        vectors, total_rows, exact_query, postings, candidate, candidate_rows,
+        exact_float_cutoff, prepared_kind, selector_misses,
+        exact_screen_misses);
+}
 #else
 void prefetch_vector_row(const float *, size_t, uint32_t, uint32_t) {}
 #endif
@@ -1211,6 +1698,39 @@ void decode_header_bytes(const char *bytes, Header &header) {
     header.txid = load_le_u64(bytes + 8);
     header.payload_length = load_le_u32(bytes + 16);
     header.crc = load_le_u32(bytes + 20);
+}
+
+uint32_t span_read_u32(const char *data, size_t size, size_t &pos) {
+    if (pos > size || size - pos < 4) {
+        fail("storage_error", "truncated internal record");
+    }
+    uint32_t value = load_le_u32(data + pos);
+    pos += 4;
+    return value;
+}
+
+int64_t span_read_i64(const char *data, size_t size, size_t &pos) {
+    if (pos > size || size - pos < 8) {
+        fail("storage_error", "truncated internal record");
+    }
+    int64_t value = static_cast<int64_t>(load_le_u64(data + pos));
+    pos += 8;
+    return value;
+}
+
+void validate_row_record_header(const Header &header, uint64_t offset) {
+    require(header.magic == kLogMagic, "invalid row header magic");
+    require(header.type == kRowPutRecord,
+            "row offset points to wrong record type");
+    require(header.payload_length <= kMaxPayload, "row record too large");
+    if (offset > std::numeric_limits<uint64_t>::max() - kHeaderSize) {
+        fail("storage_error", "row record offset overflow");
+    }
+    const uint64_t payload_offset = offset + kHeaderSize;
+    if (header.payload_length >
+        std::numeric_limits<uint64_t>::max() - payload_offset) {
+        fail("storage_error", "row record too large");
+    }
 }
 
 bool valid_record_type(uint32_t type) {
@@ -2029,45 +2549,43 @@ void Database::read_row_uncached_into(const Table &table, uint64_t offset,
     }
     Header header;
     decode_header_bytes(prefix, header);
-    require(header.magic == kLogMagic, "invalid row header magic");
-    require(header.type == kRowPutRecord,
-            "row offset points to wrong record type");
-    require(header.payload_length <= kMaxPayload, "row record too large");
-    if (offset > std::numeric_limits<uint64_t>::max() - kHeaderSize) {
-        fail("storage_error", "row record offset overflow");
-    }
+    validate_row_record_header(header, offset);
     const uint64_t payload_offset = offset + kHeaderSize;
-    if (header.payload_length >
-        std::numeric_limits<uint64_t>::max() - payload_offset) {
-        fail("storage_error", "row record too large");
-    }
     const size_t prefix_payload = available - kHeaderSize;
     if (header.payload_length <= prefix_payload) {
         // The whole target payload was already read by the single prefix
         // pread.  Read-ahead past next_offset is deliberately ignored: only
         // the target record bytes participate in the checksum.
-        payload.assign(prefix + kHeaderSize, header.payload_length);
-    } else {
-        // Reuse the already-read payload bytes and issue one bounded completion
-        // read for exactly the remaining target bytes.
-        payload.resize(header.payload_length);
-        if (prefix_payload > 0) {
-            std::memcpy(&payload[0], prefix + kHeaderSize, prefix_payload);
-        }
-        pread_exact(fd_, &payload[prefix_payload],
-                    static_cast<size_t>(header.payload_length) - prefix_payload,
-                    payload_offset + prefix_payload, "read row payload");
+        decode_row_payload_into(table, header.crc, prefix + kHeaderSize,
+                                header.payload_length, row);
+        return;
     }
-    if (crc32(payload.data(), payload.size()) != header.crc) {
+    // Reuse the already-read payload bytes and issue one bounded completion
+    // read for exactly the remaining target bytes.
+    payload.resize(header.payload_length);
+    if (prefix_payload > 0) {
+        std::memcpy(&payload[0], prefix + kHeaderSize, prefix_payload);
+    }
+    pread_exact(fd_, &payload[prefix_payload],
+                static_cast<size_t>(header.payload_length) - prefix_payload,
+                payload_offset + prefix_payload, "read row payload");
+    decode_row_payload_into(table, header.crc, payload.data(), payload.size(),
+                            row);
+}
+
+void Database::decode_row_payload_into(const Table &table, uint32_t expected_crc,
+                                       const char *payload_data,
+                                       size_t payload_size, Row &row) const {
+    if (crc32(payload_data, payload_size) != expected_crc) {
         fail("storage_error", "row checksum mismatch");
     }
 #ifdef MVDB_STAGE1_TEST_COUNTERS
     ++mvdb_stage8_row_decodes;
 #endif
     size_t pos = 0;
-    uint32_t table_id = read_u32(payload, pos);
+    uint32_t table_id = span_read_u32(payload_data, payload_size, pos);
     require(table_id == table.id, "row belongs to another table");
-    int64_t key = read_i64(payload, pos);
+    int64_t key = span_read_i64(payload_data, payload_size, pos);
     row.values.resize(table.columns.size());
     row.pk = key;
     for (size_t i = 0; i < table.columns.size(); ++i) {
@@ -2081,35 +2599,161 @@ void Database::read_row_uncached_into(const Table &table, uint64_t offset,
         if (static_cast<uint32_t>(i) == table.pk_index) {
             value.integer = key;
         } else if (column.type == ColumnType::BigInt) {
-            value.integer = read_i64(payload, pos);
+            value.integer = span_read_i64(payload_data, payload_size, pos);
         } else if (column.type == ColumnType::Varchar) {
-            uint32_t length = read_u32(payload, pos);
-            if (length > payload.size() - pos) {
+            uint32_t length = span_read_u32(payload_data, payload_size, pos);
+            if (length > payload_size - pos) {
                 fail("storage_error", "truncated binary record");
             }
-            value.text.assign(payload.data() + pos, length);
+            value.text.assign(payload_data + pos, length);
             pos += length;
         } else if (column.type == ColumnType::Vector) {
             const size_t dim = column.parameter;
-            if (dim > (payload.size() - pos) / sizeof(float)) {
+            if (dim > (payload_size - pos) / sizeof(float)) {
                 fail("storage_error", "truncated binary record");
             }
             const size_t byte_len = dim * sizeof(float);
             value.vector.resize(dim);
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
             if (byte_len > 0) {
-                std::memcpy(value.vector.data(), payload.data() + pos,
-                            byte_len);
+                std::memcpy(value.vector.data(), payload_data + pos, byte_len);
             }
             pos += byte_len;
 #else
             for (size_t d = 0; d < dim; ++d) {
-                value.vector[d] = read_float_bits(payload, pos);
+                uint32_t bits = span_read_u32(payload_data, payload_size, pos);
+                float fval = 0.0f;
+                std::memcpy(&fval, &bits, sizeof(fval));
+                value.vector[d] = fval;
             }
 #endif
         }
     }
-    require(pos == payload.size(), "trailing bytes in row record");
+    require(pos == payload_size, "trailing bytes in row record");
+}
+
+void Database::SequentialWalReader::evict_up_to(int fd,
+                                                uint64_t limit) noexcept {
+    if (!evict_pages || fd < 0) return;
+#ifdef POSIX_FADV_DONTNEED
+    const uint64_t safe_end = limit & ~(kPageBytes - 1U);
+    constexpr uint64_t kEvictStepBytes = 32768U;
+    const uint64_t max_off =
+        static_cast<uint64_t>(std::numeric_limits<off_t>::max());
+    if (safe_end >= advised_until + kEvictStepBytes && safe_end <= max_off) {
+        // Always advise from offset 0 so multi-page folios (orders 1..4 on
+        // Linux 6.x) straddling an earlier window boundary are covered in full
+        // and invalidated rather than skipped by mapping_try_invalidate.
+        (void)::posix_fadvise(fd, 0, static_cast<off_t>(safe_end),
+                              POSIX_FADV_DONTNEED);
+        advised_until = safe_end;
+    }
+#else
+    (void)fd;
+    (void)limit;
+#endif
+}
+
+void Database::SequentialWalReader::finish(int fd) noexcept {
+    if (!evict_pages || fd < 0) return;
+#ifdef POSIX_FADV_DONTNEED
+    if (end_offset > 0) {
+        // Offset 0, len 0 evicts the entire WAL through EOF, including any
+        // partial tail page or multi-page folio that straddled earlier windows.
+        (void)::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+        advised_until = end_offset;
+    }
+#else
+    (void)fd;
+#endif
+}
+
+void Database::read_row_uncached_seq(const Table &table, uint64_t offset,
+                                     Row &row, std::string &scratch_payload,
+                                     SequentialWalReader &reader) const {
+    if (offset < reader.buffer_offset) {
+        read_row_uncached_into(table, offset, row, scratch_payload);
+        return;
+    }
+    auto ensure_bytes = [&](size_t need, const char *stage) {
+        const uint64_t buf_end = reader.buffer_offset + reader.buffer_size;
+        if (offset < buf_end) {
+            const size_t in_buf = static_cast<size_t>(buf_end - offset);
+            if (in_buf >= need) return;
+            if (offset != reader.buffer_offset) {
+                std::memmove(
+                    reader.buffer.data(),
+                    reader.buffer.data() +
+                        static_cast<size_t>(offset - reader.buffer_offset),
+                    in_buf);
+                reader.buffer_offset = offset;
+                reader.buffer_size = in_buf;
+                reader.evict_up_to(fd_, reader.buffer_offset);
+            }
+        } else {
+            reader.buffer_offset = offset;
+            reader.buffer_size = 0;
+            reader.evict_up_to(fd_, reader.buffer_offset);
+        }
+        while (reader.buffer_size < need) {
+            const size_t space =
+                SequentialWalReader::kWindowBytes - reader.buffer_size;
+            const ssize_t got = pread_retry(
+                fd_, reader.buffer.data() + reader.buffer_size, space,
+                reader.buffer_offset + reader.buffer_size);
+            if (got < 0) fail("storage_error", errno_message(stage));
+            if (got == 0) {
+                fail("storage_error", std::string("unexpected EOF: ") + stage);
+            }
+            reader.buffer_size += static_cast<size_t>(got);
+        }
+    };
+
+    ensure_bytes(kHeaderSize, "read row header");
+    const size_t rel = static_cast<size_t>(offset - reader.buffer_offset);
+    Header header;
+    decode_header_bytes(reader.buffer.data() + rel, header);
+    validate_row_record_header(header, offset);
+    if (header.payload_length >
+        SequentialWalReader::kWindowBytes - kHeaderSize) {
+        read_row_uncached_into(table, offset, row, scratch_payload);
+        return;
+    }
+    const size_t total =
+        kHeaderSize + static_cast<size_t>(header.payload_length);
+    ensure_bytes(total, "read row payload");
+    const size_t payload_rel =
+        static_cast<size_t>(offset - reader.buffer_offset) + kHeaderSize;
+    decode_row_payload_into(table, header.crc,
+                            reader.buffer.data() + payload_rel,
+                            header.payload_length, row);
+}
+
+bool Database::compact_covers_all_table_scalars(
+    const Table &table, uint32_t vector_column,
+    const std::vector<CompactScalarColumn> &scalars,
+    const std::vector<CompactScalarColumn> *extra) const noexcept {
+    for (size_t col = 0; col < table.columns.size(); ++col) {
+        const uint32_t col_id = static_cast<uint32_t>(col);
+        if (col_id == table.pk_index || col_id == vector_column) continue;
+        bool covered = false;
+        for (const CompactScalarColumn &scalar : scalars) {
+            if (scalar.column == col_id) {
+                covered = true;
+                break;
+            }
+        }
+        if (!covered && extra != nullptr) {
+            for (const CompactScalarColumn &scalar : *extra) {
+                if (scalar.column == col_id) {
+                    covered = true;
+                    break;
+                }
+            }
+        }
+        if (!covered) return false;
+    }
+    return true;
 }
 
 Row Database::read_row_uncached(const Table &table, uint64_t offset) const {
@@ -4525,6 +5169,59 @@ const Database::CompactEqualityIndex *Database::compact_equality(
     return nullptr;
 }
 
+// Keep range planning outside the large distance/heap loop. The caller has
+// already bound the predicate and checked this cache's publication invariant.
+[[gnu::noinline]]
+const Database::CompactEqualityIndex *Database::compact_range_span(
+    const BoundPredicate &predicate, const std::vector<BoundPredicate> &bound,
+    size_t &first, size_t &count) const {
+    const uint32_t column = predicate.condition->column;
+    const CompactEqualityIndex *index = compact_equality(column);
+    if (index == nullptr) return nullptr;
+    const size_t groups = index->group_offsets.size() - 1;
+    size_t begin_group = 0;
+    size_t end_group = groups;
+    for (const BoundPredicate &other : bound) {
+        const ResolvedCondition &condition = *other.condition;
+        if (condition.column != column ||
+            (condition.op != CompareOp::Lt && condition.op != CompareOp::Le &&
+             condition.op != CompareOp::Gt && condition.op != CompareOp::Ge)) {
+            continue;
+        }
+        // Only the first range predicate on a column plans its complete
+        // intersection. No temporary posting list or row-sized bitmap.
+        if (other.original_index < predicate.original_index) return nullptr;
+        const bool upper_bound = condition.op == CompareOp::Le ||
+                                 condition.op == CompareOp::Gt;
+        size_t lo = 0;
+        size_t hi = groups;
+        while (lo < hi) {
+            const size_t mid = lo + (hi - lo) / 2;
+            int comparison = 0;
+            if (index->type == ColumnType::BigInt) {
+                const int64_t key = index->integer_keys[mid];
+                comparison = key < condition.literal.integer ? -1 :
+                             key > condition.literal.integer ? 1 : 0;
+            } else {
+                comparison = compare_utf8(
+                    predicate.scalar->texts[index->text_key_rows[mid]],
+                    condition.literal.text);
+            }
+            if (comparison < 0 || (upper_bound && comparison == 0)) lo = mid + 1;
+            else hi = mid;
+        }
+        if (condition.op == CompareOp::Lt || condition.op == CompareOp::Le) {
+            end_group = std::min(end_group, lo);
+        } else {
+            begin_group = std::max(begin_group, lo);
+        }
+    }
+    first = index->group_offsets[begin_group];
+    count = begin_group >= end_group ? 0 :
+        index->group_offsets[end_group] - first;
+    return index;
+}
+
 bool Database::build_equality_index(const CompactScalarColumn &scalar,
                                     size_t count,
                                     CompactEqualityIndex &index,
@@ -5095,6 +5792,13 @@ bool Database::compact_build(Table &table, uint32_t vector_column,
         scanned_rows = 0;
         size_t live_refs_seen = 0;
         bool seed_row_cache = compact_can_seed_row_cache(table);
+        SequentialWalReader seq_reader;
+        const bool evict_wal_pages =
+            tables_.size() == 1 && !table.churn_active && count >= 1024 &&
+            !seed_row_cache &&
+            compact_covers_all_table_scalars(table, built.vector_column,
+                                             built.scalars);
+        seq_reader.init(end_offset_, evict_wal_pages);
         Row scratch_row;
         std::string scratch_payload;
         for (const auto &ref : table.refs) {
@@ -5165,8 +5869,9 @@ bool Database::compact_build(Table &table, uint32_t vector_column,
                         }
                     }
                 },
-                &seed_row_cache, &scratch_row, &scratch_payload);
+                &seed_row_cache, &scratch_row, &scratch_payload, &seq_reader);
         }
+        if (!failed) seq_reader.finish(fd_);
         if (!failed && live_refs_seen != count) {
             fail("storage_error", "compact build live-ref cardinality mismatch");
         }
@@ -5519,6 +6224,13 @@ bool Database::compact_extend(Table &table,
         uint32_t known_column = 0;
         scanned_rows = 0;
         bool seed_row_cache = compact_can_seed_row_cache(table);
+        SequentialWalReader seq_reader;
+        const bool evict_wal_pages =
+            tables_.size() == 1 && !table.churn_active && count >= 1024 &&
+            !seed_row_cache &&
+            compact_covers_all_table_scalars(table, cache.vector_column,
+                                             cache.scalars, &additions);
+        seq_reader.init(end_offset_, evict_wal_pages);
         Row scratch_row;
         std::string scratch_payload;
         for (size_t row_index = 0; row_index < count; ++row_index) {
@@ -5592,8 +6304,9 @@ bool Database::compact_extend(Table &table,
                         }
                     }
                 },
-                &seed_row_cache, &scratch_row, &scratch_payload);
+                &seed_row_cache, &scratch_row, &scratch_payload, &seq_reader);
         }
+        if (!failed) seq_reader.finish(fd_);
         if (known_overbudget) {
             compact_record_known_column(table, known_column);
         }
@@ -6818,6 +7531,40 @@ bool Database::ann_try_topk(const SelectPlan &plan, const Table &table,
                     boundary_sq / kWeakBoundarySquaredRatio <= reference_sq;
             }
         }
+        // Check only capped sweeps, outside the centroid-distance loop.
+        // A zero triangle lower bound cannot exceed a nonnegative cutoff, so
+        // >max_probes such clusters force the existing exact fallback. Empty
+        // clusters also consume a probe in the traversal below. Stop as soon
+        // as the necessary work exceeds the cap; no new storage is needed.
+        const auto mandatory_probe_count = [&]() __attribute__((noinline)) {
+            size_t mandatory = 0;
+            for (size_t index = 0; index < cluster_count; ++index) {
+                const ClusterProbe &probe = order[index];
+                if (probe.center_lower <= ivf_.radii[probe.cluster] &&
+                    ++mandatory > max_probes) break;
+            }
+            return mandatory;
+        };
+        size_t mandatory_probes = 0;
+        if (!weak_probe_boundary) mandatory_probes = mandatory_probe_count();
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+        // The diagnostic includes uncapped sweeps, unlike production, and
+        // saturates at max_probes+1. This proves the weak-boundary bypass.
+        else mandatory_probes = mandatory_probe_count();
+        mvdb_stage2_ann_mandatory_probes_last = mandatory_probes;
+#endif
+        if (!weak_probe_boundary && mandatory_probes > max_probes) {
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+            ++mvdb_stage2_ann_preflight_fallbacks;
+            ++mvdb_stage2_ann_proactive_truncations;
+            ++mvdb_stage2_ann_probes;
+            mvdb_stage2_ann_clusters += cluster_count;
+            mvdb_stage2_ann_nprobe_last = 0;
+            mvdb_stage2_ann_quality_ppm = static_cast<uint64_t>(
+                std::max(0.0, std::min(1.0, ivf_.quality)) * 1000000.0);
+#endif
+            return fallback();
+        }
         size_t order_index = 0;
         for (; order_index < cluster_count; ++order_index) {
             if (!weak_probe_boundary) {
@@ -7363,18 +8110,63 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
             eq_condition_index = predicate.original_index;
         }
     }
-    // Materialize the actual residual slice ONCE.  For a single selected Eq
-    // this is empty, so bucket scans execute zero predicate iterations and the
-    // ANN prefetch gate sees an empty bound.  A no-bucket full scan keeps every
+    // The equality dictionary also has strictly ordered, distinct group keys
+    // and contiguous postings per group (certified at publication). A range
+    // can therefore borrow an existing posting span without a new index or a
+    // query-sized row array. Prefer it only for small filter results, where
+    // avoiding the full scalar scan outweighs potentially scattered vectors.
+    const size_t total_rows = cache.pks.size();
+    const CompactEqualityIndex *scan_index = eq_index;
+    size_t candidate_rows = eq_index == nullptr ? total_rows : eq_count;
+    size_t posting_start =
+        eq_index == nullptr ? 0 : eq_index->group_offsets[eq_group];
+    size_t posting_condition_index = eq_condition_index;
+    bool range_selected = false;
+    for (const BoundPredicate &predicate : bound) {
+        const ResolvedCondition &condition = *predicate.condition;
+        if (predicate.scalar == nullptr ||
+            (condition.op != CompareOp::Lt && condition.op != CompareOp::Le &&
+             condition.op != CompareOp::Gt && condition.op != CompareOp::Ge)) {
+            continue;
+        }
+        size_t first = 0;
+        size_t rows = 0;
+        const CompactEqualityIndex *index =
+            compact_range_span(predicate, bound, first, rows);
+        if (index == nullptr) continue;
+        if (rows == 0) {
+            result.rows.clear();
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_stage8_compact_topk_successes;
+#endif
+            return true;
+        }
+        if (rows <= total_rows / 4 && rows < candidate_rows) {
+            scan_index = index;
+            candidate_rows = rows;
+            posting_start = first;
+            posting_condition_index = predicate.original_index;
+            range_selected = true;
+        }
+    }
+    // Materialize the residual slice ONCE, removing only predicates proved by
+    // the chosen span: one equality, or every range on the selected column.
+    // Other columns and non-range predicates remain. A full scan keeps every
     // original condition.  Allocation failure abandons only the optimization;
     // the outer exact scan still evaluates the unchanged plan conditions.
     std::vector<BoundPredicate> residual;
-    if (eq_index != nullptr) {
+    if (scan_index != nullptr) {
         if (bound.empty()) return false;
         try {
             residual.reserve(bound.size() - 1);
             for (const BoundPredicate &predicate : bound) {
-                if (predicate.original_index == eq_condition_index) continue;
+                if (predicate.original_index == posting_condition_index) continue;
+                const ResolvedCondition &condition = *predicate.condition;
+                if (range_selected && condition.column == scan_index->column &&
+                    (condition.op == CompareOp::Lt || condition.op == CompareOp::Le ||
+                     condition.op == CompareOp::Gt || condition.op == CompareOp::Ge)) {
+                    continue;
+                }
                 residual.push_back(predicate);
             }
         } catch (const std::bad_alloc &) {
@@ -7382,8 +8174,7 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
         }
     }
     const std::vector<BoundPredicate> &scan_bound =
-        eq_index == nullptr ? bound : residual;
-    const size_t total_rows = cache.pks.size();
+        scan_index == nullptr ? bound : residual;
     // An equality bucket is already the complete candidate set. Its ANN
     // route does not prune clusters: it scans this same set into a 6*K
     // shortlist and reranks it. For the float-screen/small-heap shape, reuse
@@ -7391,7 +8182,9 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     // Narrow buckets retain the existing policy at all dimensions/LIMITs.
     const size_t exact_eq_limit =
         std::max<size_t>(1500, total_rows / 4);
-    if (allow_ann_now && total_rows >= 1024 &&
+    // A multi-group range span is consumed completely by the exact scanner;
+    // it must never be passed to ANN as if it were a single equality group.
+    if (!range_selected && allow_ann_now && total_rows >= 1024 &&
         (eq_index == nullptr || (eq_count > exact_eq_limit &&
             !(limit <= 64 && cache.vector_dim >= 32 &&
               cache.vector_dim <= 4096))) &&
@@ -7405,9 +8198,6 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
             return true;
         }
     }
-    const size_t candidate_rows = eq_index == nullptr ? total_rows : eq_count;
-    const size_t posting_start =
-        eq_index == nullptr ? 0 : eq_index->group_offsets[eq_group];
     // Small LIMIT shapes keep the winner heap in fixed stack storage: the
     // comparator, PK tie-break, push/pop/admission order and final sorted order
     // are identical to the bounded priority queue below.  Larger LIMIT keeps
@@ -7477,28 +8267,53 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
                             static_cast<size_t>(cache.vector_dim),
                             prepared_exact_query);
     }
+    auto refresh_exact_cutoffs = [&]() {
+        const double worst = winners.worst().distance;
+        exact_cutoff_valid = exact_screen_cutoff(worst, exact_cutoff_sq);
+        exact_cutoff_worst = worst;
+        exact_float_cutoff_valid =
+            exact_cutoff_valid && exact_screen_selector.misses < 16 &&
+            exact_float_screen_cutoff(exact_cutoff_sq, cache.vector_dim,
+                                      exact_float_cutoff);
+    };
     // The O(1) cardinality checks above bind this built view to the current
     // table state. Every visibility mutation/lifecycle invalidates the view
     // before changing table.live, explicit transactions bypass it, and this
     // synchronous scan cannot interleave with a write. Per-row offset
     // revalidation would therefore be redundant.
     for (size_t candidate = 0; candidate < candidate_rows; ++candidate) {
+#ifdef MVDB_ANN_X86_INTRINSICS
+        if (scan_bound.empty() && cache.vector_dim == 128 &&
+            exact_screen_enabled && winners.size() == limit &&
+            candidate >= exact_screen_retry_at && exact_float_cutoff_valid &&
+            exact_screen_selector.misses < 16 && ann_simd_available()) {
+            candidate = compact_advance_coarse_128(
+                cache.vectors.data(), total_rows, exact_query,
+                scan_index == nullptr
+                    ? nullptr
+                    : scan_index->postings.data() + posting_start,
+                candidate, candidate_rows, exact_float_cutoff,
+                prepared_exact_query.kind, exact_screen_selector.misses,
+                exact_screen_misses);
+            if (candidate >= candidate_rows) break;
+        }
+#endif
 #ifdef MVDB_STAGE1_TEST_COUNTERS
         ++mvdb_stage1_candidate_rows;
-        if (eq_index == nullptr) ++mvdb_stage1_full_scan_rows;
+        if (scan_index == nullptr) ++mvdb_stage1_full_scan_rows;
 #endif
         size_t row = candidate;
-        if (eq_index != nullptr) {
+        if (scan_index != nullptr) {
             if (scan_bound.empty() && candidate + 2 < candidate_rows) {
                 const uint32_t future_row =
-                    eq_index->postings[posting_start + candidate + 2];
+                    scan_index->postings[posting_start + candidate + 2];
                 if (future_row < total_rows) {
                     prefetch_vector_row(cache.vectors.data(),
                                         cache.vectors.size(),
                                         cache.vector_dim, future_row);
                 }
             }
-            row = eq_index->postings[posting_start + candidate];
+            row = scan_index->postings[posting_start + candidate];
             if (row >= total_rows) {
                 compact_clear_data();
                 return false;
@@ -7587,8 +8402,14 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
         winner.row = row;
         if (winners.size() < limit) {
             winners.push(winner);
+            if (exact_screen_enabled && winners.size() == limit) {
+                refresh_exact_cutoffs();
+            }
         } else if (WinnerLess{}(winner, winners.worst())) {
             winners.replace_worst(winner);
+            if (exact_screen_enabled) {
+                refresh_exact_cutoffs();
+            }
         }
     }
     compact_note_exact_rows(table, candidate_rows);

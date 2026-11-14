@@ -1,0 +1,801 @@
+{
+  "round": "R28",
+  "type": "microdiagnostic; productionR17unchanged",
+  "decision": "Tentatively investigateahead8-firstinproductionwithquery-scopedboundsvalidation. Full-rowprefetchhasstronghighdimresultsbutclear8Dregression; notselectedasuniversalscheme. Missingstable256controlsmustbecheckedend-to-end.",
+  "production_binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "build_evidence": {
+    "exit_code": 0,
+    "command": [
+      "g++-13",
+      "-std=c++17",
+      "-O3",
+      "-DNDEBUG",
+      "-Wall",
+      "-Wextra",
+      "-Wpedantic",
+      "-ffp-contract=off",
+      "-fno-fast-math",
+      "-fexcess-precision=standard",
+      "-I.validation/optimization-20261114-r28/diagnostic/src",
+      ".validation/optimization-20261114-r28/prefetch.cpp",
+      "build/json.o",
+      "build/sql.o",
+      "build/util.o",
+      "-o",
+      ".validation/optimization-20261114-r28/prefetch"
+    ],
+    "diagnostic_source_sha256": "e82a6925f5d27ff8b67943edbabdac7735fec0151a7a7c26ff9d59715322d88f",
+    "diagnostic_binary_sha256": "210ebbfc75f56f8474b7e6b630ffc4b9aef92af7a38e603bced9e44cd1fc570f",
+    "production_binary_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+    "production_numeric_region_unchanged": true,
+    "object_sha256": {
+      "build/json.o": "a22aaca283309e03ef0612468adc91d035ffb6c1ddb7448c4425c4ca319d08a7",
+      "build/sql.o": "9eab1ddca7fd33e805bd87fd90295f602cdb2c47d84a4a82f3425e956c1d71e5",
+      "build/util.o": "7be1ae2fe2402de74937ffe8be96d21325b8ea2b609c43569f907ad3453c9a37"
+    }
+  },
+  "instruction_evidence": {
+    "symbols": [
+      {
+        "symbol": "_Z13scan_prefetchILm0ELb0EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 421,
+        "prefetcht0_instructions": 0,
+        "baseline": true
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm0ELb0EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm.constprop.0",
+        "bytes": 375,
+        "prefetcht0_instructions": 0,
+        "baseline": true
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm2ELb0EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 542,
+        "prefetcht0_instructions": 1,
+        "baseline": false
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm2ELb1EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 664,
+        "prefetcht0_instructions": 2,
+        "baseline": false
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm4ELb0EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 531,
+        "prefetcht0_instructions": 1,
+        "baseline": false
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm4ELb1EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 652,
+        "prefetcht0_instructions": 2,
+        "baseline": false
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm8ELb0EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 531,
+        "prefetcht0_instructions": 1,
+        "baseline": false
+      },
+      {
+        "symbol": "_Z13scan_prefetchILm8ELb1EEmPKfmmRKSt6vectorIfSaIfEERKS2_IS2_IjSaIjEESaIS8_EERKS2_IS2_ISt4pairImmESaISE_EESaISG_EEm",
+        "bytes": 652,
+        "prefetcht0_instructions": 2,
+        "baseline": false
+      }
+    ],
+    "note": "Verifier initially assumed7symbols; compiler also emitsbaselineconstpropclone, so counts actual6prefetchvariants plusallbaselineclones. No timing preceded final verification."
+  },
+  "plan": ".validation/optimization-20261114-r28/plan.json",
+  "full_results": ".validation/optimization-20261114-r28/summary.json",
+  "compact_results": [
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.09270058653119605,
+      "mean_plus_two_se_regression": -0.04959817575339811,
+      "median_edge_drift": 0.006887164820580813,
+      "usable": true
+    },
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": -0.1380606661449976,
+      "mean_plus_two_se_regression": 0.1410062163640881,
+      "median_edge_drift": 0.002941768823842078,
+      "usable": true
+    },
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.0905508281178625,
+      "mean_plus_two_se_regression": -0.0862859142641312,
+      "median_edge_drift": 0.002794483664982078,
+      "usable": true
+    },
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": -0.1304696201545981,
+      "mean_plus_two_se_regression": 0.1341006255766416,
+      "median_edge_drift": 0.004709820932032813,
+      "usable": true
+    },
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.04735295364405884,
+      "mean_plus_two_se_regression": -0.04203492173344055,
+      "median_edge_drift": 0.006404522705884974,
+      "usable": true
+    },
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": -0.1457945184263854,
+      "mean_plus_two_se_regression": 0.1514505800927625,
+      "median_edge_drift": 0.003371341350556418,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.02405407149019779,
+      "mean_plus_two_se_regression": -0.006448646209457867,
+      "median_edge_drift": 0.02514164498592581,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": 0.1142366998353753,
+      "mean_plus_two_se_regression": -0.10017726783736974,
+      "median_edge_drift": 0.022493479915193924,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.019659549671511466,
+      "mean_plus_two_se_regression": -0.001841188284496923,
+      "median_edge_drift": 0.03281237221383062,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.03161766644258947,
+      "mean_plus_two_se_regression": -0.016134918655848367,
+      "median_edge_drift": 0.009058339794489828,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.03408962148960172,
+      "mean_plus_two_se_regression": -0.01786337441472241,
+      "median_edge_drift": 0.022571045120276766,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": -0.029188553444588223,
+      "mean_plus_two_se_regression": 0.04349574254462093,
+      "median_edge_drift": 0.011836202091813415,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead2-first",
+      "relative_gain": -0.04771131741874095,
+      "mean_plus_two_se_regression": 0.056230039302159786,
+      "median_edge_drift": 0.007691179395244722,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead2-all",
+      "relative_gain": -0.12316834018047355,
+      "mean_plus_two_se_regression": 0.1413798589907153,
+      "median_edge_drift": 0.03922913697278424,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead4-first",
+      "relative_gain": -0.046316001916696055,
+      "mean_plus_two_se_regression": 0.05344798571972761,
+      "median_edge_drift": 0.014191541803096203,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead4-all",
+      "relative_gain": -0.10483653249015915,
+      "mean_plus_two_se_regression": 0.1175342172985562,
+      "median_edge_drift": 0.010568349447476075,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead8-first",
+      "relative_gain": -0.0061864024032773695,
+      "mean_plus_two_se_regression": 0.015525173493502954,
+      "median_edge_drift": 0.0193030791983099,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead8-all",
+      "relative_gain": -0.1207780877072009,
+      "mean_plus_two_se_regression": 0.1318683596524972,
+      "median_edge_drift": 0.02201053456992201,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.09023076603049027,
+      "mean_plus_two_se_regression": -0.07803574097775506,
+      "median_edge_drift": 0.02456627223110734,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": 0.19085326917547665,
+      "mean_plus_two_se_regression": -0.18120868388388264,
+      "median_edge_drift": 0.02711993882180886,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.09873455900001744,
+      "mean_plus_two_se_regression": -0.08376491237061909,
+      "median_edge_drift": 0.033425578847181364,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.1960344399141362,
+      "mean_plus_two_se_regression": -0.18732381816361482,
+      "median_edge_drift": 0.014800045266748978,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.07844756236690119,
+      "mean_plus_two_se_regression": -0.07130614377357081,
+      "median_edge_drift": 0.0246637267693159,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": 0.08289756551251067,
+      "mean_plus_two_se_regression": -0.0757538850668583,
+      "median_edge_drift": 0.014293484668470897,
+      "usable": true
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.004449492529809776,
+      "mean_plus_two_se_regression": 0.029842943444392266,
+      "median_edge_drift": 0.12294608568675629,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": 0.150685891789873,
+      "mean_plus_two_se_regression": -0.115542212629775,
+      "median_edge_drift": 0.045944126666531804,
+      "usable": true
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.03631543645651866,
+      "mean_plus_two_se_regression": 0.0114977898820618,
+      "median_edge_drift": 0.11802925589798387,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.16250074821938398,
+      "mean_plus_two_se_regression": -0.1316551714458328,
+      "median_edge_drift": 0.058103570944405464,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.053780015645831805,
+      "mean_plus_two_se_regression": -0.02487588656702687,
+      "median_edge_drift": 0.06736128084497339,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": 0.06150421480065076,
+      "mean_plus_two_se_regression": -0.023132854896931773,
+      "median_edge_drift": 0.060939541721929724,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.03344577247859681,
+      "mean_plus_two_se_regression": 0.026144602932230275,
+      "median_edge_drift": 0.09306476117672617,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": 0.22406538315405314,
+      "mean_plus_two_se_regression": -0.18241135377630188,
+      "median_edge_drift": 0.17644857322380264,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.04569735685881595,
+      "mean_plus_two_se_regression": -0.021301550029880587,
+      "median_edge_drift": 0.08802473620205237,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.2745580589693795,
+      "mean_plus_two_se_regression": -0.2465877888135043,
+      "median_edge_drift": 0.1720080316803188,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.10758191688930242,
+      "mean_plus_two_se_regression": -0.052753621919671916,
+      "median_edge_drift": 0.07092766703251577,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": 0.25939306298135223,
+      "mean_plus_two_se_regression": -0.22057075614270902,
+      "median_edge_drift": 0.037152738632394225,
+      "usable": true
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.029912292765892617,
+      "mean_plus_two_se_regression": -0.005542574538429882,
+      "median_edge_drift": 0.05549163918794742,
+      "usable": false
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": 0.1496699720289919,
+      "mean_plus_two_se_regression": -0.13666881039951972,
+      "median_edge_drift": 0.0424242902950018,
+      "usable": true
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.08213973661113015,
+      "mean_plus_two_se_regression": -0.04680470559381842,
+      "median_edge_drift": 0.09403235243114397,
+      "usable": false
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.23425467770745995,
+      "mean_plus_two_se_regression": -0.21598512723015184,
+      "median_edge_drift": 0.03815296180778996,
+      "usable": true
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.1765088143648403,
+      "mean_plus_two_se_regression": -0.16142848324903156,
+      "median_edge_drift": 0.0371600530728132,
+      "usable": true
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": 0.2591707152813555,
+      "mean_plus_two_se_regression": -0.2402797537113367,
+      "median_edge_drift": 0.028850561371740933,
+      "usable": true
+    }
+  ],
+  "selected_variant_results": [
+    {
+      "case": "tight8",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.04735295364405884,
+      "mean_plus_two_se_regression": -0.04203492173344055,
+      "median_edge_drift": 0.006404522705884974,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.03408962148960172,
+      "mean_plus_two_se_regression": -0.01786337441472241,
+      "median_edge_drift": 0.022571045120276766,
+      "usable": true
+    },
+    {
+      "case": "tight128",
+      "distribution": "contiguous",
+      "variant": "ahead8-first",
+      "relative_gain": -0.0061864024032773695,
+      "mean_plus_two_se_regression": 0.015525173493502954,
+      "median_edge_drift": 0.0193030791983099,
+      "usable": true
+    },
+    {
+      "case": "broad128",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.07844756236690119,
+      "mean_plus_two_se_regression": -0.07130614377357081,
+      "median_edge_drift": 0.0246637267693159,
+      "usable": true
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.053780015645831805,
+      "mean_plus_two_se_regression": -0.02487588656702687,
+      "median_edge_drift": 0.06736128084497339,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.10758191688930242,
+      "mean_plus_two_se_regression": -0.052753621919671916,
+      "median_edge_drift": 0.07092766703251577,
+      "usable": false
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.1765088143648403,
+      "mean_plus_two_se_regression": -0.16142848324903156,
+      "median_edge_drift": 0.0371600530728132,
+      "usable": true
+    }
+  ],
+  "invalid_comparisons": [
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.004449492529809776,
+      "mean_plus_two_se_regression": 0.029842943444392266,
+      "median_edge_drift": 0.12294608568675629,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.03631543645651866,
+      "mean_plus_two_se_regression": 0.0114977898820618,
+      "median_edge_drift": 0.11802925589798387,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.16250074821938398,
+      "mean_plus_two_se_regression": -0.1316551714458328,
+      "median_edge_drift": 0.058103570944405464,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.053780015645831805,
+      "mean_plus_two_se_regression": -0.02487588656702687,
+      "median_edge_drift": 0.06736128084497339,
+      "usable": false
+    },
+    {
+      "case": "tight256",
+      "distribution": "ann",
+      "variant": "ahead8-all",
+      "relative_gain": 0.06150421480065076,
+      "mean_plus_two_se_regression": -0.023132854896931773,
+      "median_edge_drift": 0.060939541721929724,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.03344577247859681,
+      "mean_plus_two_se_regression": 0.026144602932230275,
+      "median_edge_drift": 0.09306476117672617,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead2-all",
+      "relative_gain": 0.22406538315405314,
+      "mean_plus_two_se_regression": -0.18241135377630188,
+      "median_edge_drift": 0.17644857322380264,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.04569735685881595,
+      "mean_plus_two_se_regression": -0.021301550029880587,
+      "median_edge_drift": 0.08802473620205237,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead4-all",
+      "relative_gain": 0.2745580589693795,
+      "mean_plus_two_se_regression": -0.2465877888135043,
+      "median_edge_drift": 0.1720080316803188,
+      "usable": false
+    },
+    {
+      "case": "broad256",
+      "distribution": "ann",
+      "variant": "ahead8-first",
+      "relative_gain": 0.10758191688930242,
+      "mean_plus_two_se_regression": -0.052753621919671916,
+      "median_edge_drift": 0.07092766703251577,
+      "usable": false
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead2-first",
+      "relative_gain": 0.029912292765892617,
+      "mean_plus_two_se_regression": -0.005542574538429882,
+      "median_edge_drift": 0.05549163918794742,
+      "usable": false
+    },
+    {
+      "case": "large-tight128",
+      "distribution": "ann",
+      "variant": "ahead4-first",
+      "relative_gain": 0.08213973661113015,
+      "mean_plus_two_se_regression": -0.04680470559381842,
+      "median_edge_drift": 0.09403235243114397,
+      "usable": false
+    }
+  ],
+  "correctness": {
+    "SQL_queries_independentbitchecked": 96,
+    "SQL_result_rows": 960,
+    "R27candidate_traces_identical_all6": true,
+    "six_variants_allwarmupandtimestepchecksums_match_noprefetch": true,
+    "matrix_copies_added": 0,
+    "all_prefetch_addresses_withinfuturevectorandsamecluster_run": true
+  },
+  "local_docker": {
+    "commands": [
+      {
+        "name": "preflight-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r28-preflight",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.26467423600843176
+      },
+      {
+        "name": "preflight-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r28-preflight",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r28/preflight-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.326025635004044
+      },
+      {
+        "name": "preflight-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r28-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0319758580008056
+      },
+      {
+        "name": "extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r28-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r28-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0642545079899719
+      },
+      {
+        "name": "extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r28-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r28/minivectordb-docker-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03191745199728757
+      },
+      {
+        "name": "extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r28-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06417815000168048
+      },
+      {
+        "name": "frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0040389500063611194
+      },
+      {
+        "name": "diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007782902990584262
+      }
+    ],
+    "public20passed": true,
+    "image_id": "sha256:f92344a2f0be54279c22da851367605771aaca125e48bba8a3fa7ad38697f379"
+  },
+  "R20_inner_division": {
+    "assembly": ".validation/optimization-20261114-r28/r20-ann-main.asm",
+    "instruction": "0x346b6: div %r8; executed inside per-postingprefetchpath before0x346c6prefetcht0",
+    "source": "src/db.cpp prefetch_vector_row divides(vector_count-1)/dim; clusterloopalreadychecks future<count; caller validatesfullmatrixextent",
+    "conclusion": "Avoidableper-rowboundsdivisionverified, not provensolecauseofR20 regression.",
+    "archived_binary_sha256": "1bf137500022860028ba2e22b19d40b165f37d054a814af6990dfa60c86b4c80"
+  },
+  "next_plan": {
+    "next_round": "R29 productionexperiment; notimplemented",
+    "choice": "T0 firstcacheline lookahead8 onclusteredANNpostinglooponly",
+    "evidence": "tight8/ann: mean gain 4.74%, upper regression -4.20%; tight128/ann: mean gain 3.41%, upper regression -1.79%; tight128/contiguous: mean gain -0.62%, upper regression 1.55%; broad128/ann: mean gain 7.84%, upper regression -7.13%; large-tight128/ann: mean gain 17.65%, upper regression -16.14%. Tight256/broad256 drift-invalid and remain unproven.",
+    "new_sourcefinding": "ArchivedR20annmain at0x346b6 executes div %r8 inside everyprefetchiteration, followedbycompare/imul/prefetcht0. Caller compact_try_topk alreadyvalidatesvectors.size()==pks.size()*dim. Microbenchmark usesfuture<rows withwholematrixgeometryvalidatedoutside, so doesnotincludeR20divisioncost.",
+    "implementation": [
+      "Atann_try_topk entryaftercount/dimguards, overflow-safe boundcount<=cache.vectors.size()/dim validatesfullrowextent once; retainalloriginaleligibility/FP/IVFlifecycle",
+      "Internal pointer-only prefetcht0helper onx86/no-opnonx86; onlyconstructpointerafterfuture_row<count andsameclusterend-position>8; count<=size/dim proves multiplication/addresssafe",
+      "Usefutureposition+8 onclusterroute only; existingEQ/exactprefetchhelperstaysunchanged",
+      "No vectorcopy, allocation, diskformat, ordering, arithmetic, cost-routing or ANNprobe-policy change",
+      "InspectELF toconfirmactualprefetcht0andnointegerdivisionininnerprefetchloop; onequeryentrydivisionacceptable; preserveevidence ifcompilerdoesnothoist"
+    ],
+    "validation": [
+      "Native focused+original21preflightpairs, localDocker20",
+      "Tight128 paired16round firstprotection thenbroad128target",
+      "Tight8/256,far/island,additionalN/seeds andordinaryANN/exact128/256",
+      "Retainonlyafterallrequiredgates plusfullnormal/noSIMD/ASAN; strongscopeboundchecks/no-opunsupportedCPU",
+      "IfrejectedarchiveandrestoreexactR17+Docker20"
+    ],
+    "limits": [
+      "AvoidclaimingR20regressioncauseproven; divisionisverifiedavoidablework, end-to-endattributionunproven",
+      "No unchangedR20retry: differentlookaheadandhoistedvalidatedextent",
+      "Microselectionusestrainingfixtures; no blindholdout claim",
+      "No online authorization; goalcontinues"
+    ]
+  },
+  "limitations": [
+    "Microkernelgrouptraversal/checksum/prefetch workload only; no SQLscoregainclaim.",
+    "42comparisonsx16balancedrounds,all2688timedblocksretained. Unstableedge>5%comparisonsnotused; no unchangedretry.",
+    "All-cacheline variants harm8D by13-15%; continuousscanprefetchoftenregresses, so no globalhelperchangeproposed.",
+    "No productionoptimizationaccepted; noASAN/noSIMDclaimfortestharness.",
+    "Mean+2SE descriptive, noindependence-provenconfidenceinterval.",
+    "No online submission."
+  ]
+}

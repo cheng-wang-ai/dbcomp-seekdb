@@ -1,0 +1,117 @@
+{
+  "round": 38,
+  "decision": "Rejected; exact R17 restored. No adopted improvement.",
+  "candidate": "Original first4 ordered binary64 prefix; matching finite Clustered snapshot; query-local trial/backoff. Generic always-inline helper compiled as a four-iteration scalar loop.",
+  "candidate_hashes": {
+    "baseline": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r37/minivectordb-docker-restored",
+    "candidate": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r38/minivectordb-docker-preflight",
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "cb472e303d84dcf4c6b425d7d9083eee80d0b2632d05f9f8073f3c10432ceece",
+    "source_sha256": "4844de8bca41e4f9e9d261602d1332717d4ccf6cfad93576c4e5dd255427ec67",
+    "native_sha256": "07f82cad4f4314691d6fe54f7d3a3287682e1b27b18095cede544adb6d9ecd64",
+    "prospective_protocol_sha256": "11358891bb95a77ebab87c820a570109f5420fedec8952389b1b032dec3da2a0",
+    "candidate_revision": "R38 original-first4 ordered-double inline loop; no prior timing",
+    "method": "16 balanced ABBA/BAAB rounds,20000/block,CPU15; target mean<=-5%,upper<0,edge<5%; protected upper<2%; no retries."
+  },
+  "performance": {
+    "name": "broad128",
+    "mean_relative_regression": -0.003300232360865826,
+    "standard_error": 0.005605230455780423,
+    "mean_plus_two_se": 0.00791022855069502,
+    "median_edge_drift": 0.007578588320780472,
+    "rounds": 16,
+    "queries_per_version": 640000,
+    "passed": false,
+    "all_outputs_match_independent_bit_oracle": true,
+    "all_output_hashes_equal": true,
+    "cpu": 15,
+    "baseline_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+    "candidate_sha256": "cb472e303d84dcf4c6b425d7d9083eee80d0b2632d05f9f8073f3c10432ceece",
+    "blocks": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r38/image-performance/broad128/blocks.json",
+    "setup_costs": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r38/image-performance/broad128/setup.json"
+  },
+  "mean_minus_two_se": -0.014510693272426673,
+  "scope": "Actual Docker ELF local JSONL request latency, CPU15, 16 balanced fresh-process pairs, 640000 queries/version. Independent full-sort bits for every fixed16-pool response; descriptive mean +/-2SE only, no independence-proven confidence interval or formal score.",
+  "correctness": {
+    "numeric": {
+      "passed": true,
+      "cases": 6080,
+      "bound_checks": 6080,
+      "cutoff_checks": 60800,
+      "certified_rejections": 7706,
+      "tie_checks": 6080,
+      "guard_page_prefix": true
+    },
+    "focused_checks_each": 115,
+    "builds": [
+      "native",
+      "noSIMD",
+      "ASAN/UBSAN"
+    ],
+    "asan_leak_detection": false,
+    "native_legacy_range_adversarial_preflight": "passed",
+    "candidate_public_docker": 20,
+    "restored_public_docker": 20
+  },
+  "audit": {
+    "numeric": {
+      "passed": true,
+      "cases": 6080,
+      "bound_checks": 6080,
+      "cutoff_checks": 60800,
+      "certified_rejections": 7706,
+      "tie_checks": 6080,
+      "guard_page_prefix": true
+    },
+    "focused_per_build": {
+      "native": 115,
+      "nosimd": 115,
+      "asan_ubsan_no_leaks": 115
+    },
+    "native_codegen": "Inlined scalar four-iteration cvtss2sd/subsd/mulsd/addsd loop; count4, strict ordered accumulation, no fused multiply-add. compact-native.asm 36a3e..36a70.",
+    "static_codegen": "Same inlined four-iteration loop in compact-static.asm 43821e..438250; no prefix function call.",
+    "full_float_kernels": "Unchanged from R17 source; no Dim32 or dedicated prefix float kernel.",
+    "route_preflight_passed": true,
+    "supervisor_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "performance_started": false
+  },
+  "retained_source_hashes": {
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/db.cpp": "f731722d8945ac9c4ade284799458c8f4181a0c15a6f9674e03253764329246c",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18"
+  },
+  "retained_native_sha256": "28756af2f8f3d802dc997900eb072a2e3bd8307e35a755197522dc51814c51b2",
+  "retained_static_sha256": "ca47f3819651ae28f169ab5ac6bca367fe576fc04bf221bebd68813795743e41",
+  "commands_and_logs": [
+    "build-commands.json",
+    "focused-commands.json",
+    "instrumented-commands.json",
+    "verify-commands.json",
+    "preflight-docker-commands.json",
+    "restored-docker-commands.json",
+    "restore-native-command.json",
+    "performance-command-record.json",
+    "image-performance/primary-run.log"
+  ],
+  "unrun": [
+    "3 ordinary controls",
+    "10 warm exact/filter controls",
+    "11 remaining cluster controls",
+    "6 cold range and4 EQ controls",
+    "Later full native and additional ASAN acceptance suites"
+  ],
+  "limits": [
+    "No online evaluation/submission.",
+    "No causal attribution from timing alone.",
+    "3 abnormal-FP SQL requests check screening disabled, not an RNE output oracle.",
+    "Later controls were not run because the first complete gate failed."
+  ],
+  "evidence_directory": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r38",
+  "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/exact-prefix4-r38"
+}

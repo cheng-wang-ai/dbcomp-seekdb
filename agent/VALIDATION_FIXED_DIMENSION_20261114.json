@@ -1,0 +1,523 @@
+{
+  "round": "R14 fixed-dimension single-row coarse kernels",
+  "completed_local_date": "2026-11-14",
+  "status": "RETAINED; continuous optimization remains active",
+  "change": "128/256 dimensions fully unroll the existing four-chain AVX2/FMA coarse kernel. Same per-chain arithmetic and reduction; no new allocation, exact keys/heap/guards/ANN policy unchanged. Other dimensions retain the original generic loop after two dimension checks.",
+  "baseline_binary_sha256": "655c77d3568c475ece858067bda6b628b7803fe70834be40277a8781175073f5",
+  "current_binary_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+  "source_hashes": {
+    "src/db.cpp": "5933d657ea91ced766ea0f82bf20532c81e72169e3c33d35cb97d81646b8d9ae",
+    "src/db.h": "444a6aa70f685403d30165bb432c9cbe582446cb257aae0268f163eae75a6017",
+    "src/json.cpp": "8edf9b15ad07dbb10b04afe03de73824e13a602b638e907b590050b5f60abfad",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "5060e8258c4e9dedf0f06eda6014f87d06f7d1249c706fb5ac6008b68b398d84",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "11186d1e189bf4cd80b7a77378ae001a9415576d715a982888511be2bed337f2",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+  },
+  "plan": {
+    "hypothesis": "Specialize existing single-row float coarse kernel for128/256 dimensions, unrolling fixed4/8 iterations while keeping each accumulator and reduction order identical. Outer scanner unchanged.",
+    "baseline_sha256": "655c77d3568c475ece858067bda6b628b7803fe70834be40277a8781175073f5",
+    "first_gate": [
+      "mixed exact128",
+      "mixed ann128",
+      "mixed exact256"
+    ],
+    "next_controls_if_gain": [
+      "zeros128",
+      "tail127",
+      "tail129"
+    ],
+    "benchmark": {
+      "rows": 10000,
+      "queries": 30000,
+      "warmup": 100,
+      "runs": [
+        "A1",
+        "B",
+        "A2"
+      ],
+      "drift_limit": 0.05
+    },
+    "acceptance": "At least two valid ordinary-query gains against both baselines and no valid >5% control regression against both; otherwise reject. No unchanged-candidate timing retries to cherry-pick. Full numeric/ASAN/noSIMD and Docker public20 before retention.",
+    "reference": "Prior primary-source Faiss fixed-dimensional distance optimizations and own R13 hotspot evidence; independent implementation, no library/code download."
+  },
+  "timing": {
+    "status": "passes timing gate; final correctness validation complete",
+    "baseline_drift_all_below_5_percent": true,
+    "common_shapes": [
+      {
+        "name": "fixed-random128",
+        "valid": true,
+        "drift": 0.02682858374058748,
+        "gain_A1": 0.006212887421740976,
+        "gain_A2": 0.032178176265763025,
+        "cold_A1": 0.02165401900128927,
+        "cold_B": 0.021932745003141463,
+        "cold_A2": 0.021600217005470768,
+        "load_s": {
+          "A1": 0.19602064100035932,
+          "B": 0.19558760399377206,
+          "A2": 0.19293344000470825
+        }
+      },
+      {
+        "name": "fixed-ann128",
+        "valid": true,
+        "drift": 0.0022614159349913713,
+        "gain_A1": 0.03859432730010648,
+        "gain_A2": 0.036415261417561684,
+        "cold_A1": 0.021298344996466767,
+        "cold_B": 0.02019450799707556,
+        "cold_A2": 0.021418644006189425,
+        "load_s": {
+          "A1": 0.191343851001875,
+          "B": 0.1992483389985864,
+          "A2": 0.18988291200366803
+        }
+      },
+      {
+        "name": "fixed-random256",
+        "valid": true,
+        "drift": 0.013856025724657245,
+        "gain_A1": 0.1860208572261265,
+        "gain_A2": 0.17458387009663845,
+        "cold_A1": 0.026068199003930204,
+        "cold_B": 0.025755745002243202,
+        "cold_A2": 0.026267592002113815,
+        "load_s": {
+          "A1": 0.2870312640006887,
+          "B": 0.29272299900185317,
+          "A2": 0.2895183700020425
+        }
+      }
+    ],
+    "controls": [
+      {
+        "name": "fixed-zero128",
+        "valid": true,
+        "drift": 0.0037128924601989963,
+        "gain_A1": -0.01016791456944266,
+        "gain_A2": -0.006431143963311792,
+        "cold_A1": 0.02094693099934375,
+        "cold_B": 0.021963701998174656,
+        "cold_A2": 0.02194739099650178,
+        "load_s": {
+          "A1": 0.10462089599604951,
+          "B": 0.10516528499283595,
+          "A2": 0.10810385399963707
+        }
+      },
+      {
+        "name": "fixed-tail127",
+        "valid": true,
+        "drift": 0.018399120725157078,
+        "gain_A1": 0.005697409399754605,
+        "gain_A2": 0.023661185123327266,
+        "cold_A1": 0.020902666998154018,
+        "cold_B": 0.020865359001618344,
+        "cold_A2": 0.02103010000428185,
+        "load_s": {
+          "A1": 0.191798555002606,
+          "B": 0.19622029900347115,
+          "A2": 0.1893336540015298
+        }
+      },
+      {
+        "name": "fixed-tail129",
+        "valid": true,
+        "drift": 0.01146287876091061,
+        "gain_A1": -0.002907346516390019,
+        "gain_A2": 0.00845857265172345,
+        "cold_A1": 0.021792916995764244,
+        "cold_B": 0.02225730499776546,
+        "cold_A2": 0.020569624000927433,
+        "load_s": {
+          "A1": 0.1937008489985601,
+          "B": 0.19330348800576758,
+          "A2": 0.19015755799773615
+        }
+      }
+    ],
+    "limitations": [
+      "Native local CPU15 measurements; not exclusive-host and not official cgroup score.",
+      "Small128D exact gain is weak, zero-input regression0.6%-1.0% retained.",
+      "All measured ID order and binary64 distance bits match both baselines; five independent truth queries per shape.",
+      "No retention until normal/noSIMD/sanitizer and Docker public20 validation completes."
+    ]
+  },
+  "validation": {
+    "kernel_differential": {
+      "records": [
+        {
+          "label": "A",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-I.validation/optimization-20261114-r14/baseline/src",
+            ".validation/optimization-20261114-r14/coarse_kernel_helper.cpp",
+            ".validation/optimization-20261114-r14/baseline/build/sql.o",
+            ".validation/optimization-20261114-r14/baseline/build/json.o",
+            ".validation/optimization-20261114-r14/baseline/build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r14/coarse-A"
+          ],
+          "seconds": 7.755352787004085,
+          "source_sha256": "efc569c8e18edda3757568957388309ea46b55ffa3a5fd69b7feedf7375444f8"
+        },
+        {
+          "label": "B",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            ".validation/optimization-20261114-r14/coarse_kernel_helper.cpp",
+            "build/sql.o",
+            "build/json.o",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r14/coarse-B"
+          ],
+          "seconds": 7.6215975809973315,
+          "source_sha256": "5933d657ea91ced766ea0f82bf20532c81e72169e3c33d35cb97d81646b8d9ae"
+        }
+      ],
+      "byte_identical": true,
+      "cases": 7744,
+      "sha256": "57bcb6728cf0d31d095bb9f36906628d98476d2b5133f589d20061f63576c098"
+    },
+    "asan_kernel_transcript_matches_both_normal_transcripts": true,
+    "existing_numerical_helper": "Native and ASAN:583 exact checks and89 next-down checks; noSIMD disabled path also passes.",
+    "normal_focused_commands": [
+      {
+        "name": "counter-build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13",
+          "CPPFLAGS=-Isrc -DMVDB_STAGE1_TEST_COUNTERS -DMVDB_STAGE2_TEST_COUNTERS",
+          "BUILD_DIR=.validation/optimization-20261114-r14/counters"
+        ],
+        "exit_code": 0,
+        "duration_s": 10.941359893004119
+      },
+      {
+        "name": "build-exact_simd_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/exact_simd_helper.cpp",
+          ".validation/optimization-20261114-r14/counters/db.o",
+          ".validation/optimization-20261114-r14/counters/sql.o",
+          ".validation/optimization-20261114-r14/counters/json.o",
+          ".validation/optimization-20261114-r14/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r14/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5656469349996769
+      },
+      {
+        "name": "build-ann_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/ann_counter_helper.cpp",
+          ".validation/optimization-20261114-r14/counters/db.o",
+          ".validation/optimization-20261114-r14/counters/sql.o",
+          ".validation/optimization-20261114-r14/counters/json.o",
+          ".validation/optimization-20261114-r14/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r14/ann_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6158830179992947
+      },
+      {
+        "name": "build-stage1_counter_helper",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-Isrc",
+          "-DMVDB_STAGE1_TEST_COUNTERS",
+          "-DMVDB_STAGE2_TEST_COUNTERS",
+          "tests/stage1_counter_helper.cpp",
+          ".validation/optimization-20261114-r14/counters/db.o",
+          ".validation/optimization-20261114-r14/counters/sql.o",
+          ".validation/optimization-20261114-r14/counters/json.o",
+          ".validation/optimization-20261114-r14/counters/util.o",
+          "-o",
+          ".validation/optimization-20261114-r14/stage1_counter_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.5656686670045019
+      },
+      {
+        "name": "exact_simd_helper",
+        "command": [
+          ".validation/optimization-20261114-r14/exact_simd_helper"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.01615259599930141
+      },
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r14/run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.4652654000019538
+      },
+      {
+        "name": "range_postings_tests",
+        "command": [
+          "python3",
+          "tests/range_postings_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r14/range_postings_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 2.0686886479961686
+      },
+      {
+        "name": "ann_filter_adversarial_tests",
+        "command": [
+          "python3",
+          "tests/ann_filter_adversarial_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r14/ann_filter_adversarial_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6156571879982948
+      }
+    ],
+    "full_validation_commands_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r14/fixed-validation-commands.json",
+    "full_validation_command_count": 27,
+    "all_full_commands_exit_zero": true,
+    "suite_summaries": [
+      {
+        "suite": "fixed-ann-tests",
+        "tests": 28,
+        "passed": true
+      },
+      {
+        "suite": "fixed-asan-compact_v4_tests",
+        "tests": 5,
+        "passed": true
+      },
+      {
+        "suite": "fixed-asan-range_postings_tests",
+        "tests": 1,
+        "passed": true
+      },
+      {
+        "suite": "fixed-asan-run_tests",
+        "tests": 18,
+        "passed": true
+      },
+      {
+        "suite": "fixed-docker-range",
+        "tests": 1,
+        "passed": true
+      },
+      {
+        "suite": "fixed-legacy-postings",
+        "tests": 4,
+        "passed": true
+      },
+      {
+        "suite": "fixed-native-compact_v4_tests",
+        "tests": 6,
+        "passed": true
+      },
+      {
+        "suite": "fixed-native-exact_threshold_tests",
+        "tests": 7,
+        "passed": true
+      },
+      {
+        "suite": "fixed-native-stage4_tests",
+        "tests": 2,
+        "passed": true
+      },
+      {
+        "suite": "fixed-native-stage5_tests",
+        "tests": 3,
+        "passed": true
+      },
+      {
+        "suite": "fixed-native-topk_v3_tests",
+        "tests": 2,
+        "passed": true
+      },
+      {
+        "suite": "fixed-native-utf8_order_tests",
+        "tests": 1,
+        "passed": true
+      },
+      {
+        "suite": "fixed-nosimd-range",
+        "tests": 1,
+        "passed": true
+      },
+      {
+        "suite": "fixed-range-counter-corrected",
+        "tests": 1,
+        "passed": true
+      },
+      {
+        "suite": "range_postings_tests",
+        "tests": 1,
+        "passed": true
+      },
+      {
+        "suite": "run_tests",
+        "tests": 19,
+        "passed": true
+      }
+    ],
+    "range_counter_cases": 29,
+    "docker_public_cases": 20,
+    "docker_image_id": "sha256:0df731913bceb4a386c2d5b777bd6e2ccddff6fb6bee3cab5da889ec2d8de794",
+    "docker_binary_sha256": "eb601afcff080c0e15e974b2320eff65039cf3ea4db29c427546251f58283668",
+    "docker_commands_file": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r14/fixed-docker-commands.json",
+    "launcher_error_preserved": {
+      "failure": "Range counter test supplied ann_counter_helper which accepts E/A prefixed commands and emits JSON/state, while the test requires raw SQL STEP counters from stage1_counter_helper.",
+      "evidence": "range_oracle passed; empty STEP list caused IndexError. Wrong helper command recorded.",
+      "fix": "Use the existing stage1_counter_helper, fresh output directory; production code unchanged.",
+      "scope": "Launcher error, no database correctness failure inferred."
+    },
+    "frozen_inputs_unchanged": true,
+    "diff_check_passed": true
+  },
+  "source_review": {
+    "review_file_sha256": "386238f2bf65276862f49036f1b2089c90706e47796866509e63fb2af9b7bdb2",
+    "source_sha256": "5933d657ea91ced766ea0f82bf20532c81e72169e3c33d35cb97d81646b8d9ae",
+    "binary_sha256": "cab9825d6bf99c69b348b226a9a2afa441acb1410a7a4062ca953485a6007599",
+    "review": [
+      "Same single-row four-lane-chain coarse kernel, fixed dimensions128/256 only; no source arithmetic reassociation or new allocations.",
+      "Generic dimensions, exact ordered binary64 keys, heap order, guards, filters and ANN parameters unchanged.",
+      "Compiler assembly and baseline/candidate bit transcripts required; no gain asserted before A/B/A."
+    ],
+    "review_limit": "Implementer review, not independent review.",
+    "assembly_evidence": {
+      "path": ".validation/optimization-20261114-r14/kernel-assembly.txt",
+      "128_entry": "0xc00",
+      "256_entry": "0x910",
+      "observation": "Fully unrolled straight-line sub/FMA sequences; shared original reduction, no stack spills in fixed paths. Runtime dimension branches remain once per kernel call."
+    },
+    "kernel_evidence": {
+      "records": [
+        {
+          "label": "A",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-I.validation/optimization-20261114-r14/baseline/src",
+            ".validation/optimization-20261114-r14/coarse_kernel_helper.cpp",
+            ".validation/optimization-20261114-r14/baseline/build/sql.o",
+            ".validation/optimization-20261114-r14/baseline/build/json.o",
+            ".validation/optimization-20261114-r14/baseline/build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r14/coarse-A"
+          ],
+          "seconds": 7.755352787004085,
+          "source_sha256": "efc569c8e18edda3757568957388309ea46b55ffa3a5fd69b7feedf7375444f8"
+        },
+        {
+          "label": "B",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-DNDEBUG",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            ".validation/optimization-20261114-r14/coarse_kernel_helper.cpp",
+            "build/sql.o",
+            "build/json.o",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r14/coarse-B"
+          ],
+          "seconds": 7.6215975809973315,
+          "source_sha256": "5933d657ea91ced766ea0f82bf20532c81e72169e3c33d35cb97d81646b8d9ae"
+        }
+      ],
+      "byte_identical": true,
+      "cases": 7744,
+      "sha256": "57bcb6728cf0d31d095bb9f36906628d98476d2b5133f589d20061f63576c098"
+    }
+  },
+  "research": {
+    "date": "2026-11-14",
+    "sources": [
+      {
+        "url": "https://github.com/facebookresearch/faiss/wiki/How-to-make-Faiss-run-faster/52350fe6988be1d69f1390e26354b851df58d65e",
+        "observation": "Documents dimension-specific distance kernels and fused kernels; motivates measuring fixed dimensions rather than assuming generic unrolling helps."
+      },
+      {
+        "url": "https://github.com/facebookresearch/faiss/blob/main/faiss/docs/simd_dynamic_dispatch_migration.md",
+        "observation": "Documents dispatching once around a block to avoid per-distance dispatch overhead; potential later investigation, not implemented here."
+      }
+    ],
+    "implementation": "Independent implementation of existing arithmetic. No library, external runtime dependency, or source copied. No claim that Faiss uses this exact128/256 kernel."
+  },
+  "validation_limits": [
+    "Native CPU15 local A/B/A comparisons, not exclusive-host or official cgroup performance scores. No online submission/evaluation.",
+    "128D exact gain0.6%-3.2% is small; ANN1283.6%-3.9% and exact25617.5%-18.6% are the principal measured gains.",
+    "Zero128 regression0.6%-1.0% retained; tail129 mixed -0.29%/+0.85%, no gain claim. All six baseline drifts below5%.",
+    "ASAN/UBSAN used controlled environment with detect_leaks=0 because of ptrace environment; leak detection was NOT performed.",
+    "No independent external reviewer; implementer proof, compiled assembly, differential/guard-page and full suites are the evidence."
+  ],
+  "baseline_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r11-before-fixed-r14",
+  "baseline_relocated_from": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r14/baseline",
+  "raw_evidence": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r14",
+  "test_source": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/tests/coarse_kernel_differential.cpp",
+  "next": "Investigate remaining per-candidate dispatch/control overhead and dimensions not covered by128/256 specialization, using own profiling and source-level research; preserve this newly validated baseline."
+}
