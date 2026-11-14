@@ -1,0 +1,501 @@
+{
+  "date": "2026-11-14",
+  "scope": "R55 candidate evaluated against R54; goal remains active",
+  "change_attempted": "Bypass duplicate coarse and fine bound kernels after a fused 128D coarse survivor; retain authoritative ordered-double distance and PK ordering.",
+  "decision": {
+    "round": 55,
+    "slug": "fused-direct-rerank-r55",
+    "status": "NOT_PROMOTED_UNCERTAIN",
+    "retained_baseline": "R54",
+    "candidate_image": "sha256:6631b1fe10f82480cd6b317e13be586a90ea42b15d6f4de22b47a98faad2908b",
+    "shape": {
+      "whole_run_E_medians": {
+        "A": 0.49864392164768023,
+        "B": 0.5010274829334769
+      },
+      "median_difference": 0.0023835612857966426,
+      "paired_delta_mean": -0.0007559072322725408,
+      "paired_delta_standard_error": 0.002494029453168866,
+      "grid_positive_count": 245,
+      "grid_count": 256
+    },
+    "confirmation": {
+      "whole_run_E_medians": {
+        "A": 0.4953119550538938,
+        "B": 0.4972099482735628
+      },
+      "median_difference": 0.001897993219668992,
+      "paired_delta_mean": 0.00041277237838825237,
+      "paired_delta_standard_error": 0.0011278745238368318,
+      "grid_positive_count": 183,
+      "grid_count": 256
+    },
+    "positive_triplets": 5,
+    "triplets": 12,
+    "mean_triplet_delta": -5.3250000000000054e-05,
+    "median_triplet_delta": -0.00022599999999997622,
+    "reason": "Pooled 18-run median and sensitivity screening favor candidate, but actual chronological median-of-three diagnostics improve only 5/12 and combined triplet mean is near zero. Shape paired mean is negative, confirmation paired mean positive but smaller than observed SE. Under the predeclared paired-noise assessment, evidence does not establish a preferable aggregate-score candidate. Preserve rather than declare proven slower; no per-metric regression veto and no 5% minimum.",
+    "all_outputs_bitwise_equal": true,
+    "containers": 72,
+    "query_responses_checked": 396000,
+    "no_online_evaluation": true,
+    "limits": [
+      "Local reference and resource window differ from official rules.",
+      "Pooled median of 18 runs is diagnostic, not the official three-round aggregation.",
+      "No statistical confidence or probability claim is attached to grid counts or descriptive SE."
+    ]
+  },
+  "candidate_source_and_proof": {
+    "src_sha256": {
+      "src/db.cpp": "6929631c14b791904740558b2279812c5537ee0cfc151d75db44c397d427e77d",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "a8761a4afd4ff96083ea09c7f6125f6331bafa5a9f42d6897db3219593e98f61",
+    "proof": [
+      "The fused scanner and all certified rejection comparisons are unchanged. It returns a candidate position that has not been certified for rejection.",
+      "After normal posting bounds and residual predicate validation, bypassing optional float and double screens sends this row to the unchanged ordered-binary64 sum, sqrt, finite validation and distance/PK winner comparator. Skipping a filter cannot cause a true winner to be omitted.",
+      "Any coarse-survivor false positives are recomputed exactly and rejected by the same winner comparison. No approximation becomes a heap key or output.",
+      "A survivor increments the miss counters and retains the existing 16-miss/64-row backoff, bounding extra work on ties; the fused scanner still resets misses on rejection.",
+      "Unsupported architecture/fenv, other dimensions or residual predicates retain the old screening path. No new memory allocation, disk format or lifecycle behavior."
+    ],
+    "limits": [
+      "The behavioral proof establishes correctness, not a speed gain.",
+      "Intermediate per-row instrumentation can differ where the former fine screen rejected a fused survivor."
+    ]
+  },
+  "candidate_docker_elf_sha256": "27cc858c7ca73fc8b98cdacebad7dfc4cf80c2ba015ad03fdd36c755a55ac42a",
+  "native_commands": [
+    {
+      "name": "build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "duration_s": 8.1822119080025
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5155347840045579
+    },
+    {
+      "name": "stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/stage4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11416746999020688
+    },
+    {
+      "name": "stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/stage5_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.2646473549975781
+    },
+    {
+      "name": "exact_threshold_tests",
+      "command": [
+        "python3",
+        "tests/exact_threshold_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/exact_threshold_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.1692507859988837
+    },
+    {
+      "name": "heap_replacement_tests",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/heap_replacement_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5150959159946069
+    },
+    {
+      "name": "ann_numeric_adversarial_tests",
+      "command": [
+        "python3",
+        "tests/ann_numeric_adversarial_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/ann_numeric_adversarial_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.6681881020049332
+    },
+    {
+      "name": "build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O1",
+        "-g0",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/main.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r55/minivectordb-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 23.517833655001596
+    },
+    {
+      "name": "exact_threshold_tests-asan",
+      "command": [
+        "python3",
+        "tests/exact_threshold_tests.py",
+        "--binary",
+        ".validation/optimization-20261114-r55/minivectordb-asan",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/exact_threshold_tests-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 3.170408445002977
+    },
+    {
+      "name": "heap_replacement_tests-asan",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        ".validation/optimization-20261114-r55/minivectordb-asan",
+        "--work-dir",
+        ".validation/optimization-20261114-r55/heap_replacement_tests-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.9659905080043245
+    }
+  ],
+  "docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r55-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 12.6448769790004
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r55-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r55/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.426741252987995
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r55-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03199107199907303
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r55-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r55-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06392663400038145
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r55-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r55/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03188281699840445
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r55-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06394466200436
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0037469319941010326
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0076319469953887165
+    }
+  ],
+  "correctness_summary": {
+    "run_tests": {
+      "passed": true,
+      "test_count": 19
+    },
+    "stage4_tests": {
+      "passed": true,
+      "test_count": 2
+    },
+    "stage5_tests": {
+      "passed": true,
+      "test_count": 3
+    },
+    "exact_threshold_tests": {
+      "passed": true,
+      "test_count": 7
+    },
+    "heap_replacement_tests": {
+      "passed": true,
+      "test_count": 3
+    },
+    "exact_threshold_tests-asan": {
+      "passed": true,
+      "test_count": 7
+    },
+    "heap_replacement_tests-asan": {
+      "passed": true,
+      "test_count": 3
+    },
+    "numeric_adversarial": {
+      "check_count": 24,
+      "failure_count": 0
+    }
+  },
+  "performance_commands": [
+    {
+      "command": "env -i PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 python3 .validation/optimization-20261114-r55/score_workload.py",
+      "exit_code": 0
+    },
+    {
+      "command": "env -i PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 python3 .validation/optimization-20261114-r55/score_confirm.py",
+      "exit_code": 0
+    }
+  ],
+  "shape_analysis": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/r55-aggregate-analysis.json",
+  "confirmation_analysis": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/r55-confirm-aggregate-analysis.json",
+  "triplet_analyses": [
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/analyze_r55_attribution.json",
+    "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/analyze_r55_confirm_attribution.json"
+  ],
+  "raw_evidence_dir": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r55",
+  "candidate_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/fused-direct-rerank-r55",
+  "restored": {
+    "native_sha256": "220fbf2f5db7273d81394b80fe875f685491790cd4d88e751f478bc04fe4e97c",
+    "docker_elf_sha256": "20ed268f95d88f76edf2b790480a3316e32d46c07597b9b3551a86b7d9300874",
+    "matches_prior_R54": true,
+    "docker_image": "sha256:1dd36a68bbdb2d76aaea997e5c9a243229a98cf431eabe1b252f296e9bd56770",
+    "source_hashes_match_R54": true,
+    "public20_passed": true,
+    "additional_128D_high_churn_test_passed": true
+  },
+  "restore_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r55-restored-r54",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 12.792745275990455
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r55-restored-r54",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r55/restore-r54/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.426491407997673
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r55-restored-r54"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03204902500147
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r55-restored-r54-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r55-restored-r54"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06405026599531993
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r55-restored-r54-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r55/restore-r54/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06398430898843799
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r55-restored-r54-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06401175700011663
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0037900500028626993
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007726201001787558
+    }
+  ],
+  "retained_test_change": "tests/heap_replacement_tests.py adds 128D to exercise fused-survivor/tie/high-churn cases; passes restored R54.",
+  "next_research": {
+    "status": "research direction only; no PDX implementation or speed claim",
+    "source": "https://arxiv.org/html/2503.04422v1",
+    "official_code_reference": "https://github.com/cwida/PDX",
+    "bibliography": "Leonardo Kuffo, Elena Krippner, Peter Boncz; PDX: A Data Layout for Vector Similarity Search; SIGMOD 2025",
+    "paper_idea": "Store dimensions vertically inside blocks and process multiple vectors together. Distinguish exact lower-bound pruning from probabilistic dimension pruning.",
+    "workspace_distinction": "R36 experimented with clustered whole-row permutations and inverse row maps; this is distinct from block-local dimension transposition. No R36 production layout was adopted.",
+    "next_experiment": "Independent kernel diagnostic comparing current fused row-major 128D scan with a block-transposed conservative float screen. Preserve ordered-double reranking. Measure unfiltered and equality-posting paths and projection/gather costs before production integration.",
+    "constraints": [
+      "No imported library or source implementation.",
+      "Do not adopt probabilistic pruning for exact mode.",
+      "A second vector copy adds about 5.12 MB at N10000,D128; charge actual capacity to shared budget and assess full E, rather than reject memory regression automatically.",
+      "A microbenchmark cannot establish production benefit: lifecycle/invalidation, total cgroup peak, build/warmup and public Docker checks remain required for a production round.",
+      "Prefer a fixed kernel experiment over a parameter sweep; retain all outcomes."
+    ]
+  },
+  "limits": [
+    "No formal R55 score or online submission.",
+    "No unsupported-target or new fenv regression claimed; those paths are structurally unchanged.",
+    "ASAN/UBSAN covered full current candidate with exact-threshold and churn tests; leak detection disabled.",
+    "Pooled E diagnostics do not substitute for official three-round aggregation; all raw results retained."
+  ],
+  "conversation_json": "Unchanged; no artificial student contribution."
+}

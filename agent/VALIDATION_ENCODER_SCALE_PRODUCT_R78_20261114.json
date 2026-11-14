@@ -1,0 +1,5921 @@
+{
+  "date": "2026-11-14",
+  "scope": "R78 production exact byte-encoder scale hoisting experiment",
+  "decision": {
+    "round": 78,
+    "slug": "encoder-scale-hoist-r78",
+    "status": "NOT_PROMOTED",
+    "baseline": "R73",
+    "mean_median3_delta": -0.0056935000000000084,
+    "descriptive_se": 0.003129029804374947,
+    "triplet_positive": "3/6",
+    "grid_positive": "13/256",
+    "confirmation": "NOT_RUN: initial complete-round aggregate and sensitivity gates did not pass",
+    "reason": "R77 isolated preparation gain did not produce positive full-product T/B/M benefit in this fixed experiment. Preserve all observations; no per-metric veto, arbitrary speed threshold or universal slowdown claim. R73 restored exactly.",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/encoder-scale-hoist-r78"
+  },
+  "plan": {
+    "round": 78,
+    "slug": "encoder-scale-hoist-r78",
+    "baseline": "R73",
+    "baseline_image": "sha256:cc922926831a6fef32f47e1aaba7e8df86a4ab1183af7e2ab285e61c0c6ff4be",
+    "fixed_before_timing": true,
+    "source_change": "src/db.cpp only: hoist exact power-of-two scale once per128D encoding, replace per-coordinate ldexp by binary64 multiplication. Preserve state/exponent guard and residual operation order.",
+    "hypothesis": "R77 encoding prep halves and mixed query improvements may produce positive complete T/B/M efficiency. No added cache memory.",
+    "provenance": "R77 diagnostic: all278 exponents,567147 finite scale comparisons,373914 encodings; native/forcedAVX2/ASAN exact.18/24 query paired means,7/12 broad,6/6 preparation means favorable. No product measurements yet.",
+    "ownership_audit": [
+      "No cache/lifecycle/transaction/ownership change or allocation. One local double scale computed only after original state/exponent guard.",
+      "All row and query encoding use the same production helper. Arithmetic order after scaling unchanged; factor and finite float32 products exact in admitted range."
+    ],
+    "validation": [
+      "Actual helper vs preserved original encoder; all278 exponents, accepted and rejected inputs, codes/radius bits and fenv guards",
+      "Existing numeric/fullsort/bounds and actual Database lifecycle native+ASAN+forcedAVX2; core/heap suites",
+      "Docker20;36-container complete T/B/M; conditional36long confirmation"
+    ],
+    "measurement": {
+      "containers": 36,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "N": 10000,
+      "D": 128,
+      "Q": 1000,
+      "K": 10,
+      "batch": 100,
+      "half_filtered": true,
+      "cpu": 15,
+      "primary": "For each seed and chronological same-label occurrence, aggregate 3 complete round E values via official median3 and round6. Mean of six paired triplet deltas is expected local median3 benefit. Pooled18 median is secondary only.",
+      "sensitivity": "256 reference scalings, same complete-run then median3 aggregation; positive mean paired-triplet delta in a majority of settings",
+      "confirmation": "Run 10000-query paired sequence only if primary mean delta>0 and majority sensitivity positive. Normalize query duration to1000 for diagnostic formula; all observations retained.",
+      "promotion": "Correctness/resource gates plus positive primary mean median3 delta and majority sensitivity in both shape and conditional confirmation. Review paired noise; no individual-metric veto or 5% threshold."
+    },
+    "limits": [
+      "Local reference is R73, not official fixed baseline",
+      "No official score scaling known",
+      "Local resource window ends before shutdown and phases share one container",
+      "No online evaluation authorized"
+    ],
+    "research": {
+      "sources": [
+        "https://github.com/bminor/glibc/blob/master/math/s_ldexp_template.c"
+      ],
+      "application": "Independent bounded-domain strength reduction; R77 actual assembly verifies one ldexp before coordinate loop. No imported code or dependency."
+    }
+  },
+  "candidate_hashes": {
+    "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+    "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/db.h": "640fe14144a37f72b74d3135ae1f8adf3805528b023d9425e18dc640ad35db84",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+    "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+    "src/db.cpp": "6b57e899fcff79a969b3b2224114f473eb755c82996bb78529c820ec9fda6f7c",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "build/minivectordb": "5ec0b0dbf87ddb296ec7d17e6ce477175b843d3507003ea7da6ffaa101de70a6",
+    "tests/byte_encode_scale_numeric.cpp": "dca7c712597fb38b2ace478ae1bbea400c5dd4f3c33498adf18a27397fe75a34",
+    "agent/EXACT_BYTE_SCALE_PROOF.md": "076274fdcc3e195a178e892013634aefee6a18ef30221b66c45ec8240a681c42"
+  },
+  "candidate_docker_image": "sha256:ea239881de5c56740e22c41e17038f4ec53d86315e7eaff6afcaa44b771b9584",
+  "candidate_static_sha256": "a03c9de561b920d5495539c4be14654335d1e7d78ca3afb3f7f9934f98d19b69",
+  "source_change": "Only src/db.cpp versus R73: compute power-of-two scale once after original state/exponent guard; multiply converted float32 coordinates, preserving residual arithmetic. Now archived, not retained.",
+  "proof_and_ownership": {
+    "proof_archived_path": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/encoder-scale-hoist-r78/agent/EXACT_BYTE_SCALE_PROOF.md",
+    "ownership_path": ".validation/optimization-20261114-r78/OWNERSHIP_REVIEW.md",
+    "derivation_before_execution": true
+  },
+  "commands": [
+    {
+      "name": "build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "duration_s": 8.533279541006777
+    },
+    {
+      "name": "byte_screen_numeric-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_screen_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.491801817988744
+    },
+    {
+      "name": "byte_screen_numeric-native",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_screen_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11417532899940852
+    },
+    {
+      "name": "byte_encode_scale_numeric-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_encode_scale_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_encode_scale_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.588697605999187
+    },
+    {
+      "name": "byte_encode_scale_numeric-native",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_encode_scale_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3148595340026077
+    },
+    {
+      "name": "byte_screen_numeric-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_screen_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 25.41847452199727
+    },
+    {
+      "name": "byte_screen_numeric-asan",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_screen_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.26449326300644316
+    },
+    {
+      "name": "byte_encode_scale_numeric-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_encode_scale_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_encode_scale_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 25.425330904996372
+    },
+    {
+      "name": "byte_encode_scale_numeric-asan",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_encode_scale_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5155933119967813
+    },
+    {
+      "name": "byte_screen_lifecycle-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_lifecycle.cpp",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.792528399993898
+    },
+    {
+      "name": "byte_screen_lifecycle-native",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-native",
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-data-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4650006489973748
+    },
+    {
+      "name": "byte_screen_lifecycle-build-forced-avx2",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE2_TEST_FORCE_AVX2_ONLY",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_lifecycle.cpp",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.893036303998088
+    },
+    {
+      "name": "byte_screen_lifecycle-forced-avx2",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-forced-avx2",
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-data-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.36463287800143007
+    },
+    {
+      "name": "byte_screen_lifecycle-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_lifecycle.cpp",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 27.921547514008125
+    },
+    {
+      "name": "byte_screen_lifecycle-asan",
+      "command": [
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-asan",
+        ".validation/optimization-20261114-r78/byte_screen_lifecycle-data-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.216481716997805
+    },
+    {
+      "name": "grid-numeric-build-forced-avx2",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE2_TEST_FORCE_AVX2_ONLY",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_encode_scale_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r78/byte-scale-numeric-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.988995777996024
+    },
+    {
+      "name": "byte-scale-numeric-forced-avx2",
+      "command": [
+        ".validation/optimization-20261114-r78/byte-scale-numeric-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3147135229955893
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r78/run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5650079139886657
+    },
+    {
+      "name": "stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r78/stage4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11419667399604805
+    },
+    {
+      "name": "stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r78/stage5_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.26449645799584687
+    },
+    {
+      "name": "heap_replacement_tests",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r78/heap_replacement_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5149855579948053
+    }
+  ],
+  "numeric": {
+    "byte_encode_scale_numeric-native": {
+      "type": "encoder_checks",
+      "exponents": 278,
+      "finite_scaling_comparisons": 567147,
+      "encoder_comparisons": 373914,
+      "accepted": 157557,
+      "rejected": 216357,
+      "state_guards": 7
+    },
+    "byte_encode_scale_numeric-asan": {
+      "type": "encoder_checks",
+      "exponents": 278,
+      "finite_scaling_comparisons": 567147,
+      "encoder_comparisons": 373914,
+      "accepted": 157557,
+      "rejected": 216357,
+      "state_guards": 7
+    },
+    "byte-scale-numeric-forced-avx2": {
+      "type": "encoder_checks",
+      "exponents": 278,
+      "finite_scaling_comparisons": 567147,
+      "encoder_comparisons": 373914,
+      "accepted": 157557,
+      "rejected": 216357,
+      "state_guards": 7
+    },
+    "byte_screen_numeric-native": {
+      "type": "correctness",
+      "full_sort_comparisons": 1176,
+      "boundary_checks": 191616,
+      "certified_rejections": 95119,
+      "encoded_trials": 1996,
+      "refined_boundary_rejections": 48
+    },
+    "byte_screen_numeric-asan": {
+      "type": "correctness",
+      "full_sort_comparisons": 1176,
+      "boundary_checks": 191616,
+      "certified_rejections": 95119,
+      "encoded_trials": 1996,
+      "refined_boundary_rejections": 48
+    }
+  },
+  "lifecycle": {
+    "byte_screen_lifecycle-native": "PASS byte lifecycle queries=60 screened_queries=15 dot_queries=11 certified_rejections=56197",
+    "byte_screen_lifecycle-forced-avx2": "PASS byte lifecycle queries=53 screened_queries=11 dot_queries=0 certified_rejections=40093",
+    "byte_screen_lifecycle-asan": "PASS byte lifecycle queries=60 screened_queries=15 dot_queries=11 certified_rejections=56197"
+  },
+  "actual_product_assembly": {
+    "symbol": "00000000000144e0 00000000000001ab t _ZN4mvdb12_GLOBAL__N_121exact_byte_encode_128EPKfiPsRd",
+    "calls": [
+      "14544:\te8 17 8d ff ff       \tcall   d260 <mvdb::(anonymous namespace)::ann_simd_available()>",
+      "14550:\te8 ab f5 fe ff       \tcall   3b00 <fegetround@plt>",
+      "14590:\te8 db f4 fe ff       \tcall   3a70 <ldexp@plt>",
+      "145ee:\te8 dd f0 fe ff       \tcall   36d0 <nearbyint@plt>",
+      "1465c:\te8 bf f1 fe ff       \tcall   3820 <nextafter@plt>",
+      "1467f:\te8 cc f2 fe ff       \tcall   3950 <__stack_chk_fail@plt>",
+      "14684:\te8 e7 f1 fe ff       \tcall   3870 <sqrt@plt>"
+    ],
+    "loop_branches": [
+      "14509:\t74 2d                \tje     14538 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x58>",
+      "1451c:\t0f 85 5d 01 00 00    \tjne    1467f <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x19f>",
+      "1454e:\t74 bb                \tje     1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "14557:\t75 b2                \tjne    1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "14567:\t75 a2                \tjne    1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "14570:\t75 99                \tjne    1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "1457e:\t77 8b                \tja     1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "145d0:\t0f 82 35 ff ff ff    \tjb     1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "145de:\t0f 87 27 ff ff ff    \tja     1450b <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2b>",
+      "14620:\t75 86                \tjne    145a8 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0xc8>",
+      "1462a:\t7a 0d                \tjp     14639 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x159>",
+      "1462c:\t75 0b                \tjne    14639 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x159>",
+      "14634:\te9 d5 fe ff ff       \tjmp    1450e <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2e>",
+      "1464e:\t77 34                \tja     14684 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x1a4>",
+      "1467d:\teb af                \tjmp    1462e <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x14e>",
+      "14689:\teb c9                \tjmp    14654 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x174>"
+    ]
+  },
+  "public_docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r78-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 16.549269320006715
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r78-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r78/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.626688731004833
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r78-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06416120199719444
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r78-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r78-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06398545899719466
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r78-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r78/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.064161171001615
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r78-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06408362899674103
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0036899289989378303
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.01566605300467927
+    }
+  ],
+  "public20_passed": true,
+  "full_product": {
+    "command": [
+      "python3",
+      ".validation/optimization-20261114-r78/score_workload.py"
+    ],
+    "exit_code": 0,
+    "containers": 36,
+    "query_outputs_bit_equal": 36000,
+    "unique_fullsort_oracles": 12,
+    "raw_records": ".validation/optimization-20261114-r78/score-workload/records.json",
+    "raw_sha256": "238674c136d6ff0196e4a2efbe9499f5929f7bb4fca9a9b24803e900efdd6e68",
+    "summary": [
+      {
+        "seed": 20260214,
+        "medians": {
+          "A": {
+            "write_s": 0.22637440099788364,
+            "query_s": 0.1968879000050947
+          },
+          "B": {
+            "write_s": 0.22605163550178986,
+            "query_s": 0.20787815349467564
+          }
+        },
+        "relative_regression": {
+          "write_s": -0.0014258038659450412,
+          "query_s": 0.05581985225753616
+        },
+        "all_output_bits_equal": true
+      },
+      {
+        "seed": 20261114,
+        "medians": {
+          "A": {
+            "write_s": 0.20941633150505368,
+            "query_s": 0.19824565600720234
+          },
+          "B": {
+            "write_s": 0.20237227049801731,
+            "query_s": 0.20037181350198807
+          }
+        },
+        "relative_regression": {
+          "write_s": -0.03363663643810122,
+          "query_s": 0.010724862968540805
+        },
+        "all_output_bits_equal": true
+      },
+      {
+        "seed": 314159,
+        "medians": {
+          "A": {
+            "write_s": 0.20395844349695835,
+            "query_s": 0.2027234139968641
+          },
+          "B": {
+            "write_s": 0.20789255049749045,
+            "query_s": 0.20149661650066264
+          }
+        },
+        "relative_regression": {
+          "write_s": 0.019288767520873717,
+          "query_s": -0.006051582656458443
+        },
+        "all_output_bits_equal": true
+      }
+    ],
+    "aggregate": {
+      "scope": "Published-formula local surrogate; R73 reference, not official baseline or score",
+      "reference": {
+        "write": {
+          "T": 0.21139344950643135,
+          "B": 5980160.0,
+          "M": 8333312.0
+        },
+        "query": {
+          "T": 0.19759331549721537,
+          "B": 5984256.0,
+          "M": 9578496.0
+        }
+      },
+      "label_medians": {
+        "A": {
+          "write": {
+            "T": 0.21139344950643135,
+            "B": 5980160.0,
+            "rbytes": 0.0,
+            "wbytes": 5980160.0,
+            "M": 8333312.0
+          },
+          "query": {
+            "T": 0.19759331549721537,
+            "B": 5984256.0,
+            "rbytes": 0.0,
+            "wbytes": 5984256.0,
+            "M": 9578496.0
+          }
+        },
+        "B": {
+          "write": {
+            "T": 0.2126432009972632,
+            "B": 5980160.0,
+            "rbytes": 0.0,
+            "wbytes": 5980160.0,
+            "M": 8425472.0
+          },
+          "query": {
+            "T": 0.20082527799968375,
+            "B": 5984256.0,
+            "rbytes": 0.0,
+            "wbytes": 5984256.0,
+            "M": 9537536.0
+          }
+        }
+      },
+      "whole_run_E_medians": {
+        "A": 0.49850241721326954,
+        "B": 0.4967267614131511
+      },
+      "median_difference": -0.0017756558001184586,
+      "paired_deltas": [
+        {
+          "seed": 314159,
+          "round": 0,
+          "delta_local_E": -0.008714217226943988
+        },
+        {
+          "seed": 314159,
+          "round": 1,
+          "delta_local_E": 0.0020186009622334966
+        },
+        {
+          "seed": 314159,
+          "round": 2,
+          "delta_local_E": 0.00047412630714538384
+        },
+        {
+          "seed": 20260214,
+          "round": 0,
+          "delta_local_E": 0.005230826119209775
+        },
+        {
+          "seed": 20260214,
+          "round": 1,
+          "delta_local_E": -0.0038058508358796983
+        },
+        {
+          "seed": 20260214,
+          "round": 2,
+          "delta_local_E": -0.005814457830281561
+        },
+        {
+          "seed": 20261114,
+          "round": 0,
+          "delta_local_E": -0.003311662133683446
+        },
+        {
+          "seed": 20261114,
+          "round": 1,
+          "delta_local_E": -0.0005439736779888626
+        },
+        {
+          "seed": 20261114,
+          "round": 2,
+          "delta_local_E": -0.007512068336707589
+        }
+      ],
+      "paired_delta_mean": -0.0024420751836551654,
+      "paired_delta_standard_error": 0.0015361915983586885,
+      "sensitivity_grid": [
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006650758674369428
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007822145134099845
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0007841762668763241
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.000833774855084124
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0005706349194476434
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0008144645149428253
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.00047932078310297666
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008085708242830947
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0007421926394436673
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007486691015515246
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008298565929166779
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008076843051434413
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000827347095260611
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0004998714976657825
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008403472964534919
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0007640583165048342
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0007906878938844231
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0003165694104559358
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0009855712955898488
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0013045113516667595
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006388214124711245
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0004893084500315892
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008337048141766057
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0011526448702533498
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0008610607349982535
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.00038694225156976625
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0010559441367037348
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0013748841927805344
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0009694612356115351
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0004953427521830478
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0011643446373168498
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0014832846933938715
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006689556110065498
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0008011635274733919
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008009542408249359
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008546265431623734
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000605812220898283
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0008334135290061218
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.000469620774693591
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008253487982317065
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000761644845120979
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007838464030019976
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008466345668652897
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008285359932217462
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0008441250692091673
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0005328235183309493
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008611989845317414
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0007849100045831392
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006206388350453729
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006506868191775705
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0004190487765175499
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00015780267533205272
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006410790712753078
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.00036275029972909767
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0006281614777972067
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0003009871349488602
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000547808980039699
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006744831011558095
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.00027376973183668163
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0002830958807402695
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0002174591004062698
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006147528817104231
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0001524104031889184
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.00034498762905044167
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0021408277423694
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0015134831235007473
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0022305158122231106
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0023701729949835437
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0019145126793438383
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0011200901280428166
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.002194858906963748
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0023345160897243478
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0021587334052495244
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0016619197832185573
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.002248421475103235
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0023880786578637236
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.002184221694754629
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0019424605355816693
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.002273909764608284
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.002459650403235092
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0017152043973211462
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0017511452499504587
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0018266539862339393
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.002002611597994308
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0016988886702657968
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0017756558001184586
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0017894127096719226
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0019653703214322915
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0017333114419233464
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0017250547000098315
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.001844761030836084
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.002020718642596453
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00175990997633102
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0016814287113712245
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0018713595652438686
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0020473171770041265
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.002475817566532479
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0018525821425342537
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.002565505636386023
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.002696696312628477
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0022536116983774557
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.001459189147076323
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.002529848731126605
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00266950591388726
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0024937232294125478
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.002001018802252119
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.002583411299265981
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0026202515843061214
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0025192115189176523
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0022815595546150647
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0026088995887711963
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0024895331979368773
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0002506112664586446
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0001595361786431715
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0004331021780723532
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.000806520549590406
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": 7.069873212695033e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006290570227041048
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -9.288936367790601e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00046619028129690765
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0003759044718669724
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -4.4539685641886706e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0005583953834804589
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0007131840687715219
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000618519911934623
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -6.405945599918805e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0007104644646100944
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005382680024302866
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006679412639928328
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.000749046583056856
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0007911909368001901
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008202885114787506
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0005697477303396314
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007812965845895858
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0004884594420480615
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008338514267133279
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0007450580359995018
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007348873996130267
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008644815137678341
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0007941979615380124
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0008619720161118227
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0004967590277723533
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008268609528481186
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0007505719728994054
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0008333237575816055
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0003592052741531182
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0010282071592869757
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0013471472153639974
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006814572761684179
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0005679943558291045
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008763406778737881
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0011952807339505878
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0009036965986953804
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0004295781152670042
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0010985800004008617
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0014175200564778834
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0010120970993088285
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0005379786158803412
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0012069805010140877
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0015259205570911094
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000678094269951468
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007679955971202634
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.000810643142477363
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008411401995569445
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006049250317901045
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0008002455986531043
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0004787594336387313
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008533036323906673
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0007645102416768967
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0007538364136765452
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008812594877163349
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0008150496496163173
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0008787499900604345
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0005319363292229928
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0008477126409263125
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0007714236609777103
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006600367539444374
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006407295721398976
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.00045189168835624294
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00014300066025829672
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0006779178486353565
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.00039247044556700583
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0006650002551572554
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00033550234053547623
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.000580651891878281
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006830943386040289
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.00030828493742318663
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.00026829386566629143
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0002519743059927748
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0006233641191585315
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0001376083881151624
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0003424525487231156
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0002639932729850969
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.00015263433160739304
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0005175415960211316
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005740787918498969
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00012662916594902152
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.00016798118255006989
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0001575654051187425
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0006185313256587
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0004069057387351971
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0001087193547359977
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0006066430968945102
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005425302226885753
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0005032419655843778
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -8.61085716237775e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0003649897464834684
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005030561911878451
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0014401876284263482
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0011585083109740824
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.001627966367935052
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0017197614426741614
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0012980109355950065
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.0012511451192356304
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0014857896751037103
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.001773548217508747
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0015061079640998898
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.0011750997368571436
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.001638769006690799
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0016993031693771643
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.001503063254911341
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -0.0011514474973106648
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.0015999749315669387
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.001660509094253526
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00019983930903599845
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": -0.00017548243154574816
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.00045338763207214416
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005635361946860762
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00012255002644478985
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -0.00016390204304594924
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.00015965682202312426
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005543773617098235
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00034275177478615415
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": -0.00013292772210671266
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.0005963000978222999
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0005319876255248657
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0005357450353060678
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": -5.7277373312847324e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.00037277658678902537
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.0004938586829366098
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            0.1
+          ],
+          "median_E_B_minus_A": -9.086965146809511e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            1
+          ],
+          "median_E_B_minus_A": 9.82252828932717e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            10
+          ],
+          "median_E_B_minus_A": -0.00021186865375910635
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00016065437627299506
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00012681112812118478
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            1
+          ],
+          "median_E_B_minus_A": -2.6805773123084187e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            10
+          ],
+          "median_E_B_minus_A": -0.0002104035940060367
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            100
+          ],
+          "median_E_B_minus_A": -0.00021029217363099928
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.0001469531141122804
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            1
+          ],
+          "median_E_B_minus_A": 0.00010178288018969361
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            10
+          ],
+          "median_E_B_minus_A": -0.00019593754824853704
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            100
+          ],
+          "median_E_B_minus_A": -0.0002084492546906569
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            0.1
+          ],
+          "median_E_B_minus_A": -0.00019882779583357824
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            1
+          ],
+          "median_E_B_minus_A": 7.321756607170382e-05
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            10
+          ],
+          "median_E_B_minus_A": -0.00011830799142131809
+        },
+        {
+          "reference_scale_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            100
+          ],
+          "median_E_B_minus_A": -0.00012987817491283415
+        }
+      ],
+      "grid_positive_count": 4,
+      "grid_count": 256,
+      "limits": [
+        "Grid coverage is not a probability distribution or a confidence interval.",
+        "Reference calibration uses local R73 medians, not published official baseline values.",
+        "Local resource snapshots end before shutdown; write/query share a container.",
+        "All 36 runs kept. No rerun or seed exclusion based on result."
+      ]
+    },
+    "median3_selection": {
+      "scope": "Expected local median3 efficiency diagnostic with surrogate baseline",
+      "source_analysis": ".validation/score-reassessment-20261114/analyze_r78.py",
+      "reference": {
+        "write": {
+          "T": 0.21139344950643135,
+          "B": 5980160.0,
+          "M": 8333312.0
+        },
+        "query": {
+          "T": 0.19759331549721537,
+          "B": 5984256.0,
+          "M": 9578496.0
+        }
+      },
+      "primary": {
+        "triplets": [
+          {
+            "seed": 314159,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5016624862273215,
+                  0.5004015813010533,
+                  0.4823402616467279
+                ],
+                "median3_rounded6": "0.500402"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.4858467011967793,
+                  0.5006618916959996,
+                  0.4835289774317288
+                ],
+                "median3_rounded6": "0.485847"
+              }
+            },
+            "delta": -0.01455500000000004
+          },
+          {
+            "seed": 314159,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5005071887533701,
+                  0.49851392009187884,
+                  0.4955178594698244
+                ],
+                "median3_rounded6": "0.498514"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.4988945393300244,
+                  0.5022908116213995,
+                  0.49527739629911416
+                ],
+                "median3_rounded6": "0.498895"
+              }
+            },
+            "delta": 0.0003809999999999647
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.47335454504621416,
+                  0.49699587600976686,
+                  0.4971075558234442
+                ],
+                "median3_rounded6": "0.496996"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.49535076688574736,
+                  0.4856941059137059,
+                  0.4860230984410916
+                ],
+                "median3_rounded6": "0.486023"
+              }
+            },
+            "delta": -0.01097300000000001
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4979605074335685,
+                  0.4957565022466907,
+                  0.4986472142187654
+                ],
+                "median3_rounded6": "0.497961"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.48642593783245486,
+                  0.49944657067099235,
+                  0.4981027559405548
+                ],
+                "median3_rounded6": "0.498103"
+              }
+            },
+            "delta": 0.000142000000000031
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5006500865915174,
+                  0.49849091433466025,
+                  0.5073297284640774
+                ],
+                "median3_rounded6": "0.500650"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.4885260631608504,
+                  0.5008608455068386,
+                  0.48847619170643825
+                ],
+                "median3_rounded6": "0.488526"
+              }
+            },
+            "delta": -0.012124000000000024
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.49472218991241856,
+                  0.5051082345316544,
+                  0.49868200945321844
+                ],
+                "median3_rounded6": "0.498682"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5002228890757187,
+                  0.5016503560034985,
+                  0.5025114095374424
+                ],
+                "median3_rounded6": "0.501650"
+              }
+            },
+            "delta": 0.002968000000000026
+          }
+        ],
+        "mean_delta": -0.0056935000000000084,
+        "median_delta": -0.00541549999999999,
+        "descriptive_se": 0.003129029804374947,
+        "positive_count": 3,
+        "count": 6
+      },
+      "sensitivity": [
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0015186666666666727
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.001202000000000004
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0017416666666666691
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.002100333333333334
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0013526666666666687
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0010949999999999942
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.001499999999999983
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.001846333333333311
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0016314999999999986
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0012428333333333412
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.00187983333333334
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.0020384999999999986
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0018878333333333386
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0013191666666666768
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.002018999999999993
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            0.1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0019448333333333123
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.004009666666666671
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0038626666666666623
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.003938666666666664
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.0037643333333333326
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.004006833333333321
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.003579666666666657
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.004047833333333343
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.003941499999999977
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.003950500000000005
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.003909500000000001
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0038776666666666773
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.003703166666666702
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.003823833333333332
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.003991499999999991
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0037513333333333287
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0036341666666666606
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0017031666666666445
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.001393333333333302
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0018815000000000175
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.0022155
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0015356666666666574
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0012861666666666622
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0016638333333333273
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0019551666666666745
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0017913333333333115
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0014343333333333337
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0020208333333333606
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.0021603333333333565
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0020491666666666575
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0015103333333333173
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0021563333333333157
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            10,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0020665000000000266
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": 4.250000000000087e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": 8.166666666642453e-06
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -3.0166666666664455e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.00026933333333332515
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -4.566666666666608e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -9.91666666666872e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -2.3666666666681085e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.00015016666666665493
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": 3.149999999999912e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            1
+          ],
+          "mean_triplet_delta": 4.399999999998849e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -6.683333333336779e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.00029966666666667957
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -9.499999999977119e-06
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            1
+          ],
+          "mean_triplet_delta": 0.00011133333333337066
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.00016583333333334652
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            0.1,
+            100,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.00040749999999996805
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.001984166666666648
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0013479999999999974
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.002189500000000011
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.002428999999999996
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0017048333333333405
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0011781666666666653
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0019486666666666725
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0023261666666666756
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0020709999999999895
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0014678333333333256
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.002245833333333345
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.0024004999999999907
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0022005000000000032
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0016669999999999925
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.002312999999999991
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            0.1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.002289833333333343
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.005941833333333322
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.005910000000000008
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.005890333333333349
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.005791333333333333
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00607083333333334
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0056935000000000084
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.006065833333333326
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.005924166666666657
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.005882000000000008
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.005925166666666666
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.00582900000000001
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.005759833333333316
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.005754333333333315
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.005906666666666671
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.005727833333333339
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.005697999999999981
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.002161833333333326
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0015481666666666838
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.002350333333333343
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.002613833333333334
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.001888666666666668
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0013808333333333496
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.002132666666666653
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.002487000000000017
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.002248000000000009
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0016516666666666253
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0024063333333333436
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.002574666666666651
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0023596666666666675
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0018443333333333183
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.002492333333333374
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            10,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0024629999999999743
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00010249999999996835
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": 2.133333333331766e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0002191666666666777
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.00048366666666666003
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0001546666666666733
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            1
+          ],
+          "mean_triplet_delta": 0.0001531666666666672
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.00017883333333335028
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.00031966666666664406
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00013133333333331665
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -2.133333333331766e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.00029083333333335126
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.00048133333333331513
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00028133333333330013
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            1
+          ],
+          "mean_triplet_delta": 1.4999999999987246e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0004413333333333491
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            1,
+            100,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0005086666666666758
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0014958333333333351
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0011931666666666525
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0017311666666666632
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.002090499999999995
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.001329666666666655
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0010864999999999903
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0014768333333333346
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0018361666666666665
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0016208333333333398
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0012341666666666657
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.001869833333333339
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.002031166666666695
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0018774999999999948
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.00131033333333333
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0020048333333333077
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            0.1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0019333333333333425
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0042101666666666815
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.004062666666666696
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.004137499999999979
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.0039630000000000125
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.004207333333333341
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.003779333333333338
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.004250333333333374
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.004140666666666644
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.004149499999999973
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.00410966666666666
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.004076500000000001
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.003902333333333341
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.004022666666666637
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.004193999999999957
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.003950166666666662
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.003828499999999994
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0016838333333333473
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0013848333333333167
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0018941666666666783
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.002255999999999999
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.001517666666666695
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0012776666666666585
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0016650000000000276
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0019989999999999917
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0017836666666666834
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0014254999999999869
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0020326666666666826
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.0022021666666666717
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0020388333333333417
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0015020000000000033
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0021628333333333174
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            10,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0021056666666666537
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": 3.91666666666457e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": 1.3666666666671082e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -2.2166666666656454e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.0002466666666666913
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -3.849999999999687e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.00010016666666667895
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -2.0999999999993246e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.00012016666666666194
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": 2.7666666666703588e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            1
+          ],
+          "mean_triplet_delta": 5.266666666666383e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -5.583333333332904e-05
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.0003158333333333115
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -2.166666666654956e-06
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            1
+          ],
+          "mean_triplet_delta": 0.00011416666666665594
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.00014316666666667569
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            10,
+            100,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.00042766666666665953
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0008288333333333342
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0006475000000000045
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0009149999999999991
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.0012188333333333357
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.000709666666666664
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0005671666666666556
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0007673333333333329
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0009805000000000137
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0008863333333333501
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0006865000000000065
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0009931666666666932
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.0012018333333333648
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0010336666666666643
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0007593333333333341
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0011733333333333225
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            0.1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.001100000000000027
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0030673333333333477
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.002879000000000002
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.003034833333333357
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.0028856666666666753
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.003036833333333322
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0025930000000000306
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0030980000000000083
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0030206666666666715
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.003042999999999981
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0029395000000000207
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0029988333333333026
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.002824666666666679
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.002945333333333374
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0030276666666666876
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0028728333333333245
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            1,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.002713999999999994
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0008974999999999955
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.0007226666666666307
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.0009839999999999849
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.001267500000000014
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0007855000000000131
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.0006376666666666475
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.000841499999999995
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.0010468333333333673
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.000955333333333345
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.0007614999999999891
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0010526666666666462
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.00126350000000001
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0010834999999999966
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.0008348333333333402
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.0012220000000000009
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            10,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.00115499999999998
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.0002266666666666528
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            1
+          ],
+          "mean_triplet_delta": -0.00020466666666664932
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            10
+          ],
+          "mean_triplet_delta": -0.00023316666666665467
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            0.1,
+            100
+          ],
+          "mean_triplet_delta": -0.00023316666666667318
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00026450000000001933
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            1
+          ],
+          "mean_triplet_delta": -0.00021666666666666132
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            10
+          ],
+          "mean_triplet_delta": -0.0002851666666666697
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            1,
+            100
+          ],
+          "mean_triplet_delta": -0.00029166666666667157
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00020366666666665756
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            1
+          ],
+          "mean_triplet_delta": -0.000185833333333311
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            10
+          ],
+          "mean_triplet_delta": -0.0002160000000000125
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            10,
+            100
+          ],
+          "mean_triplet_delta": -0.00024633333333331137
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            0.1
+          ],
+          "mean_triplet_delta": -0.00017733333333330714
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            1
+          ],
+          "mean_triplet_delta": -0.00015333333333332014
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            10
+          ],
+          "mean_triplet_delta": -0.00018700000000001124
+        },
+        {
+          "scales_write_T_query_T_write_M_query_M": [
+            100,
+            100,
+            100,
+            100
+          ],
+          "mean_triplet_delta": -0.0003606666666666573
+        }
+      ],
+      "grid_positive_count": 13,
+      "grid_count": 256,
+      "limits": [
+        "No score-based triplet regrouping, exclusions or mixed-round metrics.",
+        "The mean across six triplets is a local decision diagnostic, not the official aggregation across all trials.",
+        "Sensitivity grids are not probabilities; SE is descriptive, not an independence-proven confidence interval.",
+        "Reference baseline, generator, resource window and optional longer-query normalization differ from official measurement."
+      ]
+    },
+    "phase_attribution": {
+      "scope": "Local attribution and chronological three-round aggregation diagnostic only",
+      "analysis": ".validation/score-reassessment-20261114/analyze_r78.py",
+      "mean_contributions": {
+        "A": {
+          "write_T": 0.0991398220189768,
+          "write_B": 0.03312459305220422,
+          "write_M": 0.033066890473472485,
+          "query_T": 0.19900589386006168,
+          "query_B": 0.066249401856637,
+          "query_M": 0.06628832438065738
+        },
+        "B": {
+          "write_T": 0.09873816622282627,
+          "write_B": 0.03331834724898309,
+          "write_M": 0.03313488853639937,
+          "query_T": 0.19603489385916736,
+          "query_B": 0.06661100652404736,
+          "query_M": 0.06659554806693098
+        }
+      },
+      "mean_contribution_deltas": {
+        "write_T": -0.00040165579615052127,
+        "write_B": 0.00019375419677886835,
+        "write_M": 6.79980629268856e-05,
+        "query_T": -0.002971000000894314,
+        "query_B": 0.00036160466741036457,
+        "query_M": 0.00030722368627360275
+      },
+      "sum_mean_delta": -0.002442075183655114,
+      "triplets": [
+        {
+          "seed": 314159,
+          "occurrence": 0,
+          "values": {
+            "A": {
+              "complete_run_E": [
+                0.5016624862273215,
+                0.5004015813010533,
+                0.4823402616467279
+              ],
+              "median3_rounded6": "0.500402"
+            },
+            "B": {
+              "complete_run_E": [
+                0.4858467011967793,
+                0.5006618916959996,
+                0.4835289774317288
+              ],
+              "median3_rounded6": "0.485847"
+            }
+          },
+          "delta": -0.01455500000000004
+        },
+        {
+          "seed": 314159,
+          "occurrence": 1,
+          "values": {
+            "A": {
+              "complete_run_E": [
+                0.5005071887533701,
+                0.49851392009187884,
+                0.4955178594698244
+              ],
+              "median3_rounded6": "0.498514"
+            },
+            "B": {
+              "complete_run_E": [
+                0.4988945393300244,
+                0.5022908116213995,
+                0.49527739629911416
+              ],
+              "median3_rounded6": "0.498895"
+            }
+          },
+          "delta": 0.0003809999999999647
+        },
+        {
+          "seed": 20260214,
+          "occurrence": 0,
+          "values": {
+            "A": {
+              "complete_run_E": [
+                0.47335454504621416,
+                0.49699587600976686,
+                0.4971075558234442
+              ],
+              "median3_rounded6": "0.496996"
+            },
+            "B": {
+              "complete_run_E": [
+                0.49535076688574736,
+                0.4856941059137059,
+                0.4860230984410916
+              ],
+              "median3_rounded6": "0.486023"
+            }
+          },
+          "delta": -0.01097300000000001
+        },
+        {
+          "seed": 20260214,
+          "occurrence": 1,
+          "values": {
+            "A": {
+              "complete_run_E": [
+                0.4979605074335685,
+                0.4957565022466907,
+                0.4986472142187654
+              ],
+              "median3_rounded6": "0.497961"
+            },
+            "B": {
+              "complete_run_E": [
+                0.48642593783245486,
+                0.49944657067099235,
+                0.4981027559405548
+              ],
+              "median3_rounded6": "0.498103"
+            }
+          },
+          "delta": 0.000142000000000031
+        },
+        {
+          "seed": 20261114,
+          "occurrence": 0,
+          "values": {
+            "A": {
+              "complete_run_E": [
+                0.5006500865915174,
+                0.49849091433466025,
+                0.5073297284640774
+              ],
+              "median3_rounded6": "0.500650"
+            },
+            "B": {
+              "complete_run_E": [
+                0.4885260631608504,
+                0.5008608455068386,
+                0.48847619170643825
+              ],
+              "median3_rounded6": "0.488526"
+            }
+          },
+          "delta": -0.012124000000000024
+        },
+        {
+          "seed": 20261114,
+          "occurrence": 1,
+          "values": {
+            "A": {
+              "complete_run_E": [
+                0.49472218991241856,
+                0.5051082345316544,
+                0.49868200945321844
+              ],
+              "median3_rounded6": "0.498682"
+            },
+            "B": {
+              "complete_run_E": [
+                0.5002228890757187,
+                0.5016503560034985,
+                0.5025114095374424
+              ],
+              "median3_rounded6": "0.501650"
+            }
+          },
+          "delta": 0.002968000000000026
+        }
+      ],
+      "triplet_positive_count": 3,
+      "limits": [
+        "No score-based dropping or regrouping of runs.",
+        "Mean decomposition does not attribute the difference of pooled medians.",
+        "Actual official baseline and complete resource window are unavailable."
+      ]
+    },
+    "analysis_commands": [
+      {
+        "command": [
+          "python3",
+          ".validation/score-reassessment-20261114/triplet_selection.py",
+          ".validation/score-reassessment-20261114/analyze_r78.py"
+        ],
+        "exit_code": 0
+      },
+      {
+        "command": [
+          "python3",
+          ".validation/score-reassessment-20261114/phase_attribution.py",
+          ".validation/score-reassessment-20261114/analyze_r78.py"
+        ],
+        "exit_code": 0
+      }
+    ]
+  },
+  "restoration": {
+    "build_command": [
+      "make",
+      "-j1",
+      "CXX=g++-13"
+    ],
+    "build_exit_code": 0,
+    "docker_commands": [
+      {
+        "name": "closeout-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r78-closeout",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.2644388229964534
+      },
+      {
+        "name": "closeout-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r78-closeout",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r78/closeout-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.626785671993275
+      },
+      {
+        "name": "closeout-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r78-closeout"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06407341999874916
+      },
+      {
+        "name": "closeout-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r78-closeout-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r78-closeout"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06433409699820913
+      },
+      {
+        "name": "closeout-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r78-closeout-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r78/minivectordb-docker-closeout"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03197249698860105
+      },
+      {
+        "name": "closeout-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r78-closeout-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0640320270031225
+      },
+      {
+        "name": "closeout-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0036113849928369746
+      },
+      {
+        "name": "closeout-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007954155997140333
+      }
+    ],
+    "identities": {
+      "src_sha256": {
+        "src/db.cpp": "7678db89b13ec57bb32194ad205542d22a2890f7ec7da75764fae502ac62cc75",
+        "src/db.h": "640fe14144a37f72b74d3135ae1f8adf3805528b023d9425e18dc640ad35db84",
+        "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+        "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+        "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+        "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+        "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+        "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+        "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+      },
+      "native_sha256": "7acd6dd4ee81c688b32292e0da2c81aab229670a9408310fbaf460ec2fd6a38f",
+      "docker_elf_sha256": "e0d9fd6b531c966a93740d82b608b5989a03056baf85696ade63f9b1f3a666c9",
+      "docker_image": "sha256:c38d0e123477cbaab837e53894e94cd8056b29ffda431f0f9e1f20f2ed13b70a",
+      "public20_passed": true,
+      "matches_R73": true
+    }
+  },
+  "final_checks": [
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "f4d4e26653af823a7601668802f80e374ad6643c",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "agent/conversation.json"
+      ],
+      "exit_code": 0,
+      "output": ""
+    }
+  ],
+  "limits": [
+    "Official fixed baseline, frozen generator and scoreboard E scale unknown. Local substitute efficiencies cannot be converted to leaderboard points.",
+    "Write/query share containers; snapshots before shutdown; official cold-cache/writeback windows not reproduced.",
+    "Preparation excluded from query time under public-rule shape. Reduced preparation CPU alone need not raise the local query efficiency.",
+    "Resource/time variation and code-layout changes are not individually attributable from this experiment. Do not infer intrinsic multiplication is slower than ldexp.",
+    "Public20 is not formal admission. No online evaluation; conversation.json unchanged."
+  ],
+  "next": "Refresh R73 own-process CPU profiles using R68 diagnostic-only signal sampler with unchanged production objects. Separate write/query windows and describe sample limitations before choosing another optimization; nearbyint hypothesis remains unimplemented."
+}

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Local, non-official paired timing for MiniVectorDB vector TopK.
 
+Historical diagnostic entry point. For complete cgroup-based local measurement
+use tests/local_performance.py; see docs/LOCAL_PERFORMANCE.md.
+
 This script is deliberately stdlib-only.  It loads the same deterministic
 10,000 x 128-dimensional float32 data set into three fresh data directories,
 runs A1 (baseline), B (candidate), A2 (baseline) sequentially, and records both

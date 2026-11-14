@@ -1,0 +1,2058 @@
+{
+  "date": "2026-11-14",
+  "decision": {
+    "round": 70,
+    "slug": "byte-query-preload-r70",
+    "status": "DIAGNOSTIC_SMALL_MIXED_PRODUCT_EXPERIMENT",
+    "baseline": "R63",
+    "favorable_paired_means": {
+      "B/A": 10,
+      "C/A": 16,
+      "C/B": 18
+    },
+    "broad_favorable_paired_means": {
+      "B/A": 6,
+      "C/A": 8,
+      "C/B": 8
+    },
+    "reason": "B restrict emits identical bytes to A, so no claimed compiler optimization. C explicitly preloads all8 query vectors without observed spills; C/A and C/B broad8/12 better but noisy/small. Proceed only to new prospective full T/B/M comparison for C.",
+    "production_source_unchanged": true,
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/byte-query-preload-r70"
+  },
+  "plan": {
+    "round": 70,
+    "scope": "Query operand reuse diagnostic; retained R63 unchanged",
+    "labels": {
+      "A": "R63 byte advance body with noipa",
+      "B": "Same body plus truthful restricted query pointer",
+      "C": "Explicit eight query SIMD vectors loaded once before single-row scan"
+    },
+    "hypothesis": "R68 sampled assembly has8 query memory operands inside each row. Query/state/cache are separate production objects; explicit immutable operands may reduce repeated loads.",
+    "numeric": "Identical signed8/int16 squared differences and integer sum <=8258048. No floating arithmetic or cutoff changes; prefix and adaptive state identical.",
+    "alias_contract": "Query buffer does not overlap either mutated miss counter; both remain separate in actual caller. Cache codes/postings and query all distinct. No public input is annotated restrict.",
+    "benchmark_fidelity": "Use noipa on all three diagnostic advance bodies so dead diagnostic miss-state consumers cannot remove status writes or otherwise clone a different loop. A is a text-identical body copy of current production; other differences recorded. Product comparison still required.",
+    "validation": [
+      "Direct scalar integer equality and protected input ends",
+      "First survivor and miss/counter equivalence against actual current production helper across random/extreme/tail/invalid posting cases",
+      "Full-sort output bit equality; native and ASAN/UBSAN before timing",
+      "Inspect emitted assembly for intended query-load movement, not an assumed compiler effect",
+      "Unchanged retained source/native and full local Docker20"
+    ],
+    "timing": {
+      "N": 10000,
+      "D": 128,
+      "K": 10,
+      "Q": 64,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "distributions": [
+        "uniform",
+        "clustered16"
+      ],
+      "strides": [
+        1,
+        2,
+        10,
+        100
+      ],
+      "orders": [
+        "ABC",
+        "CBA",
+        "BAC",
+        "CAB",
+        "ACB",
+        "BCA"
+      ],
+      "cpu": 15,
+      "warmup": 8,
+      "records": 432
+    },
+    "decision": "Keep all timing records and counter results. Broad full/half improvement motivates later product integration and complete median3 T/B/M comparison, not immediate promotion.",
+    "sources": [
+      "https://gcc.gnu.org/onlinedocs/gcc/Restricted-Pointers.html"
+    ],
+    "limits": [
+      "Leaf diagnostic omits SQL/fine-screen adaptive pipeline and cgroup cost.",
+      "Instruction sample addresses may skid; observed memory operands alone do not prove a bottleneck."
+    ]
+  },
+  "analysis": {
+    "scope": "Noipa leaf diagnostic only, not full product or score; all timings retained",
+    "timing_records": 432,
+    "timed_query_outputs_checked": 27648,
+    "independent_full_sort_queries": 1536,
+    "scenarios": [
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0029385440000000004,
+          "B": 0.0031425224999999998,
+          "C": 0.0029035750000000003
+        },
+        "counts": {
+          "A": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          },
+          "B": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          },
+          "C": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.06941481903963309,
+            "mean_paired_delta_s": 0.00020996583333333336,
+            "descriptive_se_s": 5.67098513931026e-05,
+            "deltas_s": [
+              0.0003657249999999999,
+              -2.116100000000001e-05,
+              0.000262118,
+              0.0002109200000000003,
+              0.00013212699999999968,
+              0.00031006600000000033
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.011900111075416997,
+            "mean_paired_delta_s": -2.7328666666666678e-05,
+            "descriptive_se_s": 2.348907331458138e-05,
+            "deltas_s": [
+              -6.452500000000017e-05,
+              -1.738600000000031e-05,
+              -5.926200000000003e-05,
+              -5.530599999999976e-05,
+              -5.255199999999998e-05,
+              8.505900000000018e-05
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.07603684619600959,
+            "mean_paired_delta_s": -0.00023729450000000004,
+            "descriptive_se_s": 5.949036485277817e-05,
+            "deltas_s": [
+              -0.0004302500000000001,
+              3.7749999999996987e-06,
+              -0.00032138,
+              -0.00026622600000000005,
+              -0.00018467899999999966,
+              -0.00022500700000000016
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0021710055,
+          "B": 0.0022428325,
+          "C": 0.0021892565000000003
+        },
+        "counts": {
+          "A": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          },
+          "B": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          },
+          "C": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.03308466975325497,
+            "mean_paired_delta_s": -0.000109277,
+            "descriptive_se_s": 0.0001315428145560727,
+            "deltas_s": [
+              -5.6853999999999846e-05,
+              0.00020950400000000011,
+              -2.9550000000002317e-06,
+              -0.0007355899999999999,
+              -2.8001000000000154e-05,
+              -4.176599999999994e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.008406703714016528,
+            "mean_paired_delta_s": -8.10816666666674e-06,
+            "descriptive_se_s": 0.00021478565849398438,
+            "deltas_s": [
+              -6.288599999999984e-05,
+              -2.7658000000000283e-05,
+              0.00015374200000000011,
+              -0.0008394410000000002,
+              -7.590000000000027e-05,
+              0.0008034940000000001
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.02388765099489132,
+            "mean_paired_delta_s": 0.00010116883333333327,
+            "descriptive_se_s": 0.00015779408143218744,
+            "deltas_s": [
+              -6.031999999999999e-06,
+              -0.0002371620000000004,
+              0.00015669700000000035,
+              -0.00010385100000000029,
+              -4.789900000000012e-05,
+              0.00084526
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0009349935,
+          "B": 0.0009270904999999999,
+          "C": 0.0009236135
+        },
+        "counts": {
+          "A": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          },
+          "B": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          },
+          "C": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.008452465177565482,
+            "mean_paired_delta_s": -5.13233333333337e-06,
+            "descriptive_se_s": 7.851822576814758e-06,
+            "deltas_s": [
+              3.0359999999999892e-06,
+              -4.3779000000000083e-05,
+              7.458000000000009e-06,
+              4.786999999999912e-06,
+              -1.6900000000000465e-06,
+              -6.060000000000006e-07
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.012171207607325707,
+            "mean_paired_delta_s": -8.128000000000006e-06,
+            "descriptive_se_s": 7.455876326764019e-06,
+            "deltas_s": [
+              2.2214e-05,
+              -3.2647000000000015e-05,
+              -3.1169999999999635e-06,
+              -1.5352000000000052e-05,
+              -4.361999999999942e-06,
+              -1.550400000000006e-05
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.003750442917924368,
+            "mean_paired_delta_s": -2.9956666666666352e-06,
+            "descriptive_se_s": 6.2832394228172245e-06,
+            "deltas_s": [
+              1.9178000000000012e-05,
+              1.1132000000000069e-05,
+              -1.0574999999999972e-05,
+              -2.0138999999999964e-05,
+              -2.671999999999896e-06,
+              -1.489800000000006e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 100,
+        "median_s": {
+          "A": 0.0004000675,
+          "B": 0.0004066305,
+          "C": 0.0004032045
+        },
+        "counts": {
+          "A": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          },
+          "B": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          },
+          "C": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.016404731701525455,
+            "mean_paired_delta_s": 2.114833333333329e-06,
+            "descriptive_se_s": 3.860641539232107e-06,
+            "deltas_s": [
+              -2.0400000000001363e-07,
+              -1.7400000000000206e-06,
+              -6.680000000000011e-07,
+              9.94800000000002e-06,
+              1.603999999999999e-05,
+              -1.0687000000000001e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.007841176801414829,
+            "mean_paired_delta_s": 1.09966666666667e-06,
+            "descriptive_se_s": 1.3184800255513058e-06,
+            "deltas_s": [
+              -1.7409999999999821e-06,
+              -2.4280000000000113e-06,
+              2.4690000000000063e-06,
+              -9.009999999999834e-07,
+              5.3939999999999826e-06,
+              3.8050000000000085e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.008425339466665682,
+            "mean_paired_delta_s": -1.0151666666666588e-06,
+            "descriptive_se_s": 3.862422740687223e-06,
+            "deltas_s": [
+              -1.5369999999999685e-06,
+              -6.879999999999907e-07,
+              3.1370000000000074e-06,
+              -1.0849000000000004e-05,
+              -1.0646000000000006e-05,
+              1.449200000000001e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0032469960000000003,
+          "B": 0.0032555164999999997,
+          "C": 0.0031600244999999997
+        },
+        "counts": {
+          "A": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          },
+          "B": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          },
+          "C": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.0026241177999601906,
+            "mean_paired_delta_s": 1.9688333333333214e-05,
+            "descriptive_se_s": 7.076733464844103e-05,
+            "deltas_s": [
+              6.2239999999999865e-06,
+              0.00020792399999999996,
+              0.00018971899999999965,
+              -8.189100000000017e-05,
+              4.9435999999999924e-05,
+              -0.0002532820000000001
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.02678521932272182,
+            "mean_paired_delta_s": -2.1808333333333922e-06,
+            "descriptive_se_s": 0.00012978576299666996,
+            "deltas_s": [
+              4.334399999999985e-05,
+              -1.3196999999999948e-05,
+              -0.00022976300000000002,
+              -9.800200000000025e-05,
+              0.0005897210000000001,
+              -0.0003051880000000001
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.02933236554015317,
+            "mean_paired_delta_s": -2.1869166666666606e-05,
+            "descriptive_se_s": 0.00013143181439347594,
+            "deltas_s": [
+              3.711999999999986e-05,
+              -0.0002211209999999999,
+              -0.00041948199999999967,
+              -1.6111000000000077e-05,
+              0.0005402850000000002,
+              -5.1906e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0030292849999999996,
+          "B": 0.0029016575,
+          "C": 0.002979601
+        },
+        "counts": {
+          "A": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          },
+          "B": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          },
+          "C": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.04213122898637789,
+            "mean_paired_delta_s": 0.0002436063333333334,
+            "descriptive_se_s": 0.0003369814850958103,
+            "deltas_s": [
+              -0.00020301599999999987,
+              0.00011400099999999986,
+              -0.0001291300000000003,
+              0.00010897200000000015,
+              0.0018913610000000003,
+              -0.00032054999999999974
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.016401229993216027,
+            "mean_paired_delta_s": -6.362433333333328e-05,
+            "descriptive_se_s": 0.00016124482501353167,
+            "deltas_s": [
+              -0.00025299899999999985,
+              -2.048299999999996e-05,
+              -0.00018862600000000033,
+              0.000592604,
+              -0.0005892139999999998,
+              7.697200000000024e-05
+            ]
+          },
+          "C/B": {
+            "relative_median_change": 0.02686171610536392,
+            "mean_paired_delta_s": -0.00030723066666666667,
+            "descriptive_se_s": 0.0004473237421171731,
+            "deltas_s": [
+              -4.998299999999997e-05,
+              -0.00013448399999999982,
+              -5.949600000000003e-05,
+              0.0004836319999999999,
+              -0.002480575,
+              0.000397522
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0010494150000000002,
+          "B": 0.0010434139999999999,
+          "C": 0.0010407774999999998
+        },
+        "counts": {
+          "A": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          },
+          "B": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          },
+          "C": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.0057184240743655135,
+            "mean_paired_delta_s": 9.106333333333346e-06,
+            "descriptive_se_s": 4.86217109863942e-05,
+            "deltas_s": [
+              0.000184659,
+              -1.9541999999999997e-05,
+              -8.442099999999989e-05,
+              0.00010715000000000008,
+              2.1660000000000602e-06,
+              -0.00013537400000000017
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.008230776194356193,
+            "mean_paired_delta_s": -7.5765000000000316e-06,
+            "descriptive_se_s": 1.7089259505607614e-05,
+            "deltas_s": [
+              4.369899999999991e-05,
+              -2.895399999999998e-05,
+              -1.8320000000000055e-06,
+              1.6343000000000043e-05,
+              -7.795400000000009e-05,
+              3.238999999999933e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.002526801442188864,
+            "mean_paired_delta_s": -1.668283333333338e-05,
+            "descriptive_se_s": 4.4342619872546023e-05,
+            "deltas_s": [
+              -0.0001409600000000001,
+              -9.411999999999984e-06,
+              8.258899999999988e-05,
+              -9.080700000000004e-05,
+              -8.012000000000015e-05,
+              0.0001386130000000001
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 100,
+        "median_s": {
+          "A": 0.000389735,
+          "B": 0.000384882,
+          "C": 0.0003825855
+        },
+        "counts": {
+          "A": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          },
+          "B": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          },
+          "C": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.012452050752434274,
+            "mean_paired_delta_s": -1.4363833333333321e-05,
+            "descriptive_se_s": 6.543244365586368e-06,
+            "deltas_s": [
+              4.78700000000002e-06,
+              -1.7153999999999965e-05,
+              -4.0773999999999986e-05,
+              -1.670799999999999e-05,
+              -1.0200000000003392e-07,
+              -1.6231999999999976e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.018344516145586076,
+            "mean_paired_delta_s": -1.0757666666666669e-05,
+            "descriptive_se_s": 9.829350031637103e-06,
+            "deltas_s": [
+              6.079999999999779e-07,
+              -2.6666000000000005e-05,
+              -3.197899999999996e-05,
+              -3.3700000000000006e-05,
+              2.6887999999999977e-05,
+              3.030000000000003e-07
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.00596676383930661,
+            "mean_paired_delta_s": 3.6061666666666525e-06,
+            "descriptive_se_s": 6.826082260548717e-06,
+            "deltas_s": [
+              -4.1790000000000425e-06,
+              -9.51200000000004e-06,
+              8.795000000000027e-06,
+              -1.6992000000000016e-05,
+              2.699000000000001e-05,
+              1.6534999999999976e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0029853435000000003,
+          "B": 0.003145523,
+          "C": 0.0029277210000000003
+        },
+        "counts": {
+          "A": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          },
+          "B": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          },
+          "C": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.053655299633023734,
+            "mean_paired_delta_s": 0.0002656985,
+            "descriptive_se_s": 0.00022468881215846801,
+            "deltas_s": [
+              -7.100099999999979e-05,
+              1.8155000000000168e-05,
+              0.0001272090000000001,
+              0.0013558329999999999,
+              -9.806200000000032e-05,
+              0.000262057
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.019301798938715087,
+            "mean_paired_delta_s": -7.01665e-05,
+            "descriptive_se_s": 8.411568723955911e-05,
+            "deltas_s": [
+              -0.0003881309999999999,
+              -7.578900000000015e-05,
+              -0.0001379440000000001,
+              2.5846000000000376e-05,
+              -8.635299999999995e-05,
+              0.00024137199999999968
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.06924190349267823,
+            "mean_paired_delta_s": -0.000335865,
+            "descriptive_se_s": 0.00020593701514217067,
+            "deltas_s": [
+              -0.0003171300000000001,
+              -9.394400000000032e-05,
+              -0.0002651530000000002,
+              -0.0013299869999999995,
+              1.1709000000000372e-05,
+              -2.068500000000032e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0021223645,
+          "B": 0.002070054,
+          "C": 0.0022178355
+        },
+        "counts": {
+          "A": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          },
+          "B": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          },
+          "C": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.02464727430184588,
+            "mean_paired_delta_s": -4.349399999999997e-05,
+            "descriptive_se_s": 3.446991100849168e-05,
+            "deltas_s": [
+              5.1176999999999907e-05,
+              5.617000000000295e-06,
+              -0.00019393000000000014,
+              -5.8320999999999634e-05,
+              -5.7138000000000414e-05,
+              -8.368999999999824e-06
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.04498331931202215,
+            "mean_paired_delta_s": 8.61831666666666e-05,
+            "descriptive_se_s": 7.081420404665376e-05,
+            "deltas_s": [
+              0.00027280399999999976,
+              5.677299999999998e-05,
+              -0.00015523100000000003,
+              0.000236848,
+              -7.266200000000025e-05,
+              0.00017856700000000014
+            ]
+          },
+          "C/B": {
+            "relative_median_change": 0.0713901666333343,
+            "mean_paired_delta_s": 0.00012967716666666658,
+            "descriptive_se_s": 4.988215177490281e-05,
+            "deltas_s": [
+              0.00022162699999999985,
+              5.1155999999999684e-05,
+              3.869900000000011e-05,
+              0.00029516899999999964,
+              -1.5523999999999833e-05,
+              0.00018693599999999996
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0008979089999999999,
+          "B": 0.000905676,
+          "C": 0.0008952525
+        },
+        "counts": {
+          "A": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          },
+          "B": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          },
+          "C": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.008650097058833461,
+            "mean_paired_delta_s": 3.906333333333365e-06,
+            "descriptive_se_s": 5.388606107128051e-06,
+            "deltas_s": [
+              -1.2437999999999924e-05,
+              1.5454000000000032e-05,
+              1.184999999999999e-05,
+              1.5413000000000037e-05,
+              5.738000000000032e-06,
+              -1.2578999999999976e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.002958540342061333,
+            "mean_paired_delta_s": 2.747666666666706e-06,
+            "descriptive_se_s": 1.2042114542074585e-05,
+            "deltas_s": [
+              -2.1484999999999907e-05,
+              5.864599999999998e-05,
+              1.1365000000000051e-05,
+              -1.4390999999999991e-05,
+              -7.660999999999953e-06,
+              -9.987999999999946e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.011509082718323183,
+            "mean_paired_delta_s": -1.1586666666666594e-06,
+            "descriptive_se_s": 1.0023476019381251e-05,
+            "deltas_s": [
+              -9.046999999999983e-06,
+              4.319199999999995e-05,
+              -4.849999999999386e-07,
+              -2.980400000000003e-05,
+              -1.3398999999999985e-05,
+              2.59100000000003e-06
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 100,
+        "median_s": {
+          "A": 0.0004034375,
+          "B": 0.0004027745,
+          "C": 0.00040707600000000003
+        },
+        "counts": {
+          "A": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          },
+          "B": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          },
+          "C": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.0016433772269558444,
+            "mean_paired_delta_s": -6.258833333333335e-06,
+            "descriptive_se_s": 1.1159115270834777e-05,
+            "deltas_s": [
+              3.0960000000000124e-06,
+              2.5509999999999964e-06,
+              4.411999999999971e-06,
+              -5.943400000000003e-05,
+              -6.99199999999999e-06,
+              1.8814000000000027e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.009018745158791752,
+            "mean_paired_delta_s": -6.793500000000009e-06,
+            "descriptive_se_s": 1.2387087160291834e-05,
+            "deltas_s": [
+              1.0696999999999996e-05,
+              -1.1860000000000039e-05,
+              1.6222999999999997e-05,
+              -6.431200000000002e-05,
+              1.3986000000000011e-05,
+              -5.495000000000001e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": 0.010679673117339972,
+            "mean_paired_delta_s": -5.346666666666735e-07,
+            "descriptive_se_s": 6.971454848961671e-06,
+            "deltas_s": [
+              7.600999999999984e-06,
+              -1.4411000000000035e-05,
+              1.1811000000000026e-05,
+              -4.8779999999999895e-06,
+              2.0978e-05,
+              -2.4309000000000028e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0032919925000000003,
+          "B": 0.003168726,
+          "C": 0.0031628535
+        },
+        "counts": {
+          "A": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          },
+          "B": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          },
+          "C": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.03744434411682285,
+            "mean_paired_delta_s": 0.0002118316666666666,
+            "descriptive_se_s": 0.0002647355698917527,
+            "deltas_s": [
+              0.0013678959999999995,
+              -0.00028896499999999997,
+              1.649599999999996e-05,
+              -0.000124257,
+              0.000572098,
+              -0.00027227799999999993
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.03922821816878386,
+            "mean_paired_delta_s": 5.017899999999995e-05,
+            "descriptive_se_s": 0.00020101663803758464,
+            "deltas_s": [
+              -0.00016644800000000003,
+              -0.00022385000000000026,
+              3.083999999999986e-05,
+              0.0010240039999999998,
+              -5.1480000000000015e-05,
+              -0.00031199199999999965
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.0018532684744595462,
+            "mean_paired_delta_s": -0.00016165266666666664,
+            "descriptive_se_s": 0.0003610539093660544,
+            "deltas_s": [
+              -0.0015343439999999996,
+              6.51149999999997e-05,
+              1.4343999999999902e-05,
+              0.0011482609999999998,
+              -0.0006235780000000001,
+              -3.971399999999972e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0029289765,
+          "B": 0.0027501764999999997,
+          "C": 0.0026402585
+        },
+        "counts": {
+          "A": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          },
+          "B": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          },
+          "C": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.06104521494112369,
+            "mean_paired_delta_s": -8.238316666666654e-05,
+            "descriptive_se_s": 0.00015947628130172768,
+            "deltas_s": [
+              -0.00037301299999999973,
+              -0.00048024799999999996,
+              0.0003957660000000001,
+              -0.0002988019999999999,
+              -0.00014621099999999982,
+              0.0004082090000000001
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.098572999817513,
+            "mean_paired_delta_s": -0.0002725314999999999,
+            "descriptive_se_s": 9.732551808090554e-05,
+            "deltas_s": [
+              -0.0003175909999999999,
+              -0.0006111559999999999,
+              -1.7798999999999766e-05,
+              -0.0004465490000000001,
+              -0.00023594900000000005,
+              -6.144999999999935e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.03996761662387838,
+            "mean_paired_delta_s": -0.00019014833333333338,
+            "descriptive_se_s": 7.656750871514913e-05,
+            "deltas_s": [
+              5.542199999999985e-05,
+              -0.0001309079999999999,
+              -0.00041356499999999985,
+              -0.00014774700000000016,
+              -8.973800000000023e-05,
+              -0.000414354
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0009707299999999999,
+          "B": 0.0010108235,
+          "C": 0.0009626195
+        },
+        "counts": {
+          "A": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          },
+          "B": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          },
+          "C": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.04130242188868194,
+            "mean_paired_delta_s": 2.8314000000000004e-05,
+            "descriptive_se_s": 1.168419304587758e-05,
+            "deltas_s": [
+              -8.167000000000113e-06,
+              6.637899999999998e-05,
+              -3.3250000000000944e-06,
+              4.065300000000009e-05,
+              3.8845000000000134e-05,
+              3.5499000000000034e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.008355052383257844,
+            "mean_paired_delta_s": -1.108283333333335e-05,
+            "descriptive_se_s": 1.941477839587957e-05,
+            "deltas_s": [
+              -8.761500000000009e-05,
+              -2.58560000000001e-05,
+              -1.495000000000012e-06,
+              -3.476999999999994e-06,
+              -8.206999999999984e-06,
+              6.015300000000007e-05
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.047687850549576694,
+            "mean_paired_delta_s": -3.9396833333333356e-05,
+            "descriptive_se_s": 1.8510477473432317e-05,
+            "deltas_s": [
+              -7.944799999999998e-05,
+              -9.223500000000008e-05,
+              1.8300000000000824e-06,
+              -4.413000000000008e-05,
+              -4.705200000000012e-05,
+              2.465400000000004e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 100,
+        "median_s": {
+          "A": 0.00037086499999999995,
+          "B": 0.0003731195,
+          "C": 0.00037327599999999997
+        },
+        "counts": {
+          "A": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          },
+          "B": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          },
+          "C": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.006079031453493977,
+            "mean_paired_delta_s": 1.1508333333333472e-06,
+            "descriptive_se_s": 3.2289330066000303e-06,
+            "deltas_s": [
+              2.5480000000000034e-06,
+              -3.0420000000000295e-06,
+              4.063000000000005e-06,
+              9.17800000000004e-06,
+              6.7530000000000216e-06,
+              -1.2594999999999956e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.006501017890607086,
+            "mean_paired_delta_s": -2.4761666666666684e-06,
+            "descriptive_se_s": 4.827618249314167e-06,
+            "deltas_s": [
+              -3.4760000000000324e-06,
+              -1.768900000000004e-05,
+              1.1290000000000009e-05,
+              -1.2482999999999982e-05,
+              1.0806000000000032e-05,
+              -3.3049999999999963e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": 0.0004194366684131534,
+            "mean_paired_delta_s": -3.627000000000016e-06,
+            "descriptive_se_s": 5.151219176078612e-06,
+            "deltas_s": [
+              -6.024000000000036e-06,
+              -1.464700000000001e-05,
+              7.227000000000004e-06,
+              -2.1661000000000022e-05,
+              4.05300000000001e-06,
+              9.28999999999996e-06
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 1,
+        "median_s": {
+          "A": 0.003006054,
+          "B": 0.0029044335000000003,
+          "C": 0.002849613
+        },
+        "counts": {
+          "A": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          },
+          "B": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          },
+          "C": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.0338052809430569,
+            "mean_paired_delta_s": -5.793899999999998e-05,
+            "descriptive_se_s": 7.211401125948639e-05,
+            "deltas_s": [
+              -0.00032780099999999996,
+              -0.0001430889999999999,
+              -1.3919000000000258e-05,
+              -9.771399999999961e-05,
+              4.3625999999999734e-05,
+              0.0001912630000000001
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.05204197928580134,
+            "mean_paired_delta_s": -0.00015391233333333335,
+            "descriptive_se_s": 4.89568694823424e-05,
+            "deltas_s": [
+              -0.0003412649999999999,
+              -0.00015012399999999974,
+              -8.567500000000033e-05,
+              -0.00011547399999999996,
+              -0.0002331500000000001,
+              2.2139999999999486e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.018874765078973343,
+            "mean_paired_delta_s": -9.597333333333337e-05,
+            "descriptive_se_s": 4.574359917603529e-05,
+            "deltas_s": [
+              -1.3463999999999924e-05,
+              -7.034999999999854e-06,
+              -7.175600000000008e-05,
+              -1.7760000000000345e-05,
+              -0.00027677599999999985,
+              -0.00018904900000000016
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0020739965,
+          "B": 0.0021227010000000003,
+          "C": 0.0020535025
+        },
+        "counts": {
+          "A": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          },
+          "B": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          },
+          "C": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.023483405107000088,
+            "mean_paired_delta_s": -6.06734999999999e-05,
+            "descriptive_se_s": 8.036380711686492e-05,
+            "deltas_s": [
+              7.823599999999976e-05,
+              4.6324000000000365e-05,
+              3.264800000000014e-05,
+              -0.00024094299999999997,
+              9.347700000000023e-05,
+              -0.00037378299999999993
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.009881405296489065,
+            "mean_paired_delta_s": -6.998333333333188e-06,
+            "descriptive_se_s": 0.00015925051587769228,
+            "deltas_s": [
+              3.3426999999999936e-05,
+              0.0007021170000000004,
+              -2.6219999999999976e-05,
+              -0.000312709,
+              -2.9080999999999812e-05,
+              -0.00040952399999999965
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.03259926857338835,
+            "mean_paired_delta_s": 5.367516666666671e-05,
+            "descriptive_se_s": 0.00012106469989979646,
+            "deltas_s": [
+              -4.480899999999982e-05,
+              0.000655793,
+              -5.8868000000000115e-05,
+              -7.176600000000002e-05,
+              -0.00012255800000000004,
+              -3.5740999999999724e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0008737805,
+          "B": 0.000878991,
+          "C": 0.000865886
+        },
+        "counts": {
+          "A": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          },
+          "B": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          },
+          "C": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.005963168095419968,
+            "mean_paired_delta_s": 7.890833333333327e-06,
+            "descriptive_se_s": 5.1135296056420586e-06,
+            "deltas_s": [
+              -1.0210000000000297e-06,
+              -9.100000000002335e-08,
+              2.983800000000002e-05,
+              8.83399999999999e-06,
+              1.3281999999999986e-05,
+              -3.4969999999999836e-06
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.00903487775247902,
+            "mean_paired_delta_s": 3.9655000000000055e-06,
+            "descriptive_se_s": 1.3350490904207727e-05,
+            "deltas_s": [
+              -1.1280000000000014e-05,
+              -1.6041999999999966e-05,
+              -1.7102999999999975e-05,
+              -6.490000000000055e-06,
+              6.843099999999998e-05,
+              6.277000000000062e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.014909140139091281,
+            "mean_paired_delta_s": -3.925333333333321e-06,
+            "descriptive_se_s": 1.3955235296396036e-05,
+            "deltas_s": [
+              -1.0258999999999984e-05,
+              -1.5950999999999943e-05,
+              -4.6941e-05,
+              -1.5324000000000045e-05,
+              5.5149e-05,
+              9.774000000000046e-06
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 100,
+        "median_s": {
+          "A": 0.000386664,
+          "B": 0.0003846775,
+          "C": 0.000380013
+        },
+        "counts": {
+          "A": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          },
+          "B": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          },
+          "C": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.005137535431278817,
+            "mean_paired_delta_s": -2.0351666666666547e-06,
+            "descriptive_se_s": 5.401237015207206e-06,
+            "deltas_s": [
+              5.943000000000007e-06,
+              6.580000000000008e-06,
+              8.700000000000374e-07,
+              4.659000000000011e-06,
+              -2.0730000000000054e-06,
+              -2.8189999999999986e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.01720098069641851,
+            "mean_paired_delta_s": -4.733833333333339e-06,
+            "descriptive_se_s": 3.7101357065626505e-06,
+            "deltas_s": [
+              -3.063000000000035e-06,
+              -1.2644999999999985e-05,
+              9.411000000000022e-06,
+              -5.317000000000017e-06,
+              -6.370000000000008e-07,
+              -1.6152000000000017e-05
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.01212574169271663,
+            "mean_paired_delta_s": -2.698666666666684e-06,
+            "descriptive_se_s": 4.9208964201431595e-06,
+            "deltas_s": [
+              -9.006000000000042e-06,
+              -1.9224999999999993e-05,
+              8.540999999999985e-06,
+              -9.976000000000028e-06,
+              1.4360000000000045e-06,
+              1.2037999999999968e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0031198195,
+          "B": 0.0033228010000000002,
+          "C": 0.003134495
+        },
+        "counts": {
+          "A": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          },
+          "B": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          },
+          "C": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.06506193707680863,
+            "mean_paired_delta_s": 0.00016067883333333328,
+            "descriptive_se_s": 5.0619792436961954e-05,
+            "deltas_s": [
+              1.17759999999998e-05,
+              0.00014245000000000013,
+              0.0002871369999999998,
+              0.0002752789999999998,
+              1.7628e-05,
+              0.0002298030000000002
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.0047039580334695685,
+            "mean_paired_delta_s": 0.00011319133333333334,
+            "descriptive_se_s": 7.977465046603325e-05,
+            "deltas_s": [
+              0.00026142099999999996,
+              -1.2231000000000134e-05,
+              6.520599999999994e-05,
+              -3.7096999999999825e-05,
+              -3.670299999999991e-05,
+              0.00043855200000000004
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.056670862925585985,
+            "mean_paired_delta_s": -4.748749999999995e-05,
+            "descriptive_se_s": 9.417689004341774e-05,
+            "deltas_s": [
+              0.00024964500000000016,
+              -0.00015468100000000026,
+              -0.00022193099999999986,
+              -0.0003123759999999996,
+              -5.433099999999991e-05,
+              0.00020874899999999983
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0027918265,
+          "B": 0.002703594,
+          "C": 0.002942556
+        },
+        "counts": {
+          "A": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          },
+          "B": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          },
+          "C": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.03160386220275502,
+            "mean_paired_delta_s": -8.674499999999998e-05,
+            "descriptive_se_s": 2.287153721695736e-05,
+            "deltas_s": [
+              -0.00018077999999999974,
+              -2.7807999999999826e-05,
+              -3.3407000000000055e-05,
+              -9.395399999999983e-05,
+              -0.00010674000000000013,
+              -7.778100000000029e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.053989565612333035,
+            "mean_paired_delta_s": 0.00010381850000000005,
+            "descriptive_se_s": 9.184253294407412e-05,
+            "deltas_s": [
+              -0.00017058099999999994,
+              0.00029062300000000027,
+              0.000345045,
+              -0.00015627900000000005,
+              0.0002323910000000002,
+              8.171199999999984e-05
+            ]
+          },
+          "C/B": {
+            "relative_median_change": 0.08838679180379883,
+            "mean_paired_delta_s": 0.00019056350000000002,
+            "descriptive_se_s": 7.553670417033482e-05,
+            "deltas_s": [
+              1.0198999999999799e-05,
+              0.0003184310000000001,
+              0.00037845200000000004,
+              -6.232500000000023e-05,
+              0.00033913100000000033,
+              0.00015949300000000013
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 10,
+        "median_s": {
+          "A": 0.001008196,
+          "B": 0.0010313879999999998,
+          "C": 0.0010124715
+        },
+        "counts": {
+          "A": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          },
+          "B": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          },
+          "C": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": 0.02300346361223382,
+            "mean_paired_delta_s": 4.196166666666618e-06,
+            "descriptive_se_s": 1.7978802346868872e-05,
+            "deltas_s": [
+              4.098799999999983e-05,
+              6.112200000000004e-05,
+              -6.4459e-05,
+              5.042999999999931e-06,
+              -3.609000000000121e-06,
+              -1.3907999999999976e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": 0.004240742871425729,
+            "mean_paired_delta_s": 7.2811666666665834e-06,
+            "descriptive_se_s": 7.027338454999237e-06,
+            "deltas_s": [
+              -1.858700000000003e-05,
+              7.246999999999939e-06,
+              -1.1730000000001461e-06,
+              3.220299999999996e-05,
+              1.813299999999982e-05,
+              5.863999999999956e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.018340818392302283,
+            "mean_paired_delta_s": 3.084999999999966e-06,
+            "descriptive_se_s": 2.0000852351837387e-05,
+            "deltas_s": [
+              -5.957499999999986e-05,
+              -5.38750000000001e-05,
+              6.328599999999985e-05,
+              2.716000000000003e-05,
+              2.1741999999999942e-05,
+              1.9771999999999932e-05
+            ]
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 100,
+        "median_s": {
+          "A": 0.00038955999999999995,
+          "B": 0.0003893425,
+          "C": 0.0003881955
+        },
+        "counts": {
+          "A": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          },
+          "B": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          },
+          "C": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          }
+        },
+        "comparisons": {
+          "B/A": {
+            "relative_median_change": -0.000558322209672335,
+            "mean_paired_delta_s": 9.94000000000002e-07,
+            "descriptive_se_s": 4.311896620591307e-06,
+            "deltas_s": [
+              -3.34500000000003e-06,
+              -5.0999999999989856e-08,
+              4.9830000000000165e-06,
+              1.4909000000000016e-05,
+              5.913000000000023e-06,
+              -1.6445000000000023e-05
+            ]
+          },
+          "C/A": {
+            "relative_median_change": -0.0035026696786116807,
+            "mean_paired_delta_s": -2.61599999999999e-06,
+            "descriptive_se_s": 5.625387601460603e-06,
+            "deltas_s": [
+              -3.234000000000017e-06,
+              -1.5879999999999963e-05,
+              9.643000000000043e-06,
+              -1.637399999999999e-05,
+              1.7628e-05,
+              -7.479000000000014e-06
+            ]
+          },
+          "C/B": {
+            "relative_median_change": -0.002945992281859877,
+            "mean_paired_delta_s": -3.609999999999992e-06,
+            "descriptive_se_s": 6.807713840441101e-06,
+            "deltas_s": [
+              1.11000000000013e-07,
+              -1.5828999999999973e-05,
+              4.6600000000000265e-06,
+              -3.1283000000000005e-05,
+              1.1714999999999978e-05,
+              8.966000000000009e-06
+            ]
+          }
+        }
+      }
+    ],
+    "favorable_paired_means": {
+      "B/A": 10,
+      "C/A": 16,
+      "C/B": 18
+    },
+    "broad_favorable_paired_means": {
+      "B/A": 6,
+      "C/A": 8,
+      "C/B": 8
+    },
+    "counts_equal_every_scenario": true
+  },
+  "assembly": {
+    "symbols": {
+      "A": {
+        "name": "_ZN4mvdb24diagnostic_advance_plainEPKamPKsPKjmmjNS_12_GLOBAL__N_117ExactPreparedKindERjS8_",
+        "vma": "0xc120",
+        "size": 586,
+        "sha256": "b537b53b2c3a7b940e6cccd3bdb0cf766bcaeaef1d95b057cc041a8fdf87b063"
+      },
+      "B": {
+        "name": "_ZN4mvdb27diagnostic_advance_restrictEPKamPKsPKjmmjNS_12_GLOBAL__N_117ExactPreparedKindERjS8_",
+        "vma": "0xc370",
+        "size": 586,
+        "sha256": "b537b53b2c3a7b940e6cccd3bdb0cf766bcaeaef1d95b057cc041a8fdf87b063"
+      },
+      "C": {
+        "name": "_ZN4mvdb28diagnostic_advance_preloadedEPKamPKsPKjmmjNS_12_GLOBAL__N_117ExactPreparedKindERjS8_",
+        "vma": "0xc5c0",
+        "size": 703,
+        "sha256": "a1e2fff48d8b63d0f30882a796bbc628e9bb11644d21dedad86b60b21fd5f804"
+      }
+    },
+    "A_B_identical_machine_bytes": true,
+    "C_query_loads": "Eight vmovdqu from query in entry before each separate filtered/unfiltered loop; loop subtractions use YMM query operands. No stack-spilled query operands observed.",
+    "scope": "Source inspection of saved objdump; performance causality still requires timing."
+  },
+  "correctness": {
+    "native": [
+      {
+        "type": "batch_checks",
+        "integer_sums": 16408,
+        "advance_state_checks": 1022094
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 1176
+      }
+    ],
+    "counter": [
+      {
+        "type": "batch_checks",
+        "integer_sums": 16408,
+        "advance_state_checks": 1022094
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 1176
+      }
+    ],
+    "asan": [
+      {
+        "type": "batch_checks",
+        "integer_sums": 16408,
+        "advance_state_checks": 1022094
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 1176
+      }
+    ]
+  },
+  "commands": [
+    {
+      "name": "build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        ".validation/optimization-20261114-r70/diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r70/batch-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.092536904994631
+    },
+    {
+      "name": "check-native",
+      "command": [
+        ".validation/optimization-20261114-r70/batch-native",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03203033399768174
+    },
+    {
+      "name": "build-counter",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        ".validation/optimization-20261114-r70/diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r70/batch-counter"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.941837343008956
+    },
+    {
+      "name": "check-counter",
+      "command": [
+        ".validation/optimization-20261114-r70/batch-counter",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03262978300335817
+    },
+    {
+      "name": "build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        ".validation/optimization-20261114-r70/diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r70/batch-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 24.52398902999994
+    },
+    {
+      "name": "check-asan",
+      "command": [
+        ".validation/optimization-20261114-r70/batch-asan",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.1642698530049529
+    },
+    {
+      "name": "timing",
+      "command": [
+        ".validation/optimization-20261114-r70/batch-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.919308306009043
+    }
+  ],
+  "public_docker": {
+    "command": [
+      "python3",
+      "protocol_check/run.py",
+      "--image",
+      "minivectordb:optimization-20261114-r63-preflight",
+      "--output",
+      ".validation/optimization-20261114-r70/public-docker"
+    ],
+    "exit_code": 0,
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 323
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 311
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 269
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 257
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 256
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 241
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 480
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 241
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 246
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 457
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 442
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 255
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 440
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 443
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 435
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 456
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    },
+    "image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e"
+  },
+  "retained_identity": {
+    "src_sha256": {
+      "src/db.cpp": "4bdede33df75fa2e0589ca2eff8b24d9d5125759c1e3f1363696ec0f8d88e573",
+      "src/db.h": "e965e0969826adfab22eb819133f628b54be49f99737b75d0c6c3ec407d6a93f",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "f439e3467b76f69b09eaca6981a4186b002f6cc44db7ad46ee33605e252534a3",
+    "docker_elf_sha256": "3edb031fb8730dcdda8ffc9f8986503effd8409c8b81e66375e87fc61c3979cf",
+    "docker_image": "sha256:472ad20af545adc70cacd1bd53ed3c66c156ed37e40b426bedd5b78652c2107e",
+    "public20_passed": true,
+    "matches_R63": true
+  },
+  "limits": [
+    "A and B have identical function machine bytes but different addresses; observed timing differences may reflect noise or code layout, not restrict-induced query reuse.",
+    "Noipa deliberately used equally on three diagnostic functions to preserve observable state stores. Product compilation and complete throughput/resource comparison are still required.",
+    "All432 raw timings preserved. ASAN/UBSAN leak detection disabled. No official score or online evaluation."
+  ]
+}

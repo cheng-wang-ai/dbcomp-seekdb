@@ -1,0 +1,130 @@
+{
+  "date": "2026-11-14",
+  "scope": "Local performance harness update only; no database implementation changes by this task; no online submission",
+  "sources": {
+    "checked_on": "2026-11-14",
+    "brief": "https://oceanbase.yuque.com/org-wiki-obtech-vh7w9r/hc3pio/lg8enxlmwg69unt6",
+    "scoring": "https://oceanbase.yuque.com/org-wiki-obtech-vh7w9r/hc3pio/dbf6uzmwsuupp7hn",
+    "public_commit": "f4d4e26653af823a7601668802f80e374ad6643c"
+  },
+  "files": {
+    "tests/local_performance.py": "e9a0e88339a7491f3e8f725389930c2c239be2f48c7d8596a90b390b3b849843",
+    "tests/local_performance_config.json": "8daacdaa4fcd7027ba04cb79a4b0eff09f4f26b12c4f287b728f4bfc57552f62",
+    "tests/perf_supervisor.c": "da6601ccd2a7d9665ace447422766c397cca78af1540dfb13f66e69cbd096021",
+    "tests/perf_oracle.cpp": "355caf9b6bde077659e0bcc08c800a6a4b7d2f3afb1837d1c3067413d414d5dc",
+    "tests/test_local_performance.py": "cd2956e857b9335486d65a7d5cb0c4c6f6343ace31061656c55e41b0b9ef2543",
+    "docs/LOCAL_PERFORMANCE.md": "4d230561ffcd60793e96cf11e70beecb87738fc47aabadcd51d9b6ccee372fef",
+    "README.md": "6c6cd728c2b3eeae9bcd11b49a62a6f1840a6cc824cf43c2de2f95bec5792980",
+    "tests/benchmark_vector.py": "d0289634794ec9bd40970573318669573dba6d66c0fb6f675c55569e47150e15"
+  },
+  "build": {
+    "command": [
+      "/home/wangzhengzhuo/.local/bin/docker",
+      "build",
+      "-t",
+      "minivectordb:local-perf-alignment-20261114",
+      "."
+    ],
+    "exit_code": 0,
+    "image": "sha256:e8e7abb4722c40d83f5d2fae3476e75663d5563c4994031d525ef0c0daf227c3"
+  },
+  "checks": [
+    {
+      "command": [
+        "python3",
+        "tests/test_local_performance.py"
+      ],
+      "exit_code": 0,
+      "log": ".validation/local-perf-alignment-checks-20261114/check-0.log"
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "log": ".validation/local-perf-alignment-checks-20261114/check-1.log"
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "f4d4e26653af823a7601668802f80e374ad6643c",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "log": ".validation/local-perf-alignment-checks-20261114/check-2.log"
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "agent/conversation.json"
+      ],
+      "exit_code": 0,
+      "log": ".validation/local-perf-alignment-checks-20261114/check-3.log"
+    }
+  ],
+  "public20": {
+    "path": ".validation/local-perf-public20-20261114/result.json",
+    "passed": true,
+    "exit_code": 0
+  },
+  "full_default_workload": {
+    "path": ".validation/local-perf-alignment-full-20261114/report.json",
+    "exit_code": 0,
+    "complete_rounds": 6,
+    "measured_phase_containers": 12,
+    "query_responses_checked": 6000,
+    "recall_each_group_each_round": 1.0,
+    "all_image_restart_and_process_kill_checks_passed": true,
+    "tool_and_source_hashes_match_predeclared_plan": true,
+    "purpose": "harness validation, not candidate promotion or a speedup claim"
+  },
+  "small_workload": {
+    "path": ".validation/local-perf-alignment-smoke-20261114-v3/report.json",
+    "exit_code": 0
+  },
+  "post_exit_probe": {
+    "path": ".validation/local-perf-post-exit-probe-20261114/result.json",
+    "passed": true,
+    "synthetic": true,
+    "write_after_shutdown_ack_bytes": 4194304,
+    "observed_wbytes": 4194304
+  },
+  "preserved_failed_attempts": [
+    {
+      "path": ".validation/local-perf-alignment-smoke-20261114/report.json",
+      "exit_code": 130,
+      "reason": "initial bind-directory permissions; interrupted waiting runner after recording child error; corrected and retested"
+    },
+    {
+      "path": ".validation/local-perf-alignment-smoke-20261114-v2/report.json",
+      "exit_code": 1,
+      "reason": "partition number differed from io.stat disk number; missing metric rejected, sysfs mapping repaired and retested"
+    }
+  ],
+  "limitations": [
+    "Not official admission, a leaderboard E, rank, points, or Agent evaluation.",
+    "Official reference implementation, fixed baseline and frozen generator unavailable.",
+    "Distribution, filter selectivity, warmup and performance limits are local assumptions.",
+    "2 CPU / 2 GiB defaults come from public protocol checks, not a verified performance freeze.",
+    "Fresh containers/directories do not reproduce the unpublished official cold-cache procedure; host caches are not changed.",
+    "Data device may be shared with image/rootfs; dedicated-device equivalence and filesystem writeback attribution are unverified.",
+    "Small static supervisor overhead is included equally in each measured container.",
+    "Separate phase containers are a local isolation choice, not an explicit official requirement.",
+    "syncfs covers the underlying filesystem; on a shared device unrelated writes may delay finalization.",
+    "Disk usage is checked at phase end; disk quota and transient disk peaks are not enforced.",
+    "Process-kill recovery checks do not simulate power loss or prove fsync implementation."
+  ],
+  "online_submission": false,
+  "conversation_json_changed": false
+}

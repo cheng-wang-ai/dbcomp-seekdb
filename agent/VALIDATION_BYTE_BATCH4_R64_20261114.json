@@ -1,0 +1,1174 @@
+{
+  "date": "2026-11-14",
+  "decision": {
+    "round": 64,
+    "slug": "byte-batch4-r64",
+    "status": "DIAGNOSTIC_NOT_PROMOTED",
+    "baseline": "R63",
+    "favorable_paired_means": "2/24",
+    "broad_favorable_paired_means": "0/12",
+    "reason": "Every broad scan paired mean regressed. Exact/refinement/rejection counts identical; no aggregate integration justified. Kernel diagnostic does not determine official E.",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/byte-batch4-r64",
+    "production_source_unchanged": true
+  },
+  "plan": {
+    "round": 64,
+    "scope": "Four-row integer-screen diagnostic only; retained R63 production unchanged",
+    "labels": {
+      "A": "R63 actual integer advance + existing float refinement",
+      "B": "Independent four-row integer advance + same refinement"
+    },
+    "numeric": "Same exact signed8/int16 differences and nonnegative integer square sums <=8258048. Reassociation exact; original triangle bounds and authoritative ordered-double output unchanged. No memory layout/allocation changes.",
+    "safety": [
+      "Validate all four indices before pointer arithmetic; invalid derived rows fall through original scalar advance",
+      "Only rejected prefix before first survivor updates counters/adaptive misses",
+      "Tail lengths and maximum codes at protected-page boundary, randomized scalar integer equality, cutoff +/-1 boundary scans and invalid-posting cases",
+      "Full-sort query results must agree bitwise; run native+ASAN/UBSAN before timing"
+    ],
+    "timing": {
+      "N": 10000,
+      "D": 128,
+      "K": 10,
+      "Q": 64,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "distributions": [
+        "uniform",
+        "clustered16"
+      ],
+      "strides": [
+        1,
+        2,
+        10,
+        100
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "cpu": 15,
+      "warmup": 8,
+      "records": 288
+    },
+    "decision": "All raw timings retained. Paired mean/median and actual exact/refinement counts diagnose benefit. Only broad full/half scans correspond to R63 activation. No kernel-only promotion. If broadly promising, follow with production T/B/M median3 comparison. Otherwise retain R63.",
+    "research": [
+      {
+        "url": "https://github.com/facebookresearch/faiss/wiki/How-to-make-Faiss-run-faster",
+        "application": "General batching and dimension-specialized-kernel guidance; four-row single-query kernel is our inference, not a claimed Faiss implementation."
+      }
+    ],
+    "limits": [
+      "Prototype leaf diagnostic omits SQL/cgroup and full adaptive pipeline. Both matrices resident in both variants.",
+      "No downloaded dependency or online evaluation."
+    ]
+  },
+  "analysis": {
+    "scope": "Kernel diagnostic only; all raw runs retained; no cgroup/full-score inference",
+    "timing_records": 288,
+    "timed_query_outputs_checked": 18432,
+    "independent_full_sort_queries": 1536,
+    "scenarios": [
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0029089365,
+          "B": 0.0030048130000000003
+        },
+        "relative_change": 0.0329592962926486,
+        "paired_delta_mean_s": 8.124999999999994e-05,
+        "descriptive_se_s": 5.142962885276667e-05,
+        "paired_deltas_s": [
+          2.821399999999993e-05,
+          0.00021451499999999976,
+          6.3591e-05,
+          0.00024284799999999994,
+          -9.094399999999992e-05,
+          2.9275999999999955e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          },
+          "B": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0020941625,
+          "B": 0.002188715
+        },
+        "relative_change": 0.04515050766117734,
+        "paired_delta_mean_s": 0.00016587900000000007,
+        "descriptive_se_s": 6.108523982982023e-05,
+        "paired_deltas_s": [
+          0.00015107400000000017,
+          0.0004229079999999996,
+          0.00023797800000000023,
+          0.00012121799999999976,
+          -1.4129999999995882e-06,
+          6.350900000000022e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          },
+          "B": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0009412380000000001,
+          "B": 0.000933494
+        },
+        "relative_change": -0.008227462129663299,
+        "paired_delta_mean_s": -1.8982333333333353e-05,
+        "descriptive_se_s": 1.4464989053266188e-05,
+        "paired_deltas_s": [
+          -8.225599999999995e-05,
+          1.2543999999999967e-05,
+          -2.2080999999999967e-05,
+          -2.9646000000000034e-05,
+          1.154199999999991e-05,
+          -3.99700000000005e-06
+        ],
+        "counts": {
+          "A": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          },
+          "B": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 100,
+        "median_s": {
+          "A": 0.000401709,
+          "B": 0.00040213550000000003
+        },
+        "relative_change": 0.0010617138276713955,
+        "paired_delta_mean_s": 6.766666666666596e-07,
+        "descriptive_se_s": 4.9914983900405905e-06,
+        "paired_deltas_s": [
+          1.3829999999999832e-06,
+          -1.7263e-05,
+          1.2100000000000782e-07,
+          2.111000000000002e-05,
+          7.319999999999788e-07,
+          -2.0230000000000313e-06
+        ],
+        "counts": {
+          "A": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          },
+          "B": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 1,
+        "median_s": {
+          "A": 0.003197026,
+          "B": 0.004055278
+        },
+        "relative_change": 0.26845324373339463,
+        "paired_delta_mean_s": 0.000859967,
+        "descriptive_se_s": 0.00013976242638515793,
+        "paired_deltas_s": [
+          0.00037233399999999977,
+          0.0008414689999999996,
+          0.001285779,
+          0.0007232879999999999,
+          0.0007191300000000001,
+          0.0012178020000000005
+        ],
+        "counts": {
+          "A": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          },
+          "B": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0027744275,
+          "B": 0.003232393
+        },
+        "relative_change": 0.16506666690695648,
+        "paired_delta_mean_s": 0.00043767849999999995,
+        "descriptive_se_s": 0.00010557654319299967,
+        "paired_deltas_s": [
+          4.8993000000000213e-05,
+          0.00044332699999999987,
+          0.0007965239999999998,
+          0.00045483999999999976,
+          0.000605806,
+          0.00027658100000000014
+        ],
+        "counts": {
+          "A": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          },
+          "B": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0010115014999999999,
+          "B": 0.00108248
+        },
+        "relative_change": 0.07017142337406335,
+        "paired_delta_mean_s": 5.931533333333337e-05,
+        "descriptive_se_s": 3.4722003706263524e-05,
+        "paired_deltas_s": [
+          -9.577099999999992e-05,
+          3.733100000000004e-05,
+          8.423900000000006e-05,
+          0.000124414,
+          6.420199999999997e-05,
+          0.0001414770000000001
+        ],
+        "counts": {
+          "A": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          },
+          "B": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          }
+        }
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 100,
+        "median_s": {
+          "A": 0.000374643,
+          "B": 0.000397416
+        },
+        "relative_change": 0.06078586814647524,
+        "paired_delta_mean_s": 2.0368000000000002e-05,
+        "descriptive_se_s": 7.133479842732206e-06,
+        "paired_deltas_s": [
+          2.102899999999999e-05,
+          -1.9840000000000135e-06,
+          8.224999999999997e-06,
+          4.977399999999999e-05,
+          2.409500000000002e-05,
+          2.1069000000000025e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          },
+          "B": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0029066645,
+          "B": 0.003157725
+        },
+        "relative_change": 0.08637408961371373,
+        "paired_delta_mean_s": 0.00025481399999999996,
+        "descriptive_se_s": 0.00011861223698112551,
+        "paired_deltas_s": [
+          0.00016563499999999991,
+          0.00040377800000000004,
+          0.00021014899999999975,
+          0.0007432620000000002,
+          -0.00010777599999999997,
+          0.00011383599999999997
+        ],
+        "counts": {
+          "A": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          },
+          "B": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0021383785,
+          "B": 0.0022708045
+        },
+        "relative_change": 0.061928232069299316,
+        "paired_delta_mean_s": 0.00013971033333333338,
+        "descriptive_se_s": 6.945412276827858e-05,
+        "paired_deltas_s": [
+          1.8584999999999782e-05,
+          0.00015972200000000016,
+          5.307100000000002e-05,
+          0.000470224,
+          0.00010513000000000015,
+          3.15300000000001e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          },
+          "B": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0008903019999999999,
+          "B": 0.0009022995
+        },
+        "relative_change": 0.01347576440353948,
+        "paired_delta_mean_s": 1.1964000000000015e-05,
+        "descriptive_se_s": 1.0011585582047778e-05,
+        "paired_deltas_s": [
+          -4.748999999999964e-06,
+          2.0549000000000023e-05,
+          1.7452999999999956e-05,
+          5.282000000000008e-05,
+          3.446000000000048e-06,
+          -1.773500000000006e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          },
+          "B": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 100,
+        "median_s": {
+          "A": 0.0003955515,
+          "B": 0.00039635850000000004
+        },
+        "relative_change": 0.0020401894569987977,
+        "paired_delta_mean_s": 3.378333333333355e-06,
+        "descriptive_se_s": 2.026386351228329e-06,
+        "paired_deltas_s": [
+          9.047000000000037e-06,
+          -4.218000000000006e-06,
+          8.34700000000002e-06,
+          4.208000000000011e-06,
+          9.520000000000275e-07,
+          1.9340000000000394e-06
+        ],
+        "counts": {
+          "A": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          },
+          "B": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0031725085,
+          "B": 0.0038264264999999997
+        },
+        "relative_change": 0.20612017272766958,
+        "paired_delta_mean_s": 0.0006424809999999999,
+        "descriptive_se_s": 8.960646885130561e-05,
+        "paired_deltas_s": [
+          0.0006781499999999998,
+          0.0002433219999999998,
+          0.0009082239999999996,
+          0.0007070140000000002,
+          0.0007088070000000001,
+          0.0006093689999999998
+        ],
+        "counts": {
+          "A": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          },
+          "B": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0027040175,
+          "B": 0.0029591285
+        },
+        "relative_change": 0.09434517343175464,
+        "paired_delta_mean_s": 0.00023454966666666658,
+        "descriptive_se_s": 4.4764050551506015e-05,
+        "paired_deltas_s": [
+          0.00023415600000000012,
+          0.0003845620000000002,
+          0.00010543999999999961,
+          0.00011238399999999966,
+          0.0002647629999999999,
+          0.00030599300000000006
+        ],
+        "counts": {
+          "A": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          },
+          "B": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 10,
+        "median_s": {
+          "A": 0.000957189,
+          "B": 0.0010393695
+        },
+        "relative_change": 0.08585608484844687,
+        "paired_delta_mean_s": 5.6200000000000045e-05,
+        "descriptive_se_s": 3.949666951444557e-05,
+        "paired_deltas_s": [
+          6.67860000000001e-05,
+          -0.00012902599999999997,
+          0.00014213099999999998,
+          7.189700000000002e-05,
+          0.0001249780000000001,
+          6.043400000000005e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          },
+          "B": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          }
+        }
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 100,
+        "median_s": {
+          "A": 0.00036675650000000005,
+          "B": 0.00039027150000000004
+        },
+        "relative_change": 0.0641161097349332,
+        "paired_delta_mean_s": 1.8582333333333337e-05,
+        "descriptive_se_s": 7.464458639297141e-06,
+        "paired_deltas_s": [
+          9.600000000000017e-06,
+          1.777399999999997e-05,
+          2.6981999999999993e-05,
+          3.892399999999997e-05,
+          3.0628000000000046e-05,
+          -1.241399999999998e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          },
+          "B": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 1,
+        "median_s": {
+          "A": 0.0028910385,
+          "B": 0.0029853625
+        },
+        "relative_change": 0.03262633825180816,
+        "paired_delta_mean_s": 0.0001603476666666666,
+        "descriptive_se_s": 6.652193273282965e-05,
+        "paired_deltas_s": [
+          0.000156448,
+          6.256800000000026e-05,
+          0.00047486199999999994,
+          6.647599999999977e-05,
+          3.616799999999962e-05,
+          0.000165564
+        ],
+        "counts": {
+          "A": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          },
+          "B": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0021220830000000003,
+          "B": 0.0021509675
+        },
+        "relative_change": 0.013611390317909144,
+        "paired_delta_mean_s": 3.423633333333329e-05,
+        "descriptive_se_s": 1.0370830001070871e-05,
+        "paired_deltas_s": [
+          3.3243000000000075e-05,
+          4.876199999999994e-05,
+          5.0504999999999734e-05,
+          -4.749000000000073e-06,
+          6.320000000000024e-05,
+          1.4456999999999838e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          },
+          "B": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 10,
+        "median_s": {
+          "A": 0.0008803575,
+          "B": 0.0008662515
+        },
+        "relative_change": -0.016023036096131316,
+        "paired_delta_mean_s": -1.421666666666666e-05,
+        "descriptive_se_s": 7.955619957684704e-06,
+        "paired_deltas_s": [
+          -9.999999999940612e-09,
+          -4.471499999999997e-05,
+          2.5760000000000106e-06,
+          -1.2522999999999961e-05,
+          1.6999999999996619e-07,
+          -3.079800000000007e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          },
+          "B": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 100,
+        "median_s": {
+          "A": 0.000386244,
+          "B": 0.00040003
+        },
+        "relative_change": 0.03569246383115332,
+        "paired_delta_mean_s": 8.300666666666672e-06,
+        "descriptive_se_s": 6.309943574320701e-06,
+        "paired_deltas_s": [
+          -1.4530000000000012e-06,
+          -2.0629999999999564e-06,
+          1.8634999999999973e-05,
+          3.380400000000002e-05,
+          7.895000000000005e-06,
+          -7.014000000000011e-06
+        ],
+        "counts": {
+          "A": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          },
+          "B": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 1,
+        "median_s": {
+          "A": 0.003225714,
+          "B": 0.0039901775
+        },
+        "relative_change": 0.236990477147075,
+        "paired_delta_mean_s": 0.0010244986666666667,
+        "descriptive_se_s": 0.00025622059999574155,
+        "paired_deltas_s": [
+          0.0005026150000000001,
+          0.0012975960000000003,
+          0.0006396349999999999,
+          0.0008280949999999996,
+          0.0007008320000000002,
+          0.002178219
+        ],
+        "counts": {
+          "A": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          },
+          "B": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 2,
+        "median_s": {
+          "A": 0.0028725835,
+          "B": 0.0031580505
+        },
+        "relative_change": 0.09937639758774641,
+        "paired_delta_mean_s": 0.0002894248333333333,
+        "descriptive_se_s": 8.523145613853167e-05,
+        "paired_deltas_s": [
+          0.00019730400000000014,
+          0.0001303789999999999,
+          0.0004159490000000001,
+          0.00046328099999999985,
+          3.374999999999906e-06,
+          0.0005262610000000001
+        ],
+        "counts": {
+          "A": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          },
+          "B": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 10,
+        "median_s": {
+          "A": 0.001108632,
+          "B": 0.001115745
+        },
+        "relative_change": 0.006416015413590825,
+        "paired_delta_mean_s": 4.541483333333335e-05,
+        "descriptive_se_s": 4.77604388445895e-05,
+        "paired_deltas_s": [
+          2.6831000000000164e-05,
+          -7.874899999999992e-05,
+          0.0002451259999999998,
+          8.902900000000002e-05,
+          -5.884199999999992e-05,
+          4.909399999999996e-05
+        ],
+        "counts": {
+          "A": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          },
+          "B": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          }
+        }
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 100,
+        "median_s": {
+          "A": 0.0003824115,
+          "B": 0.000407284
+        },
+        "relative_change": 0.0650411925373584,
+        "paired_delta_mean_s": 2.3031999999999996e-05,
+        "descriptive_se_s": 4.672744496902577e-06,
+        "paired_deltas_s": [
+          1.135200000000001e-05,
+          2.3584999999999958e-05,
+          2.6160000000000007e-05,
+          3.6028000000000015e-05,
+          3.332299999999998e-05,
+          7.744000000000013e-06
+        ],
+        "counts": {
+          "A": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          },
+          "B": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          }
+        }
+      }
+    ],
+    "favorable_paired_means": 2,
+    "broad_favorable_paired_means": 0,
+    "counts_equal_every_scenario": true
+  },
+  "correctness": {
+    "native": [
+      {
+        "type": "batch_checks",
+        "integer_sums": 16408,
+        "advance_state_checks": 340698
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 784
+      }
+    ],
+    "counter": [
+      {
+        "type": "batch_checks",
+        "integer_sums": 16408,
+        "advance_state_checks": 340698
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 784
+      }
+    ],
+    "asan": [
+      {
+        "type": "batch_checks",
+        "integer_sums": 16408,
+        "advance_state_checks": 340698
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 784
+      }
+    ]
+  },
+  "commands": [
+    {
+      "name": "build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        ".validation/optimization-20261114-r64/batch-diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r64/batch-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.693860134997522
+    },
+    {
+      "name": "check-native",
+      "command": [
+        ".validation/optimization-20261114-r64/batch-native",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03179270199325401
+    },
+    {
+      "name": "build-counter",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        ".validation/optimization-20261114-r64/batch-diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r64/batch-counter"
+      ],
+      "exit_code": 1,
+      "duration_s": 4.526155243991525
+    },
+    {
+      "name": "build-fixed-counter",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        ".validation/optimization-20261114-r64/batch-diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r64/batch-counter"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.04361231099756
+    },
+    {
+      "name": "check-fixed-counter",
+      "command": [
+        ".validation/optimization-20261114-r64/batch-counter",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0322874999983469
+    },
+    {
+      "name": "build-fixed-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        ".validation/optimization-20261114-r64/batch-diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r64/batch-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 23.671011031998205
+    },
+    {
+      "name": "check-fixed-asan",
+      "command": [
+        ".validation/optimization-20261114-r64/batch-asan",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11421793000772595
+    },
+    {
+      "name": "timing",
+      "command": [
+        ".validation/optimization-20261114-r64/batch-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.6177135720063234
+    }
+  ],
+  "development_failure": "First counter build used wrong namespace for extern-C test counters. Corrected only diagnostic checks; initial failed command, log and before-fix source retained. Native build excludes those lines and is unchanged; followup counters and ASAN pass.",
+  "docker_public20": {
+    "command": [
+      "env",
+      "-i",
+      "PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin",
+      "LANG=C.UTF-8",
+      "LC_ALL=C.UTF-8",
+      "python3",
+      "protocol_check/run.py",
+      "--image",
+      "minivectordb:optimization-20261114-r63-preflight",
+      "--output",
+      ".validation/optimization-20261114-r64/public-docker"
+    ],
+    "exit_code": 0,
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 303
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 313
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 256
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 244
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 246
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 240
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 274
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 450
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 244
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 234
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 440
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 438
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 247
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 444
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 476
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 428
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 443
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    },
+    "image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e"
+  },
+  "retained_identity": {
+    "src_sha256": {
+      "src/db.cpp": "4bdede33df75fa2e0589ca2eff8b24d9d5125759c1e3f1363696ec0f8d88e573",
+      "src/db.h": "e965e0969826adfab22eb819133f628b54be49f99737b75d0c6c3ec407d6a93f",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "f439e3467b76f69b09eaca6981a4186b002f6cc44db7ad46ee33605e252534a3",
+    "docker_elf_sha256": "3edb031fb8730dcdda8ffc9f8986503effd8409c8b81e66375e87fc61c3979cf",
+    "docker_image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e",
+    "public20_passed": true
+  },
+  "limits": [
+    "No product change, no online evaluation, no official-score estimate.",
+    "ASAN/UBSAN leak detection disabled; finite corpus and protected-page checks are not exhaustive proof.",
+    "Batch speculative work is a plausible explanation for clustered regression, not measured causal attribution."
+  ]
+}

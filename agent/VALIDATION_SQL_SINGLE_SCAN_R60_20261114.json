@@ -1,0 +1,872 @@
+{
+  "date": "2026-11-14",
+  "scope": "R60 isolated SQL one-pass SIMD quote/backslash scanner; not retained",
+  "decision": {
+    "round": 60,
+    "slug": "sql-single-scan-r60",
+    "status": "NOT_PROMOTED",
+    "baseline": "R54",
+    "mean_median3_delta": -0.0005056666666666728,
+    "descriptive_se": 0.0025320351717760797,
+    "triplet_positive": "3/6",
+    "grid_positive": "83/256",
+    "confirmation": "NOT_RUN: preregistered primary and sensitivity gates did not pass",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/sql-single-scan-r60",
+    "reason": "Primary mean complete-round median3 benefit was negative; no per-metric regression veto or arbitrary speedup threshold."
+  },
+  "plan": {
+    "round": 60,
+    "slug": "sql-single-scan-r60",
+    "baseline": "R54",
+    "baseline_image": "sha256:c6bcd11a0c28b8c0fdefe35933e125dbbc5a7b54778afc1881ac8c3a794e2c15",
+    "fixed_before_timing": true,
+    "source_change": "Only sql.cpp: classify quote/backslash in one bounded SIMD pass, with short SSE2 prefix, runtime AVX2 long-run path and scalar fallback. Backticks still use quote-only search. R54 JSON/buffer/numeric paths unchanged.",
+    "hypothesis": "Avoid two passes over long SQL vector literals; preserve zero-copy ordinary tokens and exact escape/error semantics. End-to-end gains must outweigh dispatch, code-size and memory costs.",
+    "provenance": "Isolate sql.cpp hunks from rejected mixed R52; independent local implementation, no imported library.",
+    "ownership_audit": [
+      "No new owning allocations; SqlText borrow/own transitions remain in unchanged parse_quoted code.",
+      "Scanner consumes only ordinary characters; doubled quotes and backslash interpretation remain scalar.",
+      "All SIMD loads require complete in-bounds blocks; CPU dispatch guards AVX2; no global ISA build flags."
+    ],
+    "validation": [
+      "Compare full lexer transcripts including token type, position, bytes, ownership, borrowed offset and errors to immutable R54",
+      "Existing SQL quote corpus including three quote types, random bytes, escapes, large strings and protected-page tails; SIMD/scalar and ASAN/UBSAN",
+      "Borrowed SQL AST/lifetime/allocation helper native and ASAN",
+      "Native legacy, stage4, stage5, input lifecycle",
+      "Frozen full Docker public20"
+    ],
+    "measurement": {
+      "containers": 36,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "N": 10000,
+      "D": 128,
+      "Q": 1000,
+      "K": 10,
+      "batch": 100,
+      "half_filtered": true,
+      "cpu": 15,
+      "primary": "For each seed and chronological same-label occurrence, aggregate 3 complete round E values via official median3 and round6. Mean of six paired triplet deltas is expected local median3 benefit. Pooled18 median is secondary only.",
+      "sensitivity": "256 reference scalings, same complete-run then median3 aggregation; positive mean paired-triplet delta in a majority of settings",
+      "confirmation": "Run 10000-query paired sequence only if primary mean delta>0 and majority sensitivity positive. Normalize query duration to1000 for diagnostic formula; all observations retained.",
+      "promotion": "Correctness/resource gates plus positive primary mean median3 delta and majority sensitivity in both shape and conditional confirmation. Review paired noise; no individual-metric veto or 5% threshold."
+    },
+    "limits": [
+      "Local reference is R54, not official fixed baseline",
+      "No official score scaling known",
+      "Local resource window ends before shutdown and phases share one container",
+      "No online evaluation authorized"
+    ],
+    "research": {
+      "paper": "https://arxiv.org/abs/1902.08318",
+      "venue": "The VLDB Journal 28(6), 2019",
+      "principle": "SIMD byte classification and bit masks; independent bounded scanner only, not simdjson full parser or padded-input contract.",
+      "application": "Transfer bounded byte-classification idea from JSON to SQL quoted runs; preserve SQL-specific doubled quote and backtick rules. This is not the paper full parser."
+    }
+  },
+  "candidate_src_sha256": {
+    "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+    "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+    "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+    "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+    "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "src/sql.cpp": "3503f414109edc9bcfad60bef04b24137a68d5a8b6c38447be4852a2461ce320",
+    "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+    "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+    "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+  },
+  "candidate_docker_elf_sha256": "53df7c837c1274b3073f952cd519a321177d512925cde2d9985703b8143b8d6d",
+  "production_change": "Only sql.cpp changed in candidate; reverted byte-for-byte to R54. No new permanent test modifications in this round.",
+  "validation": {
+    "commands": {
+      "native": [
+        {
+          "name": "build",
+          "command": [
+            "make",
+            "-j1",
+            "CXX=g++-13"
+          ],
+          "exit_code": 0,
+          "duration_s": 2.269014817007701
+        },
+        {
+          "name": "run_tests",
+          "command": [
+            "python3",
+            "tests/run_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r60/run_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5151591419999022
+        },
+        {
+          "name": "stage4_tests",
+          "command": [
+            "python3",
+            "tests/stage4_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r60/stage4_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11445109000487719
+        },
+        {
+          "name": "stage5_tests",
+          "command": [
+            "python3",
+            "tests/stage5_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r60/stage5_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.26446802901045885
+        },
+        {
+          "name": "input_buffer_lifetime_tests",
+          "command": [
+            "python3",
+            "tests/input_buffer_lifetime_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r60/input_buffer_lifetime_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11430642900813837
+        },
+        {
+          "name": "baseline-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-I.validation/optimization-20261114-r60/baseline-src",
+            "tests/sql_quote_differential.cpp",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-baseline"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.9685510730050737
+        },
+        {
+          "name": "baseline",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-baseline"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.16470658300386276
+        },
+        {
+          "name": "sql-simd-native-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "tests/sql_quote_differential.cpp",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-simd-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 2.319220003002556
+        },
+        {
+          "name": "sql-simd-native",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-simd-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.16468099399935454
+        },
+        {
+          "name": "sql-scalar-native-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "-DMVDB_SQL_TEST_NO_SIMD",
+            "tests/sql_quote_differential.cpp",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-scalar-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.9686559260007925
+        },
+        {
+          "name": "sql-scalar-native",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-scalar-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.1644178050046321
+        },
+        {
+          "name": "sql-borrow-native-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Isrc",
+            "tests/sql_borrow_helper.cpp",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-borrow-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 2.569777394004632
+        },
+        {
+          "name": "sql-borrow-native",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-borrow-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0037620980001520365
+        },
+        {
+          "name": "util-asan-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-Isrc",
+            "-c",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r60/util-asan.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.866204590012785
+        },
+        {
+          "name": "sql-simd-asan-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-Isrc",
+            "tests/sql_quote_differential.cpp",
+            ".validation/optimization-20261114-r60/util-asan.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-simd-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 3.272219283011509
+        },
+        {
+          "name": "sql-simd-asan",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-simd-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.7184752189932624
+        },
+        {
+          "name": "sql-scalar-asan-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-Isrc",
+            "-DMVDB_SQL_TEST_NO_SIMD",
+            "tests/sql_quote_differential.cpp",
+            ".validation/optimization-20261114-r60/util-asan.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-scalar-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 2.8708895440067863
+        },
+        {
+          "name": "sql-scalar-asan",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-scalar-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.7685018089978257
+        },
+        {
+          "name": "sql-borrow-asan-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-Isrc",
+            "tests/sql_borrow_helper.cpp",
+            ".validation/optimization-20261114-r60/util-asan.o",
+            "-o",
+            ".validation/optimization-20261114-r60/sql-borrow-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 4.875080695986981
+        },
+        {
+          "name": "sql-borrow-asan",
+          "command": [
+            ".validation/optimization-20261114-r60/sql-borrow-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.015999310999177396
+        }
+      ],
+      "candidate_docker": [
+        {
+          "name": "preflight-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261114-r60-preflight",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 12.742912333007553
+        },
+        {
+          "name": "preflight-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261114-r60-preflight",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60/preflight-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.576734584989026
+        },
+        {
+          "name": "preflight-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261114-r60-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03206329498789273
+        },
+        {
+          "name": "preflight-extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r60-preflight-extract-20261114",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261114-r60-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06419677600206342
+        },
+        {
+          "name": "preflight-extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r60-preflight-extract-20261114:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60/minivectordb-docker-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.031899310008157045
+        },
+        {
+          "name": "preflight-extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r60-preflight-extract-20261114"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0640162350027822
+        },
+        {
+          "name": "preflight-frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0037298139941412956
+        },
+        {
+          "name": "preflight-diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.007700135000050068
+        }
+      ],
+      "restored_docker": [
+        {
+          "name": "closeout-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261114-r60-closeout",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 0.31468921099440195
+        },
+        {
+          "name": "closeout-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261114-r60-closeout",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60/closeout-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.476601418005885
+        },
+        {
+          "name": "closeout-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261114-r60-closeout"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03198282700031996
+        },
+        {
+          "name": "closeout-extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r60-closeout-extract-20261114",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261114-r60-closeout"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06398234100197442
+        },
+        {
+          "name": "closeout-extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r60-closeout-extract-20261114:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60/minivectordb-docker-closeout"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0318841519911075
+        },
+        {
+          "name": "closeout-extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r60-closeout-extract-20261114"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0639961770066293
+        },
+        {
+          "name": "closeout-frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.004069173999596387
+        },
+        {
+          "name": "closeout-diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.007668794001801871
+        }
+      ]
+    },
+    "restored_build": {
+      "command": "make -j1 CXX=g++-13",
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60/restore-build.log"
+    },
+    "database": "Native legacy19, stage4 two, stage5 three, input lifecycle2 all passed.",
+    "lexer": "58558 inputs each, candidate SIMD/scalar in native/ASAN-UBSAN; all four complete26633414-byte transcripts equal immutable R54. Checks token kind/position/bytes/ownership/borrowed offset/errors, three quote types, escapes, random bytes, large strings and guard-page tails.",
+    "differential_comparisons": [
+      {
+        "candidate": "sql-simd-native",
+        "equal_complete_transcript": true,
+        "bytes": 26633414,
+        "candidate_sha256": "5db387b16f163fc4655192b866f77fed6f949a5016e55bf8f4ff748f0417dada"
+      },
+      {
+        "candidate": "sql-scalar-native",
+        "equal_complete_transcript": true,
+        "bytes": 26633414,
+        "candidate_sha256": "5db387b16f163fc4655192b866f77fed6f949a5016e55bf8f4ff748f0417dada"
+      },
+      {
+        "candidate": "sql-simd-asan",
+        "equal_complete_transcript": true,
+        "bytes": 26633414,
+        "candidate_sha256": "5db387b16f163fc4655192b866f77fed6f949a5016e55bf8f4ff748f0417dada"
+      },
+      {
+        "candidate": "sql-scalar-asan",
+        "equal_complete_transcript": true,
+        "bytes": 26633414,
+        "candidate_sha256": "5db387b16f163fc4655192b866f77fed6f949a5016e55bf8f4ff748f0417dada"
+      }
+    ],
+    "borrow_helper": "Native and ASAN/UBSAN passed real Lexer/Parser borrowed AST/escape/lifetime/allocation checks; allocation positive control1, plain Lexer0.",
+    "asan_scope": "Focused SQL lexer/parser helper only; detect_leaks=0, not whole-database sanitizer or leak validation.",
+    "docker": "Candidate and restored R54 each pass all20 frozen public cases."
+  },
+  "measurement": {
+    "runs": 36,
+    "queries_compared": 36000,
+    "all_outputs_bitwise_equal": true,
+    "independent_full_sort_queries": 12,
+    "all_returned_distances_validated": true,
+    "primary": {
+      "triplets": [
+        {
+          "seed": 314159,
+          "occurrence": 0,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.49583033117485137,
+                0.4979359889083678,
+                0.489660404051987
+              ],
+              "median3_rounded6": "0.495830"
+            },
+            "B": {
+              "complete_round_E": [
+                0.49431380661378826,
+                0.5032675014332728,
+                0.49563420647699924
+              ],
+              "median3_rounded6": "0.495634"
+            }
+          },
+          "delta": -0.00019599999999997397
+        },
+        {
+          "seed": 314159,
+          "occurrence": 1,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.49769456733073253,
+                0.500915863628495,
+                0.5061508359780424
+              ],
+              "median3_rounded6": "0.500916"
+            },
+            "B": {
+              "complete_round_E": [
+                0.5050013220439346,
+                0.502917686648112,
+                0.5070436753316568
+              ],
+              "median3_rounded6": "0.505001"
+            }
+          },
+          "delta": 0.004085000000000005
+        },
+        {
+          "seed": 20260214,
+          "occurrence": 0,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.49836223813335945,
+                0.5012889686964339,
+                0.4967392472291512
+              ],
+              "median3_rounded6": "0.498362"
+            },
+            "B": {
+              "complete_round_E": [
+                0.5011492910312736,
+                0.49951319313293885,
+                0.48273850670072593
+              ],
+              "median3_rounded6": "0.499513"
+            }
+          },
+          "delta": 0.0011509999999999576
+        },
+        {
+          "seed": 20260214,
+          "occurrence": 1,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.49810655237551504,
+                0.4993433975820929,
+                0.5057873161643845
+              ],
+              "median3_rounded6": "0.499343"
+            },
+            "B": {
+              "complete_round_E": [
+                0.48856733204660124,
+                0.4976540529390461,
+                0.5024344334964644
+              ],
+              "median3_rounded6": "0.497654"
+            }
+          },
+          "delta": -0.001688999999999996
+        },
+        {
+          "seed": 20261114,
+          "occurrence": 0,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.5003248060719193,
+                0.49643800732256677,
+                0.5001857884057751
+              ],
+              "median3_rounded6": "0.500186"
+            },
+            "B": {
+              "complete_round_E": [
+                0.486164482824096,
+                0.5074951264747009,
+                0.4882594608742921
+              ],
+              "median3_rounded6": "0.488259"
+            }
+          },
+          "delta": -0.011927000000000021
+        },
+        {
+          "seed": 20261114,
+          "occurrence": 1,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.4823074485337542,
+                0.5014173171885937,
+                0.49675515862058717
+              ],
+              "median3_rounded6": "0.496755"
+            },
+            "B": {
+              "complete_round_E": [
+                0.5016480514612051,
+                0.5037263396219654,
+                0.5022968615958212
+              ],
+              "median3_rounded6": "0.502297"
+            }
+          },
+          "delta": 0.005541999999999991
+        }
+      ],
+      "mean_delta": -0.0005056666666666728,
+      "median_delta": 0.0004774999999999918,
+      "descriptive_se": 0.0025320351717760797,
+      "positive_count": 3,
+      "count": 6
+    },
+    "grid_positive": 83,
+    "grid_count": 256,
+    "label_medians": {
+      "A": {
+        "write": {
+          "T": 0.198742405998928,
+          "B": 5980160.0,
+          "rbytes": 0.0,
+          "wbytes": 5980160.0,
+          "M": 8671232.0
+        },
+        "query": {
+          "T": 0.20875957849784754,
+          "B": 5984256.0,
+          "rbytes": 0.0,
+          "wbytes": 5984256.0,
+          "M": 8933376.0
+        }
+      },
+      "B": {
+        "write": {
+          "T": 0.1977583180050715,
+          "B": 5980160.0,
+          "rbytes": 0.0,
+          "wbytes": 5980160.0,
+          "M": 8675328.0
+        },
+        "query": {
+          "T": 0.20694655800616601,
+          "B": 5984256.0,
+          "rbytes": 0.0,
+          "wbytes": 5984256.0,
+          "M": 8960000.0
+        }
+      }
+    },
+    "pooled18_secondary_delta": 0.0031642759918020236,
+    "mean_components": {
+      "write_T": 0.00024327877160533473,
+      "write_B": -1.9436162371599952e-05,
+      "write_M": -2.9956228478664193e-05,
+      "query_T": 0.00022602820279540858,
+      "query_B": -3.885028841688065e-05,
+      "query_M": -0.000126559109006677
+    },
+    "raw_records": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60/score-workload/records.json",
+    "analysis": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/r60-median3-selection.json"
+  },
+  "restored_proof": {
+    "src_sha256": {
+      "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "220fbf2f5db7273d81394b80fe875f685491790cd4d88e751f478bc04fe4e97c",
+    "docker_elf_sha256": "20ed268f95d88f76edf2b790480a3316e32d46c07597b9b3551a86b7d9300874",
+    "docker_image": "sha256:f4ef44ff83101d0974f28f54858fd90fc0f82df3c4f8bdcf6772acc51d0d55af",
+    "matches_R54": true,
+    "public20_passed": true
+  },
+  "evidence_dir": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r60",
+  "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/sql-single-scan-r60",
+  "limits": [
+    "Unknown official fixed baseline, frozen generator and scoreboard scaling; all efficiencies here are local surrogate diagnostics.",
+    "Write/query share container, snapshots end before shutdown, official cold-cache and full writeback window not reproduced.",
+    "Sensitivity counts are not probabilities; six-triplet standard error descriptive, not independence-proven confidence.",
+    "No raw-run exclusions, favorable seed selection, best-metric mixing or value-based triplet regrouping.",
+    "No online submission. Public20 is not formal admission. conversation.json unchanged; no student evidence invented."
+  ],
+  "next": "R61 research/prototype: bounded int8 scalar-code coarse screening with certified outward L2 bounds and original exact reranking. Start numeric proof and paired leaf-kernel diagnostic before production changes. Proposal only; no demonstrated benefit yet. See R60 quantized-screen-next-hypothesis.json.",
+  "next_hypothesis": {
+    "status": "UNIMPLEMENTED_RESEARCH_HYPOTHESIS",
+    "proposed_round": 61,
+    "goal": "Reduce exact-search scan bandwidth enough to offset an extra bounded byte-code cache in the official T/B/M objective.",
+    "sources": [
+      {
+        "url": "https://github.com/facebookresearch/faiss/wiki/Faiss-indexes",
+        "fact": "Faiss documents SQ8 scalar codes at d bytes/vector versus4d for raw float32."
+      },
+      {
+        "url": "https://github.com/facebookresearch/faiss/wiki/Vector-codecs",
+        "fact": "Quantized reconstruction is normally lossy; this does not itself provide exact search."
+      }
+    ],
+    "independent_proposal": [
+      "Prototype only, production R54 unchanged until numeric and timing evidence. No external libraries or copied implementation.",
+      "For128D use a shared power-of-two scale and signed8-bit coordinates. Keep original float32 data for exact ordered-double reranking. Fallback on unsupported FP state, unencodable queries, budget or preparation failure.",
+      "Power-of-two scaling permits exact binary scaling of finite float32 coordinates within bounded binary64 exponent range; rounded integer code residuals can be bounded during preparation.",
+      "Compute integer squared distance exactly with AVX2 sign extension, 16-bit subtraction, madd and32-bit sums. Bound128*(254^2)=8258048 avoids integer overflow.",
+      "Use triangle inequality with outward-bounded maximum data residual norm and query residual norm. Convert current exact-heap radius to an outward integer squared cutoff; reject only strictly above cutoff. Retain original scalar arithmetic, PK ties and ambiguity fallback.",
+      "Prefer one global data residual bound initially so per-row filtering uses integer distance and one integer comparison. Derive rounding bounds before using this to discard any candidate."
+    ],
+    "proof_and_validation_required": [
+      "Write an explicit bound relating real float32 L2, binary64 ordered subtract/square/sum/sqrt and quantized grid norm; do not treat a guessed epsilon as proof.",
+      "Bound quantization residual calculations, sqrt, outward division/scaling and cutoff squaring; exercisezero, signedzero, near ties, wideexponents, subnormals, thresholdneighbors, FP fallback and guarded tails.",
+      "Compare all query output bits to full ordered-double sort; count real finite-threshold rejections and assert no false rejects.",
+      "Compare against actual R54 leaf path in a predeclared paired kernel diagnostic over filtered/unfiltered and multiple seeded distributions before production integration.",
+      "Kernel speed alone cannot promote. Integration must account for N*128 extra code bytes, construction scratch and memory peaks, invalidation, exact semantics and full local Docker plus aggregate T/B/M."
+    ],
+    "limits": "No correctness, performance, score or memory benefit has yet been demonstrated for this proposal."
+  }
+}

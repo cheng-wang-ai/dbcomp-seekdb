@@ -1,0 +1,936 @@
+{
+  "date": "2026-11-14",
+  "scope": "R56 kernel/layout diagnostic; production remains R54",
+  "research": {
+    "paper": "https://arxiv.org/html/2503.04422v1",
+    "repository": "https://github.com/cwida/PDX",
+    "reference": "Kuffo, Krippner, Boncz. PDX: A Data Layout for Vector Similarity Search. SIGMOD 2025.",
+    "application": "Independently written block-local dimension transpose and four-accumulator float screen. No imported code, dependency or probabilistic pruning."
+  },
+  "decision": {
+    "round": 56,
+    "status": "DIAGNOSTIC_NOT_PROMOTED",
+    "retained_baseline": "R54",
+    "scope": "Initial PDX-inspired block16 float-screen implementation, not a verdict on PDX generally",
+    "timing_records": 216,
+    "queries_per_timing": 128,
+    "paired_scenarios": 24,
+    "favorable_paired_means": 0,
+    "result": "All 24 paired scenario means slower than existing fused leaf-kernel harness. B doubles vector storage; C uses a gather-based exact reranker and is slower too. No production integration is warranted for this implementation.",
+    "next": "R57: keep block16/layout/arithmetic fixed, add a SIMD rejection mask per block before scalar survivor enumeration. R56 enumerates every selected row, unlike current fused row-major mask. Measure all seeds/filters again with no production adoption based solely on kernel results.",
+    "limits": [
+      "Kernel-only harness omits SQL/JSON, production fine screen, adaptive backoff, cache lifecycle and cgroup T/B/M.",
+      "Both matrices are resident in the diagnostic even for label C; proposed single-layout storage is not a measured process-memory saving.",
+      "R56 uses scalar per-selected-row threshold enumeration and a per-block function call. These source-visible costs motivate further implementation work; no isolated causal timing magnitude is claimed.",
+      "No performance score or official evaluation claimed."
+    ]
+  },
+  "plan": {
+    "round": 56,
+    "scope": "Kernel/layout diagnostic only; production R54 stays unchanged",
+    "research": "https://arxiv.org/html/2503.04422v1",
+    "fixed_before_timing": true,
+    "architecture": "Block16 x dimension128 float32 transpose, four independent accumulators across dimensions, existing conservative float cutoff and original ordered-double exact rerank",
+    "labels": {
+      "A": "Existing R54 fused 128D coarse rejection primitive on row-major data plus common exact rerank",
+      "B": "Block-transposed coarse screen plus original row-major exact rerank (additional matrix)",
+      "C": "Block-transposed coarse screen plus stack-gather to original exact reranker (single-layout architecture)"
+    },
+    "baseline_limits": "Shared harness omits SQL/JSON, fine-bound refinement, adaptive backoff, preparation and production lifecycle. A is an actual R54 leaf kernel, not a complete R54 database timing. C prototype retains original matrix only for truth verification; proposed resident-memory savings are not measured process savings.",
+    "fixed_workload": {
+      "N": 10000,
+      "D": 128,
+      "K": 10,
+      "queries": 128,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "filters": [
+        "all",
+        "half",
+        "tenth",
+        "hundredth"
+      ],
+      "schedules": [
+        "ABC",
+        "CBA",
+        "BCA",
+        "ACB",
+        "CAB",
+        "BAC"
+      ],
+      "warmup": 8,
+      "cpu": 15,
+      "rng": "C++ mt19937, distinct from Python benchmark generator"
+    },
+    "validation": [
+      "independent ordered-double full-sort oracle on boundary counts, ties, high-churn, extreme finite inputs and filters",
+      "all timed results bit-identical across A/B/C and independent per-query oracle",
+      "ASAN/UBSAN correctness-only execution",
+      "source identities unchanged and complete Docker public20 at round close"
+    ],
+    "decision": "If a layout shows plausible aggregate runtime benefit, proceed to a separately declared production experiment with full T/B/M accounting. No automatic 5% threshold or per-filter veto. Preserve every run and all negative cases. Do not infer score from microbenchmark."
+  },
+  "commands": [
+    {
+      "name": "build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-DNDEBUG",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx_diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.793526207999093
+    },
+    {
+      "name": "correctness-native",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-native",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03222282900242135
+    },
+    {
+      "name": "build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-DNDEBUG",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx_diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 24.274832608993165
+    },
+    {
+      "name": "correctness-asan",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-asan",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11432224400050472
+    },
+    {
+      "name": "timings",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.5188340209861053
+    }
+  ],
+  "focused_commands": [
+    {
+      "name": "focused-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-DNDEBUG",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx_boundary_checks.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-boundary-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.640847010989091
+    },
+    {
+      "name": "focused-native",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-boundary-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03199232601036783
+    },
+    {
+      "name": "focused-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-DNDEBUG",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx_boundary_checks.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-boundary-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 23.864714301002095
+    },
+    {
+      "name": "focused-asan",
+      "command": [
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/pdx-boundary-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06394945899955928
+    }
+  ],
+  "correctness": {
+    "boundary_counts_and_numeric_checks_per_execution": 48840,
+    "native_and_asan_pass": true,
+    "focused_native": {
+      "type": "focused_boundary",
+      "checks": 51200,
+      "finite_thresholds": 51200,
+      "certified_rejects": 8201
+    },
+    "focused_asan": {
+      "type": "focused_boundary",
+      "checks": 51200,
+      "finite_thresholds": 51200,
+      "certified_rejects": 8201
+    },
+    "independent_full_sort_timed_oracles": 1536,
+    "timed_queries_validated": 27648,
+    "all_bitwise_equal": true,
+    "leak_detection": false
+  },
+  "timing_summary": [
+    {
+      "seed": 314159,
+      "stride": 1,
+      "medians_s": {
+        "A": 0.007906199999999999,
+        "B": 0.009792845500000001,
+        "C": 0.009306854
+      },
+      "relative_B": 0.2386286079279556,
+      "relative_C": 0.17715893855455223
+    },
+    {
+      "seed": 314159,
+      "stride": 2,
+      "medians_s": {
+        "A": 0.0051866034999999994,
+        "B": 0.0085899465,
+        "C": 0.008734088000000001
+      },
+      "relative_B": 0.6561795209523924,
+      "relative_C": 0.6839706370459979
+    },
+    {
+      "seed": 314159,
+      "stride": 10,
+      "medians_s": {
+        "A": 0.0018567345,
+        "B": 0.007534595999999999,
+        "C": 0.0079352595
+      },
+      "relative_B": 3.0579824417545964,
+      "relative_C": 3.273771775124553
+    },
+    {
+      "seed": 314159,
+      "stride": 100,
+      "medians_s": {
+        "A": 0.00065008,
+        "B": 0.0018681835,
+        "C": 0.00191258
+      },
+      "relative_B": 1.8737747661826236,
+      "relative_C": 1.9420686684715727
+    },
+    {
+      "seed": 20260214,
+      "stride": 1,
+      "medians_s": {
+        "A": 0.0107086385,
+        "B": 0.013501747,
+        "C": 0.012702794
+      },
+      "relative_B": 0.2608276019402467,
+      "relative_C": 0.18621933124364975
+    },
+    {
+      "seed": 20260214,
+      "stride": 2,
+      "medians_s": {
+        "A": 0.0065041579999999995,
+        "B": 0.008973067,
+        "C": 0.009102717
+      },
+      "relative_B": 0.37958933346945134,
+      "relative_C": 0.39952273607129474
+    },
+    {
+      "seed": 20260214,
+      "stride": 10,
+      "medians_s": {
+        "A": 0.001970346,
+        "B": 0.008004593,
+        "C": 0.008068671999999999
+      },
+      "relative_B": 3.0625316568765086,
+      "relative_C": 3.095053356111058
+    },
+    {
+      "seed": 20260214,
+      "stride": 100,
+      "medians_s": {
+        "A": 0.000696838,
+        "B": 0.0019236725000000001,
+        "C": 0.002003453
+      },
+      "relative_B": 1.7605734761881533,
+      "relative_C": 1.8750627836025018
+    },
+    {
+      "seed": 20261114,
+      "stride": 1,
+      "medians_s": {
+        "A": 0.0082120195,
+        "B": 0.0099708425,
+        "C": 0.009368769999999998
+      },
+      "relative_B": 0.21417667115865946,
+      "relative_C": 0.1408606616192274
+    },
+    {
+      "seed": 20261114,
+      "stride": 2,
+      "medians_s": {
+        "A": 0.0053949575,
+        "B": 0.0089458035,
+        "C": 0.0090995955
+      },
+      "relative_B": 0.6581786788867197,
+      "relative_C": 0.6866852982623124
+    },
+    {
+      "seed": 20261114,
+      "stride": 10,
+      "medians_s": {
+        "A": 0.0017684649999999999,
+        "B": 0.008036102,
+        "C": 0.008000729
+      },
+      "relative_B": 3.5441114186596856,
+      "relative_C": 3.524109326449774
+    },
+    {
+      "seed": 20261114,
+      "stride": 100,
+      "medians_s": {
+        "A": 0.0006715445,
+        "B": 0.0019524715,
+        "C": 0.0020157804999999997
+      },
+      "relative_B": 1.9074342802301265,
+      "relative_C": 2.001708002969274
+    }
+  ],
+  "paired_analysis": {
+    "scope": "Descriptive kernel-only paired measurements, no independence/confidence or score claim",
+    "pairs": [
+      {
+        "seed": 314159,
+        "stride": 1,
+        "label": "B",
+        "relative_deltas": [
+          0.25863662465701953,
+          0.3716350532450794,
+          0.0918647261758272,
+          0.21220040907167337,
+          0.21911540047747113,
+          0.2256931306665404
+        ],
+        "mean": 0.2298575573822685,
+        "se": 0.036704053264820645,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 1,
+        "label": "C",
+        "relative_deltas": [
+          0.1473107405596361,
+          0.224068173828063,
+          0.10611869991009981,
+          0.21055957826573812,
+          0.11025570651595151,
+          0.21565453006866342
+        ],
+        "mean": 0.168994571524692,
+        "se": 0.02221990189485472,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 2,
+        "label": "B",
+        "relative_deltas": [
+          0.677854674719699,
+          0.6638144243251292,
+          0.6642743344016047,
+          0.7285245164692056,
+          0.7068968777596871,
+          0.5306583874344932
+        ],
+        "mean": 0.6620038691849698,
+        "se": 0.028255793192773423,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 2,
+        "label": "C",
+        "relative_deltas": [
+          0.6863371378576644,
+          0.6838790521845295,
+          0.6583353802330651,
+          0.7737647186310463,
+          0.7394214277474902,
+          0.622644961413811
+        ],
+        "mean": 0.6940637796779344,
+        "se": 0.02232349413023496,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 10,
+        "label": "B",
+        "relative_deltas": [
+          3.0640100484922987,
+          3.4325239606852973,
+          2.8404524373904976,
+          3.391488196054677,
+          3.037252148441004,
+          2.9495847718033894
+        ],
+        "mean": 3.119218593811194,
+        "se": 0.09807202699977496,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 10,
+        "label": "C",
+        "relative_deltas": [
+          3.2457809351842366,
+          3.3560953007581533,
+          3.143014016283624,
+          3.337139285617833,
+          3.4089624798231117,
+          3.194660844407764
+        ],
+        "mean": 3.2809421436791206,
+        "se": 0.041992167428798924,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 100,
+        "label": "B",
+        "relative_deltas": [
+          1.7900955265225433,
+          1.8178801094512869,
+          1.899610817130199,
+          1.881271066728206,
+          2.0466911764705884,
+          1.909250941722365
+        ],
+        "mean": 1.8907999396708648,
+        "se": 0.03663769854290005,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 314159,
+        "stride": 100,
+        "label": "C",
+        "relative_deltas": [
+          1.8922528726308028,
+          2.1064927300738105,
+          1.9192837804577896,
+          1.9778132095087573,
+          1.917639367462466,
+          1.955551323675357
+        ],
+        "mean": 1.9615055473014973,
+        "se": 0.031530687735404725,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 1,
+        "label": "B",
+        "relative_deltas": [
+          0.16292444356851754,
+          0.2446221558885684,
+          0.29116602216649734,
+          0.184190311939058,
+          0.2093133990300058,
+          0.061790748249265004
+        ],
+        "mean": 0.19233451347365202,
+        "se": 0.0320223370394119,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 1,
+        "label": "C",
+        "relative_deltas": [
+          0.26512142291805385,
+          0.3421228225866091,
+          0.21161088371157377,
+          0.015246744718748761,
+          0.24528655757975093,
+          -0.03467226527045297
+        ],
+        "mean": 0.1741193610407139,
+        "se": 0.06104953560494519,
+        "favorable_pairs": 1,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 2,
+        "label": "B",
+        "relative_deltas": [
+          0.3477826001177573,
+          0.5003867948306082,
+          0.3997673637981929,
+          0.5187043597538417,
+          0.3685618810295783,
+          0.3918325379013943
+        ],
+        "mean": 0.42117258957189546,
+        "se": 0.02901742926670536,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 2,
+        "label": "C",
+        "relative_deltas": [
+          0.41846099601063447,
+          0.44857910321786965,
+          0.33897508120097464,
+          0.3724964178847081,
+          0.5364091134232776,
+          0.43276868152786485
+        ],
+        "mean": 0.4246148988775549,
+        "se": 0.027825107738780972,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 10,
+        "label": "B",
+        "relative_deltas": [
+          3.1502390762291688,
+          2.5630980578137694,
+          3.003576195868372,
+          3.047687733669945,
+          2.890353977665309,
+          3.238221145075965
+        ],
+        "mean": 2.9821960310537547,
+        "se": 0.09705868886837649,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 10,
+        "label": "C",
+        "relative_deltas": [
+          3.1227309324383725,
+          2.618849709953037,
+          3.3516940462672933,
+          3.0934785139043024,
+          3.0267971394434037,
+          3.0942251061944592
+        ],
+        "mean": 3.051295908033478,
+        "se": 0.09773675466195349,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 100,
+        "label": "B",
+        "relative_deltas": [
+          1.680505508405362,
+          1.7295864065781266,
+          1.8837818981979564,
+          1.8694482470423792,
+          1.7661925042466091,
+          1.770680026163146
+        ],
+        "mean": 1.7833657651055965,
+        "se": 0.03236350524625446,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20260214,
+        "stride": 100,
+        "label": "C",
+        "relative_deltas": [
+          2.0023371107782135,
+          1.8581591430582338,
+          1.8660709041445989,
+          1.8507961439255296,
+          1.9053190857735345,
+          1.9411918606740604
+        ],
+        "mean": 1.9039790413923618,
+        "se": 0.02410104422845653,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 1,
+        "label": "B",
+        "relative_deltas": [
+          0.33605239118247154,
+          0.1647140098310096,
+          0.2164354634793333,
+          0.031891560754586434,
+          0.1833927239996085,
+          0.20539050381379753
+        ],
+        "mean": 0.1896461088434678,
+        "se": 0.039978146875935275,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 1,
+        "label": "C",
+        "relative_deltas": [
+          0.15641351889957966,
+          0.12721506976081742,
+          0.14767489548349055,
+          -0.03932907358228532,
+          0.45732440288286114,
+          0.1508301756120758
+        ],
+        "mean": 0.16668816484275653,
+        "se": 0.06562245530537006,
+        "favorable_pairs": 1,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 2,
+        "label": "B",
+        "relative_deltas": [
+          0.6576395867757652,
+          0.6470458952929987,
+          0.6222088088495381,
+          0.7214562778794351,
+          0.5275367967700035,
+          0.6802153600258067
+        ],
+        "mean": 0.6426837875989245,
+        "se": 0.026792089826491432,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 2,
+        "label": "C",
+        "relative_deltas": [
+          0.6569427012599485,
+          0.6713501307627172,
+          0.6997693011987782,
+          0.757888529198206,
+          0.6846325886131148,
+          0.6983595582103206
+        ],
+        "mean": 0.6948238015405143,
+        "se": 0.014264140604816311,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 10,
+        "label": "B",
+        "relative_deltas": [
+          3.3778813435601425,
+          3.573603974058231,
+          3.6553910003772954,
+          3.5666633277697555,
+          3.321023256455719,
+          3.6447714356428706
+        ],
+        "mean": 3.5232223896440025,
+        "se": 0.057351733638016864,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 10,
+        "label": "C",
+        "relative_deltas": [
+          3.5424242254090537,
+          3.4652877052573476,
+          3.4955343952142623,
+          3.602292359065724,
+          3.536512842448034,
+          3.5226387053390056
+        ],
+        "mean": 3.527448372122238,
+        "se": 0.018985649411497264,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 100,
+        "label": "B",
+        "relative_deltas": [
+          1.7723840645817992,
+          1.8461107752903945,
+          1.9896403046420934,
+          2.1449364614323385,
+          1.7894520242997993,
+          1.9785407148615959
+        ],
+        "mean": 1.9201773908513369,
+        "se": 0.058641812750734025,
+        "favorable_pairs": 0,
+        "pairs": 6
+      },
+      {
+        "seed": 20261114,
+        "stride": 100,
+        "label": "C",
+        "relative_deltas": [
+          1.8520391550626134,
+          1.9515705270537005,
+          1.929880001322962,
+          2.2299916529687813,
+          1.993892830153309,
+          2.056724596136045
+        ],
+        "mean": 2.002349793782902,
+        "se": 0.053314365881259006,
+        "favorable_pairs": 0,
+        "pairs": 6
+      }
+    ]
+  },
+  "layout_preparation": [
+    {
+      "type": "metadata",
+      "seed": 20260214,
+      "transpose_s": 0.000632964,
+      "sidecar_capacity_bytes": 5120000
+    },
+    {
+      "type": "metadata",
+      "seed": 20261114,
+      "transpose_s": 0.001507114,
+      "sidecar_capacity_bytes": 5120000
+    },
+    {
+      "type": "metadata",
+      "seed": 314159,
+      "transpose_s": 0.000649274,
+      "sidecar_capacity_bytes": 5120000
+    }
+  ],
+  "artifacts_sha256": {
+    "pdx_diagnostic.cpp": "69db362f931ccedf2d2b940e93d3808ce561b61e7528d8eade9e7ef05f124fd3",
+    "pdx_boundary_checks.cpp": "e8c2c9fac11585a2d135e251c2d410753e8cec7ed462512e82ff3492345f94a4",
+    "pdx-native": "630c8f6fa085d4feb0242687a81e3c5fd6328c69ce7355b1e5b90e4751b714fd",
+    "pdx-asan": "8634ba25e4b6eda2f5b392892b8b45bd953673d675aa181b6b627c89c7598d3f",
+    "pdx-boundary-native": "09a8ced8b0d30460f71c7a07538857b84cb617366cb35cfe0ae8031bb8010306",
+    "pdx-boundary-asan": "4794272b2bf609b01012b6c76b1125c3ba1a6f81ff7aeb6a2b7353ef25815cc0",
+    "timings.log": "a7c393426adf86d29d2c96b78f2a6fce5c731d61305ad2505c7880184b629aec"
+  },
+  "production_unchanged": {
+    "src_sha256": {
+      "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "220fbf2f5db7273d81394b80fe875f685491790cd4d88e751f478bc04fe4e97c",
+    "docker_elf_sha256": "20ed268f95d88f76edf2b790480a3316e32d46c07597b9b3551a86b7d9300874",
+    "matches_r54": true
+  },
+  "public_docker": {
+    "passed": true,
+    "cases": 20,
+    "commands": [
+      {
+        "name": "preflight-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r56-preflight",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.3149178619933082
+      },
+      {
+        "name": "preflight-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r56-preflight",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/preflight-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.57778026300366
+      },
+      {
+        "name": "preflight-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r56-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0321345679985825
+      },
+      {
+        "name": "preflight-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r56-preflight-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r56-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06398631799675059
+      },
+      {
+        "name": "preflight-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r56-preflight-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56/minivectordb-docker-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03196104901144281
+      },
+      {
+        "name": "preflight-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r56-preflight-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06403972700354643
+      },
+      {
+        "name": "preflight-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0037151419965084642
+      },
+      {
+        "name": "preflight-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003716273989994079
+      }
+    ]
+  },
+  "evidence_dir": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r56",
+  "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/pdx-block16-r56",
+  "next": "R57: keep block16/layout/arithmetic fixed, add a SIMD rejection mask per block before scalar survivor enumeration. R56 enumerates every selected row, unlike current fused row-major mask. Measure all seeds/filters again with no production adoption based solely on kernel results.",
+  "no_online_evaluation": true,
+  "conversation_json": "Unchanged; no student contributions fabricated."
+}

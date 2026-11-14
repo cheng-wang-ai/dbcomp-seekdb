@@ -53,7 +53,7 @@ def main():
     parser.add_argument('--work-dir', required=True)
     args = parser.parse_args()
     runner = Runner(args.binary, args.work_dir)
-    for dim in [8, 32]:
+    for dim in [8, 32, 128]:
         runner.run(f'heap_replacement_dim_{dim}', case(dim))
     passed = all(r['status'] == 'PASS' for r in runner.results)
     (runner.work_root / 'summary.json').write_text(json.dumps({'passed': passed, 'tests': runner.results}, indent=2) + '\n')

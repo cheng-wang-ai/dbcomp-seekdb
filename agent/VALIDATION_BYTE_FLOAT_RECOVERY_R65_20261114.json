@@ -1,0 +1,387 @@
+{
+  "date": "2026-11-14",
+  "decision": {
+    "round": 65,
+    "slug": "byte-float-recovery-r65",
+    "status": "DIAGNOSTIC_NO_CHANGE",
+    "baseline": "R63",
+    "query_count": 6000,
+    "observed_recovery_opportunities": 0,
+    "reason": "Actual byte lane active for all6000 measured queries, but hypothesized disabled-float recovery opportunity absent across all6 fixtures. No product recovery code justified by this evidence. Does not prove opportunity impossible for other data.",
+    "production_source_unchanged": true,
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/byte-float-recovery-r65"
+  },
+  "plan": {
+    "round": 65,
+    "scope": "Read-only production behavior diagnosis via separately compiled instrumented copy; best/src unchanged",
+    "question": "Does integer rejection reset selector misses while a valid reusable float cutoff remains disabled, and how often in realistic workloads?",
+    "workload": {
+      "rows": 10000,
+      "dimensions": 128,
+      "K": 10,
+      "queries": 1000,
+      "half_filtered": true,
+      "warmup": 20,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "distributions": [
+        "uniform",
+        "clustered16"
+      ]
+    },
+    "measurements": "Counters only, not elapsed performance claims. Record warmup and query deltas. Instrumentation must not change selection or data.",
+    "decision": "Change production only if real opportunities justify targeted recovery experiment. Preserve zero/negative evidence.",
+    "source": "R63 current exact/byte/adaptive control-flow inspection; no new external claim."
+  },
+  "results": [
+    {
+      "scenario": "uniform",
+      "seed": 20260214,
+      "input_sha256": "843c4efcf6b3439632fe98f801918b1550275548ac70249806ef6e8f25f60d66",
+      "after_warmup": {
+        "byte_queries": 20,
+        "byte_rejects": 147731,
+        "recover_opps": 0,
+        "recoverable": 0
+      },
+      "query_delta": {
+        "byte_queries": 1000,
+        "byte_rejects": 7387004,
+        "recover_opps": 0,
+        "recoverable": 0
+      }
+    },
+    {
+      "scenario": "uniform",
+      "seed": 20261114,
+      "input_sha256": "7dd99040292f3d56b54e2a3b7e31dccb770da2ea42eec7a625e59c4d4e429f7b",
+      "after_warmup": {
+        "byte_queries": 20,
+        "byte_rejects": 147813,
+        "recover_opps": 0,
+        "recoverable": 0
+      },
+      "query_delta": {
+        "byte_queries": 1000,
+        "byte_rejects": 7386106,
+        "recover_opps": 0,
+        "recoverable": 0
+      }
+    },
+    {
+      "scenario": "uniform",
+      "seed": 314159,
+      "input_sha256": "324e35f105135f33f42a81de074a564162266fed5d318e64c480ef67cccc8b78",
+      "after_warmup": {
+        "byte_queries": 20,
+        "byte_rejects": 147671,
+        "recover_opps": 0,
+        "recoverable": 0
+      },
+      "query_delta": {
+        "byte_queries": 1000,
+        "byte_rejects": 7385845,
+        "recover_opps": 0,
+        "recoverable": 0
+      }
+    },
+    {
+      "scenario": "clustered16",
+      "seed": 20260214,
+      "input_sha256": "b6911f9b0c6fa292c023f7f2c60b2bc9f12ab4d91138c7598f55ab9049628256",
+      "after_warmup": {
+        "byte_queries": 20,
+        "byte_rejects": 136813,
+        "recover_opps": 0,
+        "recoverable": 0
+      },
+      "query_delta": {
+        "byte_queries": 1000,
+        "byte_rejects": 6840771,
+        "recover_opps": 0,
+        "recoverable": 0
+      }
+    },
+    {
+      "scenario": "clustered16",
+      "seed": 20261114,
+      "input_sha256": "a1e38ab18f00fb1ae61fda997d53d797aa2bd977cb17bc155d9aa6d45b879a5e",
+      "after_warmup": {
+        "byte_queries": 20,
+        "byte_rejects": 136871,
+        "recover_opps": 0,
+        "recoverable": 0
+      },
+      "query_delta": {
+        "byte_queries": 1000,
+        "byte_rejects": 6842989,
+        "recover_opps": 0,
+        "recoverable": 0
+      }
+    },
+    {
+      "scenario": "clustered16",
+      "seed": 314159,
+      "input_sha256": "e4a1f1a3c68825448fd635cbe22d60e65f7f4a170ee2489744b7c8a81e5be87a",
+      "after_warmup": {
+        "byte_queries": 20,
+        "byte_rejects": 136856,
+        "recover_opps": 0,
+        "recoverable": 0
+      },
+      "query_delta": {
+        "byte_queries": 1000,
+        "byte_rejects": 6842903,
+        "recover_opps": 0,
+        "recoverable": 0
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "build",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        ".validation/optimization-20261114-r65/counter.cpp",
+        ".validation/optimization-20261114-r65/db-instrumented.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r65/counter"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.144125086007989
+    },
+    {
+      "name": "uniform-20260214",
+      "command": [
+        ".validation/optimization-20261114-r65/counter",
+        ".validation/optimization-20261114-r65/uniform-20260214-data"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3688177909934893
+    },
+    {
+      "name": "uniform-20261114",
+      "command": [
+        ".validation/optimization-20261114-r65/counter",
+        ".validation/optimization-20261114-r65/uniform-20261114-data"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3652131039998494
+    },
+    {
+      "name": "uniform-314159",
+      "command": [
+        ".validation/optimization-20261114-r65/counter",
+        ".validation/optimization-20261114-r65/uniform-314159-data"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3665980639925692
+    },
+    {
+      "name": "clustered16-20260214",
+      "command": [
+        ".validation/optimization-20261114-r65/counter",
+        ".validation/optimization-20261114-r65/clustered16-20260214-data"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.36583854201307986
+    },
+    {
+      "name": "clustered16-20261114",
+      "command": [
+        ".validation/optimization-20261114-r65/counter",
+        ".validation/optimization-20261114-r65/clustered16-20261114-data"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.36491067899623886
+    },
+    {
+      "name": "clustered16-314159",
+      "command": [
+        ".validation/optimization-20261114-r65/counter",
+        ".validation/optimization-20261114-r65/clustered16-314159-data"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3665724769962253
+    }
+  ],
+  "instrumentation": {
+    "source": ".validation/optimization-20261114-r65/db-instrumented.cpp",
+    "sha256": "3b5542f88cca0a821e8b89a1f699231eb36e199d1035fdf3d262373930d74893",
+    "method": "Separately compiled production copy adds counters and tests float-cutoff calculability without altering threshold or selection. Native database execute succeeds; counter harness does not verify result content or establish performance gains."
+  },
+  "public_docker": {
+    "command": [
+      "python3",
+      "protocol_check/run.py",
+      "--image",
+      "minivectordb:optimization-20261114-r63-preflight",
+      "--output",
+      ".validation/optimization-20261114-r65/public-docker"
+    ],
+    "exit_code": 0,
+    "image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e",
+    "result": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 332
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 306
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 308
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 253
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 276
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 245
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 235
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 438
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 252
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 241
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 240
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 434
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 431
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 248
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 452
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 434
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 433
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 430
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    }
+  },
+  "retained_identity": {
+    "src_sha256": {
+      "src/db.cpp": "4bdede33df75fa2e0589ca2eff8b24d9d5125759c1e3f1363696ec0f8d88e573",
+      "src/db.h": "e965e0969826adfab22eb819133f628b54be49f99737b75d0c6c3ec407d6a93f",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "f439e3467b76f69b09eaca6981a4186b002f6cc44db7ad46ee33605e252534a3",
+    "docker_elf_sha256": "3edb031fb8730dcdda8ffc9f8986503effd8409c8b81e66375e87fc61c3979cf",
+    "docker_image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e",
+    "public20_passed": true
+  },
+  "limits": [
+    "Counters only, not timings or full-score inference. No online evaluation.",
+    "Zero opportunities in these6 data/seed combinations does not prove unreachable control flow for all valid input.",
+    "Production files and retained binary unchanged; full R63 correctness evidence remains its own prior record."
+  ]
+}

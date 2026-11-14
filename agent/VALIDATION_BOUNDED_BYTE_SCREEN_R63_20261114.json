@@ -1,0 +1,1686 @@
+{
+  "date": "2026-11-14",
+  "scope": "R63 bounded exact-safe byte screening production integration",
+  "decision": {
+    "round": 63,
+    "slug": "bounded-byte-screen-r63",
+    "status": "PROMOTED",
+    "baseline": "R54",
+    "mean_median3_delta": 0.004298999999999988,
+    "confirmation_mean_median3_delta": 0.005676999999999997,
+    "triplet_positive": "5/6 shape, 6/6 confirmation",
+    "grid_positive": "175/256 shape, 191/256 confirmation",
+    "summary": "Both predeclared complete-round median3 aggregate gates pass despite extra query memory. Clustered/sparse diagnostics mixed; no universal or official-score claim.",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r63-bounded-byte-screen"
+  },
+  "source_files": [
+    "src/db.cpp",
+    "src/db.h"
+  ],
+  "tests_added": [
+    "tests/byte_screen_numeric.cpp",
+    "tests/byte_screen_lifecycle.cpp",
+    "tests/byte_screen_guard.cpp"
+  ],
+  "research": {
+    "sources": [
+      "https://github.com/facebookresearch/faiss/wiki/Faiss-indexes",
+      "https://github.com/facebookresearch/faiss/wiki/Vector-codecs"
+    ],
+    "application": "Scalar byte-code representation inspired by Faiss documentation; independently derived conservative exact-screen bound. No Faiss code/library or lossy output distances."
+  },
+  "plan": {
+    "round": 63,
+    "slug": "bounded-byte-screen-r63",
+    "baseline": "R54",
+    "baseline_image": "sha256:c6bcd11a0c28b8c0fdefe35933e125dbbc5a7b54778afc1881ac8c3a794e2c15",
+    "fixed_before_timing": true,
+    "source_change": "db.cpp/db.h: lazy bounded power-of-two signed8 code sidecar inside CompactCache; exact128D large-candidate gate; integer coarse then existing float/fine-double/exact pipeline.",
+    "hypothesis": "R62 broad-scan kernel gains outweigh code-cache peak memory in full T/B/M formula.",
+    "provenance": "Independent R61 numeric derivation and R62 composed-filter diagnostic.",
+    "ownership_audit": [
+      "Pending code buffer with preflight and actual capacity checks, nonthrowing publication, existing cache lifecycle owns/moves sidecar.",
+      "Existing scalar extension starts from cache.bytes and preserves vector identity; new code charge stays accounted.",
+      "No approximate distance used for heap or output."
+    ],
+    "validation": [
+      "Actual helper numeric corpus with finite false-reject and guard/fenv tests",
+      "Actual cache activation/gates/budget/alloc-failure/lifecycle/multi-table/extension tests native+ASAN",
+      "Existing relevant native suites and focused stage numeric/lifecycle suites",
+      "Frozen Docker20 before full aggregate comparison"
+    ],
+    "measurement": {
+      "containers": 36,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "N": 10000,
+      "D": 128,
+      "Q": 1000,
+      "K": 10,
+      "batch": 100,
+      "half_filtered": true,
+      "cpu": 15,
+      "primary": "For each seed and chronological same-label occurrence, aggregate 3 complete round E values via official median3 and round6. Mean of six paired triplet deltas is expected local median3 benefit. Pooled18 median is secondary only.",
+      "sensitivity": "256 reference scalings, same complete-run then median3 aggregation; positive mean paired-triplet delta in a majority of settings",
+      "confirmation": "Run 10000-query paired sequence only if primary mean delta>0 and majority sensitivity positive. Normalize query duration to1000 for diagnostic formula; all observations retained.",
+      "promotion": "Correctness/resource gates plus positive primary mean median3 delta and majority sensitivity in both shape and conditional confirmation. Review paired noise; no individual-metric veto or 5% threshold."
+    },
+    "limits": [
+      "Local reference is R54, not official fixed baseline",
+      "No official score scaling known",
+      "Local resource window ends before shutdown and phases share one container",
+      "No online evaluation authorized"
+    ],
+    "research": {
+      "sources": [
+        "https://github.com/facebookresearch/faiss/wiki/Faiss-indexes",
+        "https://github.com/facebookresearch/faiss/wiki/Vector-codecs"
+      ],
+      "application": "Independent exact-safe scalar-code screening; no imported libraries."
+    },
+    "integration": {
+      "status": "PLANNED_NOT_IMPLEMENTED",
+      "round": 63,
+      "baseline": "R54",
+      "candidate": "Lazy bounded128D int8 coarse sidecar followed by unchanged existing float/double screen and exact rerank",
+      "evidence": "R62 C/A paired mean improves in all12 full/half uniform/clustered scenarios. Sparse100 candidates consistently worse;1000 mixed. This motivates a work-size gate, not a correctness or per-metric acceptance rule.",
+      "initial_work_gate": "128D, exact FP/SIMD guard, residual scan_bound empty, candidate_rows>=2048,0<limit<=64. These are performance eligibility heuristics; all other cases retain current exact path. Verify around2048 and varyingK before accepting.",
+      "implementation_checks": [
+        "Add codes/attempted/valid/exponent/max-residual fields inside CompactCache so moves/stashes/invalidation own the state; sizeof(CompactCache) is already charged during build.",
+        "Lazy preparation must preflight checked N*128 plus scratch against compact_available_bytes()-cache.bytes; charge actual vector capacity. Do not evict or replace other caches just to force this optional optimization.",
+        "Pinned libstdc++ allocation behavior must be audited for peak as well as installed capacity. Use local staged vector, validated shape, full encode, then nonthrowing publication and charge. bad_alloc/length_error fallback must preserve original cache and SQL behavior.",
+        "Review compact_extend accounting to preserve existing sidecar charge and derived state for scalar-only extension; clear with vector/visibility changes. Multi-table stashed byte totals must include sidecar.",
+        "Query encoding uses bounded stack storage; nonfinite/unencodable/unsupported FP states use current baseline path. Budget miss memo is optimization-only and reset by cache lifecycle.",
+        "Keep derived power-of-two and outward triangle proof unchanged; prepare only finite float32 and128D. Integer sum bound8258048. Strictly greater cutoff rejection preserves PK ties.",
+        "Production advance helper must check row index against total_rows before accessing codes and preserve existing corruption fallback, unlike trusted diagnostic fixtures.",
+        "Replace only eligible fused float coarse advancement with integer advancement; retain existing per-row float and fine-double refinement, exact arithmetic, backoff and residual predicate/transaction semantics. Review screen-miss/retry state and test counters when integer skips occur.",
+        "Refresh integer cutoff only when exact heap radius changes; never use approximate distances as heap/output keys.",
+        "Meaningful tests: direct actual helper numeric corpus/FP/bounds; actual cache activation/budget fallback; mutate/update/delete/rollback/commit/restart; scalar extension and multi-table stash/invalidation; ties/filters/query out-of-code-range, selectivity/K gate boundaries.",
+        "Run native relevant existing suites plus sanitizer focused new lifecycle/numeric tests, and full frozen Docker20 on actual candidate.",
+        "Then prospective36-container default-shape T/B/M and conditional longer confirmation, same complete-round median3-first decision as R58-R60. Include clustered/sparse correctness and timing diagnostics; do not veto individual regressions or claim official E."
+      ],
+      "limits": [
+        "Extra sidecar memory1280000B atN10000,D128 before metadata; prototype speed is not an official score or guaranteed end-to-end improvement.",
+        "No production source changes have been made for this plan.",
+        "No online evaluation authorization."
+      ]
+    }
+  },
+  "implementation": {
+    "gate": "128D, >=2048 candidates, K<=64, no residual predicate, safe CPU/compiler/FP state",
+    "ownership": "Lazy staged code vector, checked persistent/build budget plus 1024 scratch; actual capacity charged; noexcept publication; existing cache invalidation/moves/extension preserve ownership.",
+    "fallback": "Budget/allocation/nonfinite/out-of-code-range/unsupported FP: existing exact path. Failed build memo is cache-lifetime scoped.",
+    "arithmetic": "Integer sum exact <=8258048; conservative triangle cutoff rejects strictly greater only. Existing float/fine-double refinement and original ordered-double heap/output remain authoritative.",
+    "proof": {
+      "path": "agent/EXACT_BYTE_SCREEN_PROOF.md",
+      "sha256": "dc541aeb557e073605f872250335cd605c44e52b1e4cc2d60fd1ceb40335ebf4"
+    }
+  },
+  "validation": {
+    "commands": {
+      "native-commands.json": [
+        {
+          "name": "build",
+          "command": [
+            "make",
+            "-j1",
+            "CXX=g++-13"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.003717457002494484
+        },
+        {
+          "name": "run_tests",
+          "command": [
+            "python3",
+            "tests/run_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/run_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5649537949939258
+        },
+        {
+          "name": "stage4_tests",
+          "command": [
+            "python3",
+            "tests/stage4_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage4_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.1141519169905223
+        },
+        {
+          "name": "stage5_tests",
+          "command": [
+            "python3",
+            "tests/stage5_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage5_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.26440717799414415
+        },
+        {
+          "name": "input_buffer_lifetime_tests",
+          "command": [
+            "python3",
+            "tests/input_buffer_lifetime_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/input_buffer_lifetime_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11411094300274272
+        },
+        {
+          "name": "numeric-build-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "tests/byte_screen_numeric.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-numeric-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 11.842867523999303
+        },
+        {
+          "name": "numeric-native",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-numeric-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11428247900039423
+        },
+        {
+          "name": "lifecycle-build-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "tests/byte_screen_lifecycle.cpp",
+            "src/db.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-lifecycle-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 11.989964979002252
+        },
+        {
+          "name": "lifecycle-native",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-lifecycle-native",
+            ".validation/optimization-20261114-r63/lifecycle-native-data"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.3649684589909157
+        },
+        {
+          "name": "numeric-build-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "tests/byte_screen_numeric.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-numeric-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 24.22027188600623
+        },
+        {
+          "name": "numeric-asan",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-numeric-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.26470802299445495
+        },
+        {
+          "name": "lifecycle-build-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "tests/byte_screen_lifecycle.cpp",
+            "src/db.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-lifecycle-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 24.6696184760076
+        },
+        {
+          "name": "lifecycle-asan",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-lifecycle-asan",
+            ".validation/optimization-20261114-r63/lifecycle-asan-data"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.1169531650084537
+        }
+      ],
+      "final-native-commands.json": [
+        {
+          "name": "build",
+          "command": [
+            "make",
+            "-j1",
+            "CXX=g++-13"
+          ],
+          "exit_code": 0,
+          "duration_s": 8.231489422993036
+        },
+        {
+          "name": "run_tests",
+          "command": [
+            "python3",
+            "tests/run_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/run_tests-final"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.4649548510060413
+        },
+        {
+          "name": "stage4_tests",
+          "command": [
+            "python3",
+            "tests/stage4_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage4_tests-final"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11449972999980673
+        },
+        {
+          "name": "stage5_tests",
+          "command": [
+            "python3",
+            "tests/stage5_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage5_tests-final"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.26462958799675107
+        },
+        {
+          "name": "input_buffer_lifetime_tests",
+          "command": [
+            "python3",
+            "tests/input_buffer_lifetime_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/input_buffer_lifetime_tests-final"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.1145312660082709
+        },
+        {
+          "name": "numeric-build-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "tests/byte_screen_numeric.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-numeric-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 11.691606272011995
+        },
+        {
+          "name": "numeric-native",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-numeric-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11443323499406688
+        },
+        {
+          "name": "lifecycle-build-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "tests/byte_screen_lifecycle.cpp",
+            "src/db.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-lifecycle-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 11.890750166989164
+        },
+        {
+          "name": "lifecycle-native",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-lifecycle-native",
+            ".validation/optimization-20261114-r63/lifecycle-native-final-data"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.36479434599459637
+        },
+        {
+          "name": "numeric-build-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "tests/byte_screen_numeric.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-numeric-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 23.972678603007807
+        },
+        {
+          "name": "numeric-asan",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-numeric-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.2647912499960512
+        },
+        {
+          "name": "lifecycle-build-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "tests/byte_screen_lifecycle.cpp",
+            "src/db.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/byte-lifecycle-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 24.76977338299912
+        },
+        {
+          "name": "lifecycle-asan",
+          "command": [
+            ".validation/optimization-20261114-r63/byte-lifecycle-asan",
+            ".validation/optimization-20261114-r63/lifecycle-asan-final-data"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.1167612760036718
+        },
+        {
+          "name": "guard-native-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "tests/byte_screen_guard.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/guard-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 10.938614885002607
+        },
+        {
+          "name": "guard-native",
+          "command": [
+            ".validation/optimization-20261114-r63/guard-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0037351049977587536
+        },
+        {
+          "name": "guard-x87-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-mfpmath=387",
+            "-DMVDB_EXPECT_BYTE_DISABLED",
+            "tests/byte_screen_guard.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/guard-x87"
+          ],
+          "exit_code": 0,
+          "duration_s": 10.73752186501224
+        },
+        {
+          "name": "guard-x87",
+          "command": [
+            ".validation/optimization-20261114-r63/guard-x87"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0037824110040673986
+        },
+        {
+          "name": "guard-fastmath-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-ffast-math",
+            "-DMVDB_EXPECT_BYTE_DISABLED",
+            "tests/byte_screen_guard.cpp",
+            "src/json.cpp",
+            "src/sql.cpp",
+            "src/util.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/guard-fastmath"
+          ],
+          "exit_code": 0,
+          "duration_s": 10.98786426699371
+        },
+        {
+          "name": "guard-fastmath",
+          "command": [
+            ".validation/optimization-20261114-r63/guard-fastmath"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.003753730998141691
+        }
+      ],
+      "broad-commands.json": [
+        {
+          "name": "counter-object",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "-c",
+            "src/db.cpp",
+            "-o",
+            ".validation/optimization-20261114-r63/db-counter.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 8.433217650992447
+        },
+        {
+          "name": "stage1_counter_helper-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/stage1_counter_helper.cpp",
+            ".validation/optimization-20261114-r63/db-counter.o",
+            "build/json.o",
+            "build/sql.o",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r63/stage1_counter_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6152764430007664
+        },
+        {
+          "name": "ann_counter_helper-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-DMVDB_STAGE1_TEST_COUNTERS",
+            "-DMVDB_STAGE2_TEST_COUNTERS",
+            "tests/ann_counter_helper.cpp",
+            ".validation/optimization-20261114-r63/db-counter.o",
+            "build/json.o",
+            "build/sql.o",
+            "build/util.o",
+            "-o",
+            ".validation/optimization-20261114-r63/ann_counter_helper"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6654831249907147
+        },
+        {
+          "name": "cache_tests",
+          "command": [
+            "python3",
+            "tests/cache_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/cache_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.16447589900053572
+        },
+        {
+          "name": "compact_v4_tests",
+          "command": [
+            "python3",
+            "tests/compact_v4_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/compact_v4_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.16454278099990916
+        },
+        {
+          "name": "exact_threshold_tests",
+          "command": [
+            "python3",
+            "tests/exact_threshold_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/exact_threshold_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 2.1686311299999943
+        },
+        {
+          "name": "heap_replacement_tests",
+          "command": [
+            "python3",
+            "tests/heap_replacement_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/heap_replacement_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5151636200025678
+        },
+        {
+          "name": "ann_numeric_adversarial_tests",
+          "command": [
+            "python3",
+            "tests/ann_numeric_adversarial_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/ann_numeric_adversarial_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.667927595000947
+        },
+        {
+          "name": "stage1_tests",
+          "command": [
+            "python3",
+            "tests/stage1_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--counter-helper",
+            ".validation/optimization-20261114-r63/stage1_counter_helper",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage1_tests"
+          ],
+          "exit_code": 1,
+          "duration_s": 1.2167558590008412
+        }
+      ],
+      "broad-followup-commands.json": [
+        {
+          "name": "stage1_parser_reference_repaired",
+          "command": [
+            "python3",
+            "tests/stage1_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--counter-helper",
+            ".validation/optimization-20261114-r63/stage1_counter_helper",
+            "--v5-reference",
+            ".validation/optimization-20261114-r63/minivectordb-reference-v5",
+            "--filter",
+            "test_parser_bit_compatibility_vs_v5",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage1-parser-reference-repaired"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5152209350053454
+        },
+        {
+          "name": "stage8_tests",
+          "command": [
+            "python3",
+            "tests/stage8_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--ann-counter-helper",
+            ".validation/optimization-20261114-r63/ann_counter_helper",
+            "--stage1-counter-helper",
+            ".validation/optimization-20261114-r63/stage1_counter_helper",
+            "--actual-bounded",
+            "--work-dir",
+            ".validation/optimization-20261114-r63/stage8_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.3651056489907205
+        }
+      ],
+      "preflight-docker-commands.json": [
+        {
+          "name": "preflight-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261114-r63-preflight",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 14.805111490990384
+        },
+        {
+          "name": "preflight-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261114-r63-preflight",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r63/preflight-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.376793729999918
+        },
+        {
+          "name": "preflight-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261114-r63-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0320923160033999
+        },
+        {
+          "name": "preflight-extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r63-preflight-extract-20261114",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261114-r63-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06400856000254862
+        },
+        {
+          "name": "preflight-extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r63-preflight-extract-20261114:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r63/minivectordb-docker-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.031935653008986264
+        },
+        {
+          "name": "preflight-extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r63-preflight-extract-20261114"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06399550300557166
+        },
+        {
+          "name": "preflight-frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.003533758004778065
+        },
+        {
+          "name": "preflight-diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.007597284988150932
+        }
+      ]
+    },
+    "final_checks": [
+      {
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "output": ""
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "f4d4e26653af823a7601668802f80e374ad6643c",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "output": ""
+      },
+      {
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "agent/conversation.json"
+        ],
+        "exit_code": 0,
+        "output": ""
+      }
+    ],
+    "numeric_native": {
+      "type": "correctness",
+      "full_sort_comparisons": 1176,
+      "boundary_checks": 191616,
+      "certified_rejections": 95119,
+      "encoded_trials": 1996,
+      "refined_boundary_rejections": 48
+    },
+    "numeric_asan": {
+      "type": "correctness",
+      "full_sort_comparisons": 1176,
+      "boundary_checks": 191616,
+      "certified_rejections": 95119,
+      "encoded_trials": 1996,
+      "refined_boundary_rejections": 48
+    },
+    "lifecycle_native": "PASS byte lifecycle queries=53 screened_queries=11 certified_rejections=40093",
+    "lifecycle_asan": "PASS byte lifecycle queries=53 screened_queries=11 certified_rejections=40093",
+    "guard_tests": "Native rounding/DAZ/FTZ/SSE and x87 exception masks; explicit x87-math and fast-math builds disable byte path. All pass.",
+    "existing_suites": "Legacy19,stage4 2,stage5 3,input lifecycle2,cache4,compact_v4 6,threshold7,heap3,ANN numeric8 families/24 comparisons,stage8 7 pass. Stage1 initially17/18; only missing historical reference failed, repaired reference case passes.",
+    "reference_failure_and_repair": {
+      "original": "/home/wangzhengzhuo/Project/OceanBase/archive/eval/stage9/.validation/kernel-next-baseline-v5/minivectordb-docker-v5",
+      "local_copy": ".validation/optimization-20261114-r63/minivectordb-reference-v5",
+      "sha256": "cc138ad8e92c2fce8aedfde6aba9a11cf5f03dacd0c04052b39f791e2a6ac802",
+      "reason": "Historical default relative path no longer exists after workspace archive migration. No source or expected-value changes."
+    },
+    "public20": {
+      "scope": "public-protocol-check",
+      "passed": true,
+      "cases": [
+        {
+          "id": "sql_crud",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 250
+        },
+        {
+          "id": "sql_comparisons",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 248
+        },
+        {
+          "id": "sql_ordering",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 282
+        },
+        {
+          "id": "sql_empty",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 243
+        },
+        {
+          "id": "sql_primary_key",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 245
+        },
+        {
+          "id": "sql_unicode",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 251
+        },
+        {
+          "id": "sql_bigint",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 246
+        },
+        {
+          "id": "sql_unsupported",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 255
+        },
+        {
+          "id": "storage_restart",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 448
+        },
+        {
+          "id": "vector_euclidean",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 245
+        },
+        {
+          "id": "transaction_commit",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 248
+        },
+        {
+          "id": "transaction_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 240
+        },
+        {
+          "id": "storage_mutations",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 428
+        },
+        {
+          "id": "storage_multiple_tables",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 447
+        },
+        {
+          "id": "vector_ties_and_filter",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 242
+        },
+        {
+          "id": "vector_float32",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 234
+        },
+        {
+          "id": "vector_index_maintenance",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 441
+        },
+        {
+          "id": "transaction_failed_insert",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 433
+        },
+        {
+          "id": "transaction_autocommit_atomic",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 442
+        },
+        {
+          "id": "transaction_shutdown_rollback",
+          "status": "PASS",
+          "message": "",
+          "duration_ms": 425
+        }
+      ],
+      "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+    },
+    "sanitizer_scope": "ASAN/UBSAN focused actual numeric and cache lifecycle helpers; leak detection disabled. Not whole-program exhaustive sanitizer proof.",
+    "log_retention": "All performance raw records retained. Final numeric/lifecycle helper build logs and binaries replaced initial same-name logs; initial and final command records and initial database suite outputs retained."
+  },
+  "measurement": {
+    "score-workload": {
+      "containers": 36,
+      "query_executions": 36000,
+      "raw": ".validation/optimization-20261114-r63/score-workload/records.json",
+      "raw_sha256": "f59ce374b052a89b6cd577b959432fa3293c60b3061a82c4523fe4598fd6b9e8",
+      "summary": [
+        {
+          "seed": 20260214,
+          "medians": {
+            "A": {
+              "write_s": 0.2121680639902479,
+              "query_s": 0.2028718669898808
+            },
+            "B": {
+              "write_s": 0.21075750199815957,
+              "query_s": 0.18541504550375976
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.006648323812546875,
+            "query_s": -0.08604850808117115
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 20261114,
+          "medians": {
+            "A": {
+              "write_s": 0.19006961450213566,
+              "query_s": 0.2067967344992212
+            },
+            "B": {
+              "write_s": 0.19247682399873156,
+              "query_s": 0.18691981099982513
+            }
+          },
+          "relative_regression": {
+            "write_s": 0.012664883352877299,
+            "query_s": -0.09611816911679005
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 314159,
+          "medians": {
+            "A": {
+              "write_s": 0.1895271989997127,
+              "query_s": 0.2076168664934812
+            },
+            "B": {
+              "write_s": 0.1912173669988988,
+              "query_s": 0.1889797869953327
+            }
+          },
+          "relative_regression": {
+            "write_s": 0.008917812367335465,
+            "query_s": -0.08976669291333172
+          },
+          "all_output_bits_equal": true
+        }
+      ],
+      "global_metric_medians": {
+        "A": {
+          "write_s": 0.19261477250256576,
+          "query_s": 0.20733635150099872,
+          "write_peak_bytes": 8556544.0,
+          "query_peak_bytes": 8751104.0
+        },
+        "B": {
+          "write_s": 0.19354043449857272,
+          "query_s": 0.18760297750122845,
+          "write_peak_bytes": 8574976.0,
+          "query_peak_bytes": 9811968.0
+        }
+      }
+    },
+    "score-confirm": {
+      "containers": 36,
+      "query_executions": 360000,
+      "raw": ".validation/optimization-20261114-r63/score-confirm/records.json",
+      "raw_sha256": "c3384928dfb45c4c65f40e390f9df843c977689aad87d78e082413227bd2b07e",
+      "summary": [
+        {
+          "seed": 20260214,
+          "medians": {
+            "A": {
+              "write_s": 0.20704605250648456,
+              "query_s": 2.0482425364971277
+            },
+            "B": {
+              "write_s": 0.20647499850019813,
+              "query_s": 1.8472111984956427
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.002758101395188617,
+            "query_s": -0.09814820970630056
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 20261114,
+          "medians": {
+            "A": {
+              "write_s": 0.18902228050137637,
+              "query_s": 2.0527186674953555
+            },
+            "B": {
+              "write_s": 0.1878977504966315,
+              "query_s": 1.8929757400110248
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.0059491928769566105,
+            "query_s": -0.07782017575708156
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 314159,
+          "medians": {
+            "A": {
+              "write_s": 0.18914041799871484,
+              "query_s": 2.1203707924942137
+            },
+            "B": {
+              "write_s": 0.1931037850008579,
+              "query_s": 1.9037116885010619
+            }
+          },
+          "relative_regression": {
+            "write_s": 0.0209546274882928,
+            "query_s": -0.1021798190958354
+          },
+          "all_output_bits_equal": true
+        }
+      ],
+      "global_metric_medians": {
+        "A": {
+          "write_s": 0.19036430749838473,
+          "query_s": 2.056722997498582,
+          "write_peak_bytes": 8816640.0,
+          "query_peak_bytes": 9029632.0
+        },
+        "B": {
+          "write_s": 0.1931037850008579,
+          "query_s": 1.8917613440062269,
+          "write_peak_bytes": 8630272.0,
+          "query_peak_bytes": 9875456.0
+        }
+      }
+    },
+    "score-distributions": {
+      "containers": 24,
+      "query_executions": 24000,
+      "raw": ".validation/optimization-20261114-r63/score-distributions/records.json",
+      "raw_sha256": "fe3e239a843bd67555ea2af82c366565925bf36406f88809a07cb3f1b7841602",
+      "summary": [
+        {
+          "scenario": "clustered16_half",
+          "seed": 20260214,
+          "medians": {
+            "A": {
+              "write_s": 0.18342399849643698,
+              "query_s": 0.1947811339996406,
+              "query_peak": 8822784.0
+            },
+            "B": {
+              "write_s": 0.18187782049790258,
+              "query_s": 0.21569756099779624,
+              "query_peak": 9918464.0
+            }
+          },
+          "query_relative_change": 0.10738425518250794,
+          "all_output_bits_equal": true
+        },
+        {
+          "scenario": "clustered16_half",
+          "seed": 20261114,
+          "medians": {
+            "A": {
+              "write_s": 0.19968973699724302,
+              "query_s": 0.24083503200381529,
+              "query_peak": 8957952.0
+            },
+            "B": {
+              "write_s": 0.18268869749590522,
+              "query_s": 0.2008639149935334,
+              "query_peak": 10131456.0
+            }
+          },
+          "query_relative_change": -0.16596886540014932,
+          "all_output_bits_equal": true
+        },
+        {
+          "scenario": "clustered16_half",
+          "seed": 314159,
+          "medians": {
+            "A": {
+              "write_s": 0.18317064250004478,
+              "query_s": 0.1958067494997522,
+              "query_peak": 9398272.0
+            },
+            "B": {
+              "write_s": 0.18710970249958336,
+              "query_s": 0.19577032799861627,
+              "query_peak": 9517056.0
+            }
+          },
+          "query_relative_change": -0.00018600738344809464,
+          "all_output_bits_equal": true
+        },
+        {
+          "scenario": "sparse_only_1pct",
+          "seed": 20260214,
+          "medians": {
+            "A": {
+              "write_s": 0.18986924649652792,
+              "query_s": 0.14038526199874468,
+              "query_peak": 9011200.0
+            },
+            "B": {
+              "write_s": 0.18833196949708508,
+              "query_s": 0.1516075745021226,
+              "query_peak": 8593408.0
+            }
+          },
+          "query_relative_change": 0.07993939209571921,
+          "all_output_bits_equal": true
+        },
+        {
+          "scenario": "sparse_only_1pct",
+          "seed": 20261114,
+          "medians": {
+            "A": {
+              "write_s": 0.18880870699649677,
+              "query_s": 0.15105759800644591,
+              "query_peak": 8982528.0
+            },
+            "B": {
+              "write_s": 0.18860673400195083,
+              "query_s": 0.1401339125004597,
+              "query_peak": 9041920.0
+            }
+          },
+          "query_relative_change": -0.07231470412709784,
+          "all_output_bits_equal": true
+        },
+        {
+          "scenario": "sparse_only_1pct",
+          "seed": 314159,
+          "medians": {
+            "A": {
+              "write_s": 0.18756279900844675,
+              "query_s": 0.14064807850081706,
+              "query_peak": 8828928.0
+            },
+            "B": {
+              "write_s": 0.18617426849959884,
+              "query_s": 0.13729504049842944,
+              "query_peak": 8980480.0
+            }
+          },
+          "query_relative_change": -0.02383991333637836,
+          "all_output_bits_equal": true
+        }
+      ]
+    }
+  },
+  "selection": {
+    "shape": {
+      "path": ".validation/score-reassessment-20261114/r63-median3-selection.json",
+      "primary": {
+        "triplets": [
+          {
+            "seed": 314159,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5034563475938939,
+                  0.4969424882386564,
+                  0.4870741652865814
+                ],
+                "median3_rounded6": "0.496942"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.49649538825387357,
+                  0.5062459039734165,
+                  0.5052295293814187
+                ],
+                "median3_rounded6": "0.505230"
+              }
+            },
+            "delta": 0.008287999999999962
+          },
+          {
+            "seed": 314159,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.49977965819113895,
+                  0.5015830030417655,
+                  0.49921397974477316
+                ],
+                "median3_rounded6": "0.499780"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.507025953105876,
+                  0.5092729653929474,
+                  0.5046415502088443
+                ],
+                "median3_rounded6": "0.507026"
+              }
+            },
+            "delta": 0.007245999999999975
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.500344518569945,
+                  0.48505648167494186,
+                  0.5038275830703299
+                ],
+                "median3_rounded6": "0.500345"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5076090937705193,
+                  0.51225072189684,
+                  0.49020891526563676
+                ],
+                "median3_rounded6": "0.507609"
+              }
+            },
+            "delta": 0.007263999999999937
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.502074196323537,
+                  0.4955881210533069,
+                  0.48624286322209814
+                ],
+                "median3_rounded6": "0.495588"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.49277357733061383,
+                  0.503332289556545,
+                  0.5010087399552644
+                ],
+                "median3_rounded6": "0.501009"
+              }
+            },
+            "delta": 0.005421000000000065
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5028118824907281,
+                  0.4994494611935061,
+                  0.5061276913739786
+                ],
+                "median3_rounded6": "0.502812"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.49268669340671273,
+                  0.5152177543318693,
+                  0.4945524121354663
+                ],
+                "median3_rounded6": "0.494552"
+              }
+            },
+            "delta": -0.008260000000000045
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5034170937238277,
+                  0.49741817266327343,
+                  0.4995445481855172
+                ],
+                "median3_rounded6": "0.499545"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.503803071941589,
+                  0.5053797919240014,
+                  0.5079515489147318
+                ],
+                "median3_rounded6": "0.505380"
+              }
+            },
+            "delta": 0.005835000000000035
+          }
+        ],
+        "mean_delta": 0.004298999999999988,
+        "median_delta": 0.006540500000000005,
+        "descriptive_se": 0.0025477756049804216,
+        "positive_count": 5,
+        "count": 6
+      },
+      "grid_positive": 175,
+      "grid_count": 256
+    },
+    "confirmation": {
+      "path": ".validation/score-reassessment-20261114/r63_confirm-median3-selection.json",
+      "primary": {
+        "triplets": [
+          {
+            "seed": 314159,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4983960868259887,
+                  0.49923305271938084,
+                  0.49406801393792416
+                ],
+                "median3_rounded6": "0.498396"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5014767141694334,
+                  0.5058304427571284,
+                  0.5026212015908892
+                ],
+                "median3_rounded6": "0.502621"
+              }
+            },
+            "delta": 0.004224999999999979
+          },
+          {
+            "seed": 314159,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4940780876262069,
+                  0.4982734972777198,
+                  0.49699789739600364
+                ],
+                "median3_rounded6": "0.496998"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5048265332586542,
+                  0.5024152953963184,
+                  0.5013892715914355
+                ],
+                "median3_rounded6": "0.502415"
+              }
+            },
+            "delta": 0.00541699999999995
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4996951254318606,
+                  0.49650013619703187,
+                  0.49391027254040526
+                ],
+                "median3_rounded6": "0.496500"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5043048433023326,
+                  0.506666027502658,
+                  0.5021919380225268
+                ],
+                "median3_rounded6": "0.504305"
+              }
+            },
+            "delta": 0.007805000000000006
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4993795823793788,
+                  0.4975561903868709,
+                  0.4980466596651864
+                ],
+                "median3_rounded6": "0.498047"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.502852153675945,
+                  0.5048844916597987,
+                  0.5041343790759553
+                ],
+                "median3_rounded6": "0.504134"
+              }
+            },
+            "delta": 0.0060869999999999536
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.49471252828502227,
+                  0.4997967559151011,
+                  0.5012959146268127
+                ],
+                "median3_rounded6": "0.499797"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.509132437715817,
+                  0.5063870139138441,
+                  0.5061836400672542
+                ],
+                "median3_rounded6": "0.506387"
+              }
+            },
+            "delta": 0.00659000000000004
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4972023228321401,
+                  0.4999279875436713,
+                  0.5015143626270387
+                ],
+                "median3_rounded6": "0.499928"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5024734152659581,
+                  0.5038657623739519,
+                  0.5063722084858261
+                ],
+                "median3_rounded6": "0.503866"
+              }
+            },
+            "delta": 0.003938000000000053
+          }
+        ],
+        "mean_delta": 0.005676999999999997,
+        "median_delta": 0.005751999999999952,
+        "descriptive_se": 0.0005980545683018111,
+        "positive_count": 6,
+        "count": 6
+      },
+      "grid_positive": 191,
+      "grid_count": 256
+    }
+  },
+  "performance_correctness": {
+    "query_executions": 420000,
+    "independent_full_sort_queries": 60,
+    "checks": "Every response validated for IDs/filter/returned ordered-double distance; all A/B output ID and distance bits equal. Independent full-sort oracles cover fixed queries, not all queries."
+  },
+  "identities": {
+    "src_sha256": {
+      "src/db.cpp": "4bdede33df75fa2e0589ca2eff8b24d9d5125759c1e3f1363696ec0f8d88e573",
+      "src/db.h": "e965e0969826adfab22eb819133f628b54be49f99737b75d0c6c3ec407d6a93f",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "f439e3467b76f69b09eaca6981a4186b002f6cc44db7ad46ee33605e252534a3",
+    "docker_elf_sha256": "3edb031fb8730dcdda8ffc9f8986503effd8409c8b81e66375e87fc61c3979cf",
+    "docker_image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e",
+    "public20_passed": true
+  },
+  "limits": [
+    "Official fixed baselines/frozen generator/full benchmark unavailable; these E values are local surrogate diagnostics, not leaderboard points or formal E.",
+    "Long confirmation has10000 distinct queries; query time divided by10 only for diagnostic formula.",
+    "Write and query share one container; counters sampled before shutdown; official cold-cache/writeback/dedicated-device windows not reproduced.",
+    "Cgroup memory includes code construction peak; code capacity at10000x128 is1280000 bytes. Sparse gate avoids allocation. Some individual clustered/sparse timings regress; diagnostic samples small and noisy.",
+    "Sensitivity grid is assumed baseline scalings, not probability or guarantee.",
+    "Public20 does not establish all formal case admission. No online evaluation performed or authorized in this round.",
+    "Agent conversation evidence unchanged; no invented student contributions."
+  ]
+}

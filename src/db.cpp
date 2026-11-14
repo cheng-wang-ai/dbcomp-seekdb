@@ -38,6 +38,13 @@
 #ifdef MVDB_STAGE1_TEST_COUNTERS
 extern "C" {
 uint64_t mvdb_stage1_candidate_rows = 0;
+uint64_t mvdb_byte_screen_rejections = 0;
+uint64_t mvdb_byte_screen_queries = 0;
+int mvdb_test_byte_alloc_fail = 0;
+int mvdb_test_byte_dot_alloc_fail = 0;
+uint64_t mvdb_byte_dot_queries = 0;
+uint64_t mvdb_fused_float_rejections = 0;
+uint64_t mvdb_fused_float_checked = 0;
 uint64_t mvdb_stage1_full_scan_rows = 0;
 uint64_t mvdb_stage1_eq_lookups = 0;
 uint64_t mvdb_stage1_eq_absent = 0;
@@ -582,6 +589,106 @@ bool exact_simd_state_ok() {
     return false;
 #endif
 }
+
+// 128D exact-screen codes, not storage or output distances. For binary32
+// inputs, power-of-two scaling to [-127,127] is exact in binary64. Nearest
+// integer residual subtraction is exact (Sterbenz, or a zero code). With
+// n=128, gamma_140 < 1.56e-14 bounds ordered-double distance error and the
+// residual norm calculation. 2^-32 plus outward rounding safely dominates
+// these errors. The triangle bound rejects only distances above the exact
+// heap radius; equal distances and PK ties always survive. Full derivation:
+// agent/EXACT_BYTE_SCREEN_PROOF.md. Caller owns the immutable cache view.
+constexpr size_t kExactByteDimension = 128;
+constexpr uint32_t kExactByteMaximum = 128U * 254U * 254U;
+
+bool exact_byte_state_ok() noexcept {
+#if defined(MVDB_ANN_X86_INTRINSICS) && defined(__SSE2_MATH__) && \
+    !defined(__FAST_MATH__) && \
+    (!defined(__FINITE_MATH_ONLY__) || __FINITE_MATH_ONLY__ == 0)
+    // Libm calls and outward nextafter may set FP flags. Do not introduce
+    // them when x87 exceptions are unmasked, even with SSE masks enabled.
+    unsigned short control = 0;
+    __asm__ volatile("fnstcw %0" : "=m"(control));
+    return (control & 0x003fU) == 0x003fU && exact_simd_state_ok();
+#else
+    return false;
+#endif
+}
+
+// Keep optional dot-product instructions out of unsupported/forced-off paths.
+bool exact_byte_dot_available() noexcept {
+#if defined(MVDB_ANN_X86_INTRINSICS) && !defined(MVDB_STAGE2_TEST_FORCE_AVX2_ONLY)
+    static const bool available = [] {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx512f") &&
+               __builtin_cpu_supports("avx512bw") &&
+               __builtin_cpu_supports("avx512vl") &&
+               __builtin_cpu_supports("avx512vnni");
+    }();
+    return available;
+#else
+    return false;
+#endif
+}
+
+int32_t exact_byte_row_correction_128(const int8_t *codes) noexcept {
+    int32_t correction = 0;
+    for (size_t d = 0; d < kExactByteDimension; ++d) {
+        const int32_t value = codes[d];
+        correction += value * value + 256 * value;
+    }
+    return correction;
+}
+
+int32_t exact_byte_prepare_dot_query_128(const int16_t *codes,
+                                        uint8_t *unsigned_codes) noexcept {
+    int32_t norm = 0;
+    for (size_t d = 0; d < kExactByteDimension; ++d) {
+        const int32_t value = codes[d];
+        unsigned_codes[d] = static_cast<uint8_t>(value + 128);
+        norm += value * value;
+    }
+    return norm;
+}
+
+bool exact_byte_encode_128(const float *values, int exponent, int16_t *codes,
+                           double &radius) noexcept {
+    if (!exact_byte_state_ok() || exponent < -155 || exponent > 122) return false;
+    double sum = 0.0;
+    for (size_t d = 0; d < kExactByteDimension; ++d) {
+        const double scaled = std::ldexp(static_cast<double>(values[d]), -exponent);
+        if (!std::isfinite(scaled) || std::abs(scaled) > 127.0) return false;
+        const double rounded = std::nearbyint(scaled);
+        codes[d] = static_cast<int16_t>(rounded);
+        const double residual = scaled - rounded;
+        sum += residual * residual;
+    }
+    radius = sum == 0.0 ? 0.0 : std::nextafter(
+        std::sqrt(sum * (1.0 + kExactScreenMargin)),
+        std::numeric_limits<double>::infinity());
+    return std::isfinite(radius);
+}
+
+uint32_t exact_byte_cutoff_128(double worst, int exponent, double row_error,
+                              double query_error) noexcept {
+    if (!std::isfinite(worst) || worst < 0.0 || exponent < -155 || exponent > 122 ||
+        !std::isfinite(row_error) || row_error < 0.0 ||
+        !std::isfinite(query_error) || query_error < 0.0) return kExactByteMaximum;
+    const double infinity = std::numeric_limits<double>::infinity();
+    const double inflated = worst == 0.0 ? 0.0 :
+        std::nextafter(worst * (1.0 + kExactScreenMargin), infinity);
+    const double scaled = std::ldexp(inflated, -exponent);
+    if (!std::isfinite(scaled) || (inflated != 0.0 && scaled < DBL_MIN)) {
+        return kExactByteMaximum;
+    }
+    const double bound = std::nextafter(
+        std::nextafter(scaled + row_error, infinity) + query_error, infinity);
+    const double squared = std::nextafter(bound * bound, infinity);
+    if (!std::isfinite(squared) || squared >= kExactByteMaximum) return kExactByteMaximum;
+    return static_cast<uint32_t>(std::ceil(squared));
+}
+
+
 
 #ifdef MVDB_ANN_X86_INTRINSICS
 __attribute__((target("avx2,fma")))
@@ -1542,6 +1649,153 @@ size_t compact_advance_coarse_128(
         exact_float_cutoff, prepared_kind, selector_misses,
         exact_screen_misses);
 }
+__attribute__((target("avx2"), always_inline))
+inline uint32_t exact_byte_l2_128(const int8_t *values, const int16_t *query) noexcept {
+    __m256i a = _mm256_setzero_si256(), b = a;
+    for (size_t d = 0; d < kExactByteDimension; d += 32) {
+        const __m256i x0 = _mm256_cvtepi8_epi16(_mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(values + d)));
+        const __m256i x1 = _mm256_cvtepi8_epi16(_mm_loadu_si128(
+            reinterpret_cast<const __m128i *>(values + d + 16)));
+        const __m256i d0 = _mm256_sub_epi16(x0, _mm256_loadu_si256(
+            reinterpret_cast<const __m256i *>(query + d)));
+        const __m256i d1 = _mm256_sub_epi16(x1, _mm256_loadu_si256(
+            reinterpret_cast<const __m256i *>(query + d + 16)));
+        a = _mm256_add_epi32(a, _mm256_madd_epi16(d0, d0));
+        b = _mm256_add_epi32(b, _mm256_madd_epi16(d1, d1));
+    }
+    // Every partial sum is nonnegative and <=128*254^2, so int32 is exact.
+    const __m256i sum = _mm256_add_epi32(a, b);
+    __m128i total = _mm_add_epi32(_mm256_castsi256_si128(sum),
+                                 _mm256_extracti128_si256(sum, 1));
+    total = _mm_add_epi32(total, _mm_srli_si128(total, 8));
+    total = _mm_add_epi32(total, _mm_srli_si128(total, 4));
+    return static_cast<uint32_t>(_mm_cvtsi128_si32(total));
+}
+
+__attribute__((target("avx2"))) size_t compact_advance_byte_128(
+    const int8_t *codes, size_t total_rows, const int16_t *query,
+    const uint32_t *postings, size_t candidate, size_t candidate_rows,
+    uint32_t cutoff, ExactPreparedKind prepared_kind, unsigned &selector_misses,
+    unsigned &screen_misses) noexcept {
+    for (; candidate < candidate_rows; ++candidate) {
+        const size_t row = postings == nullptr ? candidate : postings[candidate];
+        // Do not form a pointer from an invalid derived posting. The caller
+        // retains its existing cache-clear/exact-fallback check for this row.
+        if (row >= total_rows) return candidate;
+        if (exact_byte_l2_128(codes + row * kExactByteDimension, query) <= cutoff) {
+            return candidate;
+        }
+        compact_coarse_record_reject(postings == nullptr, prepared_kind,
+                                     selector_misses, screen_misses);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_byte_screen_rejections;
+#endif
+    }
+    return candidate;
+}
+
+// For signed codes x,q in [-127,127], U=q+128 and C=sum(x*x+256*x).
+// C+sum(q*q)-2*dot(U,x) equals sum((x-q)^2). All intermediates fit int32;
+// the final sum is <=8258048. See agent/EXACT_BYTE_DOT_PROOF.md.
+__attribute__((target("avx512f,avx512bw,avx512vl,avx512vnni"), always_inline))
+inline int32_t exact_byte_dot_128_vnni(
+    const int8_t *values, const __m256i &q0, const __m256i &q1,
+    const __m256i &q2, const __m256i &q3) noexcept {
+    const __m256i zero = _mm256_setzero_si256();
+    __m256i a = _mm256_dpbusd_epi32(
+        zero, q0, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(values)));
+    __m256i b = _mm256_dpbusd_epi32(
+        zero, q1, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + 32)));
+    a = _mm256_dpbusd_epi32(
+        a, q2, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + 64)));
+    b = _mm256_dpbusd_epi32(
+        b, q3, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + 96)));
+    const __m256i sum = _mm256_add_epi32(a, b);
+    __m128i folded = _mm_add_epi32(
+        _mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+    folded = _mm_add_epi32(folded, _mm_srli_si128(folded, 8));
+    folded = _mm_add_epi32(folded, _mm_srli_si128(folded, 4));
+    return _mm_cvtsi128_si32(folded);
+}
+
+__attribute__((target("avx512f,avx512bw,avx512vl,avx512vnni")))
+size_t compact_advance_byte_dot_128(
+    const int8_t *codes, size_t total_rows, const uint8_t *query,
+    const int32_t *correction, int32_t query_norm, const uint32_t *postings,
+    size_t candidate, size_t candidate_rows, uint32_t cutoff,
+    ExactPreparedKind prepared_kind, unsigned &selector_misses,
+    unsigned &screen_misses) noexcept {
+    if (candidate >= candidate_rows) return candidate;
+    const size_t first = postings == nullptr ? candidate : postings[candidate];
+    if (first >= total_rows) return candidate;
+    const __m256i q0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query));
+    const __m256i q1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query + 32));
+    const __m256i q2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query + 64));
+    const __m256i q3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query + 96));
+    for (; candidate < candidate_rows; ++candidate) {
+        const size_t row = postings == nullptr ? candidate : postings[candidate];
+        if (row >= total_rows) return candidate;
+        const int32_t dot = exact_byte_dot_128_vnni(codes + row * 128, q0, q1, q2, q3);
+        const uint32_t distance = static_cast<uint32_t>(correction[row] + query_norm - 2 * dot);
+        if (distance <= cutoff) return candidate;
+        compact_coarse_record_reject(postings == nullptr, prepared_kind,
+                                     selector_misses, screen_misses);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        ++mvdb_byte_screen_rejections;
+#endif
+    }
+    return candidate;
+}
+
+
+// See agent/EXACT_FUSED_BYTE_FLOAT_PROOF.md for cutoff/state composition.
+struct ExactByteFloatAdvanceResult {
+    size_t candidate;
+    bool float_checked;
+};
+__attribute__((target("avx512f,avx512bw,avx512vl,avx512vnni,avx2,fma"), noinline))
+ExactByteFloatAdvanceResult compact_advance_byte_float_128(
+    const int8_t *codes, size_t rows, const uint8_t *query,
+    const int32_t *correction, int32_t query_norm, const uint32_t *postings,
+    size_t candidate, size_t count, uint32_t cutoff, ExactPreparedKind kind,
+    unsigned &misses, unsigned &screen_misses, const float *vectors,
+    const float *float_query, bool float_valid, float float_cutoff) noexcept {
+    if (candidate >= count) return {candidate, false};
+    const size_t first = postings == nullptr ? candidate : postings[candidate];
+    if (first >= rows) return {candidate, false};
+    const __m256i q0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query));
+    const __m256i q1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query + 32));
+    const __m256i q2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query + 64));
+    const __m256i q3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(query + 96));
+    for (; candidate < count; ++candidate) {
+        const size_t row = postings == nullptr ? candidate : postings[candidate];
+        if (row >= rows) return {candidate, false};
+        const int32_t dot = exact_byte_dot_128_vnni(codes + row * 128, q0, q1, q2, q3);
+        const uint32_t distance = static_cast<uint32_t>(correction[row] + query_norm - 2 * dot);
+        if (distance > cutoff) {
+            compact_coarse_record_reject(postings == nullptr, kind, misses, screen_misses);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            ++mvdb_byte_screen_rejections;
+#endif
+            continue;
+        }
+        if (float_valid && misses < 16) {
+            const float sum = ann_l2_sq_fixed_avx2<128>(vectors + row * 128, float_query);
+            if (std::isfinite(sum) && sum > float_cutoff) {
+                compact_coarse_record_reject(postings == nullptr, kind, misses, screen_misses);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+                ++mvdb_fused_float_rejections;
+#endif
+                continue;
+            }
+            return {candidate, true};
+        }
+        return {candidate, false};
+    }
+    return {candidate, false};
+}
+
 #else
 void prefetch_vector_row(const float *, size_t, uint32_t, uint32_t) {}
 #endif
@@ -7870,6 +8124,121 @@ std::vector<OutValue> Database::compact_materialize(
     return evaluate_output(plan, full);
 }
 
+bool Database::compact_prepare_byte_codes() noexcept {
+    CompactCache &cache = compact_cache_;
+    if (!exact_byte_state_ok() || !cache.valid || cache.vector_dim != 128 ||
+        tx_active_ || compact_building_) return false;
+    if (cache.byte_codes_valid) {
+        return cache.byte_codes.size() == cache.vectors.size();
+    }
+    if (cache.byte_codes_attempted || !cache.byte_codes.empty()) return false;
+    cache.byte_codes_attempted = true;
+    const size_t count = cache.pks.size();
+    if (count > std::numeric_limits<size_t>::max() / kExactByteDimension ||
+        cache.vectors.size() != count * kExactByteDimension) return false;
+    const size_t bytes = count * kExactByteDimension;
+    // Includes local int16 codes and construction metadata, in addition to
+    // the staged allocation. Do not evict another view for this optional path.
+    constexpr size_t scratch_allowance = 1024;
+    const size_t budget = compact_available_bytes();
+    if (cache.bytes > budget || scratch_allowance > budget - cache.bytes ||
+        bytes > budget - cache.bytes - scratch_allowance) return false;
+    double largest = 0.0;
+    for (float value : cache.vectors) {
+        if (!std::isfinite(value)) return false;
+        largest = std::max(largest, std::abs(static_cast<double>(value)));
+    }
+    int exponent = 0;
+    if (largest != 0.0) {
+        int binary_exponent = 0;
+        std::frexp(largest, &binary_exponent);
+        exponent = binary_exponent - 7;
+        if (std::ldexp(largest, -exponent) > 127.0) ++exponent;
+    }
+    try {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        if (mvdb_test_byte_alloc_fail != 0) {
+            mvdb_test_byte_alloc_fail = 0;
+            throw std::bad_alloc();
+        }
+#endif
+        // Pinned libstdc++13's size constructor allocates exactly bytes;
+        // also verify actual capacity before accepting the staged buffer.
+        std::vector<int8_t> pending(bytes);
+        if (pending.capacity() > budget - cache.bytes - scratch_allowance) return false;
+        int16_t codes[kExactByteDimension];
+        double maximum_error = 0.0;
+        for (size_t row = 0; row < count; ++row) {
+            double radius = 0.0;
+            if (!exact_byte_encode_128(cache.vectors.data() + row * 128,
+                                       exponent, codes, radius)) return false;
+            maximum_error = std::max(maximum_error, radius);
+            for (size_t d = 0; d < kExactByteDimension; ++d) {
+                pending[row * 128 + d] = static_cast<int8_t>(codes[d]);
+            }
+        }
+        static_assert(noexcept(cache.byte_codes.swap(pending)),
+                      "byte-code publication must not throw");
+        const size_t charge = pending.capacity();
+        cache.byte_codes.swap(pending);
+        cache.bytes += charge;
+        cache.byte_exponent = exponent;
+        cache.byte_error_radius = maximum_error;
+        cache.byte_codes_valid = true;
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    } catch (const std::length_error &) {
+        return false;
+    }
+}
+
+bool Database::compact_prepare_byte_dot() noexcept {
+    CompactCache &cache = compact_cache_;
+    if (!exact_byte_dot_available() || !exact_byte_state_ok() || !cache.valid ||
+        !cache.byte_codes_valid || cache.vector_dim != 128 ||
+        tx_active_ || compact_building_) return false;
+    const size_t count = cache.pks.size();
+    if (count == 0 || count > std::numeric_limits<size_t>::max() / 128 ||
+        cache.byte_codes.size() != count * 128) return false;
+    if (!cache.byte_dot_corrections.empty()) {
+        return cache.byte_dot_corrections.size() == count;
+    }
+    if (cache.byte_dot_attempted) return false;
+    cache.byte_dot_attempted = true;
+    const size_t bytes = count * sizeof(int32_t); // count*128 checked above.
+    constexpr size_t scratch_allowance = 1024;
+    const size_t budget = compact_available_bytes();
+    if (cache.bytes > budget || scratch_allowance > budget - cache.bytes ||
+        bytes > budget - cache.bytes - scratch_allowance) return false;
+    try {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        if (mvdb_test_byte_dot_alloc_fail != 0) {
+            mvdb_test_byte_dot_alloc_fail = 0;
+            throw std::bad_alloc();
+        }
+#endif
+        // Pinned libstdc++13 size construction uses count elements. Check the
+        // actual allocation before installing; the old code view stays live.
+        std::vector<int32_t> pending(count);
+        if (pending.capacity() >
+            (budget - cache.bytes - scratch_allowance) / sizeof(int32_t)) return false;
+        for (size_t row = 0; row < count; ++row) {
+            pending[row] = exact_byte_row_correction_128(cache.byte_codes.data() + row * 128);
+        }
+        static_assert(noexcept(cache.byte_dot_corrections.swap(pending)),
+                      "dot-correction publication must not throw");
+        const size_t charge = pending.capacity() * sizeof(int32_t);
+        cache.byte_dot_corrections.swap(pending);
+        cache.bytes += charge;
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    } catch (const std::length_error &) {
+        return false;
+    }
+}
+
 bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
                                 size_t limit, bool allow_ann,
                                 ExecResult &result) {
@@ -8246,6 +8615,27 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     const bool exact_screen_enabled =
         cache.vector_dim >= 8 && cache.vector_dim <= 65536 && exact_simd_ok;
     const float *exact_query = distance_output.query.data();
+    // Sparse/large-K shapes retain the existing path. This optional code
+    // matrix belongs to the cache; the encoded query is bounded stack data.
+    int16_t byte_query[kExactByteDimension];
+    double byte_query_error = 0.0;
+    const bool byte_screen_enabled = exact_simd_ok && cache.vector_dim == 128 &&
+        scan_bound.empty() && candidate_rows >= 2048 && limit <= 64 &&
+        compact_prepare_byte_codes() &&
+        exact_byte_encode_128(exact_query, cache.byte_exponent,
+                              byte_query, byte_query_error);
+    uint8_t byte_dot_query[kExactByteDimension];
+    int32_t byte_dot_norm = 0;
+    const bool byte_dot_enabled = byte_screen_enabled && compact_prepare_byte_dot();
+    if (byte_dot_enabled) {
+        byte_dot_norm = exact_byte_prepare_dot_query_128(byte_query, byte_dot_query);
+    }
+    uint32_t byte_cutoff = kExactByteMaximum;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    if (byte_screen_enabled) ++mvdb_byte_screen_queries;
+    if (byte_dot_enabled) ++mvdb_byte_dot_queries;
+#endif
+
     double exact_cutoff_sq = 0.0;
     double exact_cutoff_worst = 0.0;
     bool exact_cutoff_valid = false;
@@ -8271,6 +8661,11 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
         const double worst = winners.worst().distance;
         exact_cutoff_valid = exact_screen_cutoff(worst, exact_cutoff_sq);
         exact_cutoff_worst = worst;
+        if (byte_screen_enabled) {
+            byte_cutoff = exact_byte_cutoff_128(worst, cache.byte_exponent,
+                                               cache.byte_error_radius,
+                                               byte_query_error);
+        }
         exact_float_cutoff_valid =
             exact_cutoff_valid && exact_screen_selector.misses < 16 &&
             exact_float_screen_cutoff(exact_cutoff_sq, cache.vector_dim,
@@ -8283,7 +8678,32 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     // revalidation would therefore be redundant.
     for (size_t candidate = 0; candidate < candidate_rows; ++candidate) {
 #ifdef MVDB_ANN_X86_INTRINSICS
-        if (scan_bound.empty() && cache.vector_dim == 128 &&
+        bool float_checked = false;
+        if (byte_screen_enabled && winners.size() == limit &&
+            candidate >= exact_screen_retry_at && byte_cutoff < kExactByteMaximum) {
+            const uint32_t *postings = scan_index == nullptr
+                ? nullptr : scan_index->postings.data() + posting_start;
+            if (byte_dot_enabled) {
+                const ExactByteFloatAdvanceResult advanced = compact_advance_byte_float_128(
+                    cache.byte_codes.data(), total_rows, byte_dot_query,
+                    cache.byte_dot_corrections.data(), byte_dot_norm, postings,
+                    candidate, candidate_rows, byte_cutoff, prepared_exact_query.kind,
+                    exact_screen_selector.misses, exact_screen_misses,
+                    cache.vectors.data(), exact_query,
+                    exact_float_cutoff_valid, exact_float_cutoff);
+                candidate = advanced.candidate;
+                float_checked = advanced.float_checked;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+                if (float_checked) ++mvdb_fused_float_checked;
+#endif
+            } else {
+                candidate = compact_advance_byte_128(
+                    cache.byte_codes.data(), total_rows, byte_query, postings,
+                    candidate, candidate_rows, byte_cutoff, prepared_exact_query.kind,
+                    exact_screen_selector.misses, exact_screen_misses);
+            }
+            if (candidate >= candidate_rows) break;
+        } else if (!byte_screen_enabled && scan_bound.empty() && cache.vector_dim == 128 &&
             exact_screen_enabled && winners.size() == limit &&
             candidate >= exact_screen_retry_at && exact_float_cutoff_valid &&
             exact_screen_selector.misses < 16 && ann_simd_available()) {
@@ -8346,7 +8766,7 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
                 bool coarse_reject = false;
 #ifdef MVDB_ANN_X86_INTRINSICS
                 if (exact_screen_selector.misses < 16) {
-                    if (exact_float_cutoff_valid) {
+                    if (exact_float_cutoff_valid && !float_checked) {
                         const float sum = ann_l2_sq_float32_avx2(
                             base, exact_query, cache.vector_dim);
                         coarse_reject = std::isfinite(sum) && sum > exact_float_cutoff;

@@ -1,0 +1,1065 @@
+{
+  "date": "2026-11-14",
+  "scope": "R59 isolated runtime-dispatched JSON AVX2 scanner; not retained",
+  "decision": {
+    "round": 59,
+    "slug": "json-avx2-r59",
+    "status": "NOT_PROMOTED",
+    "baseline": "R54",
+    "mean_median3_delta": 0.002363666666666662,
+    "confirmation_mean_median3_delta": -0.0001833333333333409,
+    "triplet_positive": "3/6 shape, 3/6 confirmation",
+    "grid_positive": "246/256 shape, 76/256 confirmation",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/json-avx2-r59",
+    "reason": "Initial positive complete-round median3 aggregate did not reproduce in predeclared longer-query confirmation. Insufficient expected-benefit evidence, not proof AVX2 is universally slower. No per-metric regression veto or minimum-speedup gate."
+  },
+  "plan": {
+    "round": 59,
+    "slug": "json-avx2-r59",
+    "baseline": "R54",
+    "baseline_image": "sha256:c6bcd11a0c28b8c0fdefe35933e125dbbc5a7b54778afc1881ac8c3a794e2c15",
+    "fixed_before_timing": true,
+    "source_change": "Only json.cpp: first SSE2 block followed by runtime-dispatched AVX2 scanning for sufficiently long ordinary string runs. R54 SQL, buffers and numeric kernels unchanged.",
+    "hypothesis": "Reduce JSON transport scanning of long SQL strings while retaining short-key SSE2 path. End-to-end score may still lose due dispatch/code-size or memory effects.",
+    "provenance": "Isolate json.cpp hunk from rejected R52; no imported library or copied external implementation.",
+    "ownership_audit": [
+      "AVX2 dispatch requires runtime CPU/OS support through compiler builtin.",
+      "Only full in-bounds 32-byte loads; controls, quote and backslash stop a run. UTF-8 bytes and scalar escape/error handling unchanged.",
+      "No allocation, global ISA build flag or FP-mode change."
+    ],
+    "validation": [
+      "Differential complete JsonRequest fields and errors versus R54 SSE2 and scalar parser, native and ASAN/UBSAN",
+      "Long strings and all byte classes at block offsets; guard-page truncated/terminated strings",
+      "Native legacy, stage4, stage5, large-small request lifetime",
+      "Complete frozen Docker public20"
+    ],
+    "measurement": {
+      "containers": 36,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "N": 10000,
+      "D": 128,
+      "Q": 1000,
+      "K": 10,
+      "batch": 100,
+      "half_filtered": true,
+      "cpu": 15,
+      "primary": "For each seed and chronological same-label occurrence, aggregate 3 complete round E values via official median3 and round6. Mean of six paired triplet deltas is expected local median3 benefit. Pooled18 median is secondary only.",
+      "sensitivity": "256 reference scalings, same complete-run then median3 aggregation; positive mean paired-triplet delta in a majority of settings",
+      "confirmation": "Run 10000-query paired sequence only if primary mean delta>0 and majority sensitivity positive. Normalize query duration to1000 for diagnostic formula; all observations retained.",
+      "promotion": "Correctness/resource gates plus positive primary mean median3 delta and majority sensitivity in both shape and conditional confirmation. Review paired noise; no individual-metric veto or 5% threshold."
+    },
+    "limits": [
+      "Local reference is R54, not official fixed baseline",
+      "No official score scaling known",
+      "Local resource window ends before shutdown and phases share one container",
+      "No online evaluation authorized"
+    ],
+    "research": {
+      "paper": "https://arxiv.org/abs/1902.08318",
+      "venue": "The VLDB Journal 28(6), 2019",
+      "principle": "SIMD byte classification and bit masks; independent bounded scanner only, not simdjson full parser or padded-input contract."
+    }
+  },
+  "research": {
+    "source": "https://arxiv.org/html/1902.08318v7",
+    "citation": "Geoff Langdale and Daniel Lemire, Parsing Gigabytes of JSON per Second, The VLDB Journal 28(6), 2019",
+    "reviewed": "2026-11-14",
+    "relevant_sections": [
+      "1: SIMD classification of 32-byte character blocks",
+      "3.1: structural character detection",
+      "3.2.2: string validation and normalization"
+    ],
+    "application": "Independently retain the existing string-run algorithm and widen only its long-run classification to AVX2. Runtime dispatch, in-bounds loads, existing escape decoding and complete error semantics remain required. No external library, imported code, structural index or padded-input assumption.",
+    "limits": "The paper measures full JSON parsing; it does not establish improvement in this database or in short JSONL requests. R59 is an isolated test of our historical R52 JSON hunk."
+  },
+  "candidate_identities": {
+    "src_sha256": {
+      "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "cec56d4c225edf37a0125124d4a18c8cecd36ff8db16869ac8b462c5675a65da",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "8ababba6f3627f4f6d4f61ca7bdf3a1e018cc58bebed2c82f51c56bc226f9e19"
+  },
+  "candidate_docker_elf_sha256": "e8d7185e2bc6212d094c72a3867fe67620904951127c975e2f4155e9cb081120",
+  "production_change": "json.cpp experiment reverted byte-for-byte to R54; extended tests/json_scan_differential.cpp retained.",
+  "validation": {
+    "commands": {
+      "native": [
+        {
+          "name": "build",
+          "command": [
+            "make",
+            "-j1",
+            "CXX=g++-13"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.0160898660105886
+        },
+        {
+          "name": "run_tests",
+          "command": [
+            "python3",
+            "tests/run_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r59/run_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.4651018570002634
+        },
+        {
+          "name": "stage4_tests",
+          "command": [
+            "python3",
+            "tests/stage4_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r59/stage4_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.1141993039927911
+        },
+        {
+          "name": "stage5_tests",
+          "command": [
+            "python3",
+            "tests/stage5_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r59/stage5_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.26467321200470906
+        },
+        {
+          "name": "input_buffer_lifetime_tests",
+          "command": [
+            "python3",
+            "tests/input_buffer_lifetime_tests.py",
+            "--binary",
+            "build/minivectordb",
+            "--work-dir",
+            ".validation/optimization-20261114-r59/input_buffer_lifetime_tests"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.11420758700114675
+        },
+        {
+          "name": "candidate-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-c",
+            "src/json.cpp",
+            "-o",
+            ".validation/optimization-20261114-r59/json-native.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.8156844019977143
+        },
+        {
+          "name": "reference-sse2-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Dmvdb=mvdb_reference",
+            "-c",
+            ".validation/optimization-20261114-r59/baseline-json.cpp",
+            "-o",
+            ".validation/optimization-20261114-r59/reference-sse2-native.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5147742720000679
+        },
+        {
+          "name": "link-sse2-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "tests/json_scan_differential.cpp",
+            ".validation/optimization-20261114-r59/json-native.o",
+            ".validation/optimization-20261114-r59/reference-sse2-native.o",
+            "-o",
+            ".validation/optimization-20261114-r59/differential-sse2-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.5649775370111456
+        },
+        {
+          "name": "check-sse2-native",
+          "command": [
+            ".validation/optimization-20261114-r59/differential-sse2-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.16416019298776519
+        },
+        {
+          "name": "reference-scalar-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-Dmvdb=mvdb_reference",
+            "-DMVDB_JSON_TEST_NO_SIMD",
+            "-c",
+            ".validation/optimization-20261114-r59/baseline-json.cpp",
+            "-o",
+            ".validation/optimization-20261114-r59/reference-scalar-native.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.4646092289913213
+        },
+        {
+          "name": "link-scalar-native",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "tests/json_scan_differential.cpp",
+            ".validation/optimization-20261114-r59/json-native.o",
+            ".validation/optimization-20261114-r59/reference-scalar-native.o",
+            "-o",
+            ".validation/optimization-20261114-r59/differential-scalar-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.6151479039981496
+        },
+        {
+          "name": "check-scalar-native",
+          "command": [
+            ".validation/optimization-20261114-r59/differential-scalar-native"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.21437975800654385
+        },
+        {
+          "name": "candidate-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-c",
+            "src/json.cpp",
+            "-o",
+            ".validation/optimization-20261114-r59/json-asan.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.5669436709868023
+        },
+        {
+          "name": "reference-sse2-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-Dmvdb=mvdb_reference",
+            "-c",
+            ".validation/optimization-20261114-r59/baseline-json.cpp",
+            "-o",
+            ".validation/optimization-20261114-r59/reference-sse2-asan.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.2167594869970344
+        },
+        {
+          "name": "link-sse2-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "tests/json_scan_differential.cpp",
+            ".validation/optimization-20261114-r59/json-asan.o",
+            ".validation/optimization-20261114-r59/reference-sse2-asan.o",
+            "-o",
+            ".validation/optimization-20261114-r59/differential-sse2-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.7655464389972622
+        },
+        {
+          "name": "check-sse2-asan",
+          "command": [
+            ".validation/optimization-20261114-r59/differential-sse2-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.1161849240015727
+        },
+        {
+          "name": "reference-scalar-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "-Dmvdb=mvdb_reference",
+            "-DMVDB_JSON_TEST_NO_SIMD",
+            "-c",
+            ".validation/optimization-20261114-r59/baseline-json.cpp",
+            "-o",
+            ".validation/optimization-20261114-r59/reference-scalar-asan.o"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.2164516409975477
+        },
+        {
+          "name": "link-scalar-asan",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "-O1",
+            "-g0",
+            "-fsanitize=address,undefined",
+            "-fno-omit-frame-pointer",
+            "tests/json_scan_differential.cpp",
+            ".validation/optimization-20261114-r59/json-asan.o",
+            ".validation/optimization-20261114-r59/reference-scalar-asan.o",
+            "-o",
+            ".validation/optimization-20261114-r59/differential-scalar-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.7152817839960335
+        },
+        {
+          "name": "check-scalar-asan",
+          "command": [
+            ".validation/optimization-20261114-r59/differential-scalar-asan"
+          ],
+          "exit_code": 0,
+          "duration_s": 1.266801605001092
+        }
+      ],
+      "candidate_docker": [
+        {
+          "name": "preflight-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261114-r59-preflight",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 17.90737051999895
+        },
+        {
+          "name": "preflight-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261114-r59-preflight",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/preflight-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.425933507998707
+        },
+        {
+          "name": "preflight-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261114-r59-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.032116251008119434
+        },
+        {
+          "name": "preflight-extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r59-preflight-extract-20261114",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261114-r59-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06395491999865044
+        },
+        {
+          "name": "preflight-extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r59-preflight-extract-20261114:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/minivectordb-docker-preflight"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03200161700078752
+        },
+        {
+          "name": "preflight-extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r59-preflight-extract-20261114"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06412264599930495
+        },
+        {
+          "name": "preflight-frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.00380591100838501
+        },
+        {
+          "name": "preflight-diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.003692840997246094
+        }
+      ],
+      "restored_native": [
+        {
+          "name": "restored-json-link",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "tests/json_scan_differential.cpp",
+            "build/json.o",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/reference-scalar-native.o",
+            "-o",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/restored-json-differential"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.7156753400049638
+        },
+        {
+          "name": "restored-json-check",
+          "command": [
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/restored-json-differential"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.21428639399528038
+        },
+        {
+          "name": "isa-probe-build",
+          "command": [
+            "g++-13",
+            "-std=c++17",
+            "-O3",
+            "-Isrc",
+            "-ffp-contract=off",
+            "-fno-fast-math",
+            "-fexcess-precision=standard",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/isa-probe.cpp",
+            "-o",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/isa-probe"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06406732198956888
+        },
+        {
+          "name": "isa-probe",
+          "command": [
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/isa-probe"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0015776610089233145
+        }
+      ],
+      "restored_docker": [
+        {
+          "name": "closeout-docker-build",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "build",
+            "-t",
+            "minivectordb:optimization-20261114-r59-closeout",
+            "."
+          ],
+          "exit_code": 0,
+          "duration_s": 0.26481182799034286
+        },
+        {
+          "name": "closeout-public-docker",
+          "command": [
+            "python3",
+            "protocol_check/run.py",
+            "--image",
+            "minivectordb:optimization-20261114-r59-closeout",
+            "--output",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/closeout-public-docker"
+          ],
+          "exit_code": 0,
+          "duration_s": 6.577448115000152
+        },
+        {
+          "name": "closeout-image-id",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            "minivectordb:optimization-20261114-r59-closeout"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06402879899542313
+        },
+        {
+          "name": "closeout-extract-create",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "create",
+            "--name",
+            "mvdb-optimization-r59-closeout-extract-20261114",
+            "--network",
+            "none",
+            "--read-only",
+            "minivectordb:optimization-20261114-r59-closeout"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06419097899924964
+        },
+        {
+          "name": "closeout-extract-copy",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "cp",
+            "mvdb-optimization-r59-closeout-extract-20261114:/app/minivectordb",
+            "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/minivectordb-docker-closeout"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.03196842900069896
+        },
+        {
+          "name": "closeout-extract-remove",
+          "command": [
+            "/home/wangzhengzhuo/.local/bin/docker",
+            "rm",
+            "mvdb-optimization-r59-closeout-extract-20261114"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.06405734299914911
+        },
+        {
+          "name": "closeout-frozen-check",
+          "command": [
+            "git",
+            "diff",
+            "--exit-code",
+            "--",
+            "mysqltest",
+            "protocol_check",
+            "STDIO_PROTOCOL.md",
+            ".github"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0037878560106037185
+        },
+        {
+          "name": "closeout-diff-check",
+          "command": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "exit_code": 0,
+          "duration_s": 0.0036962529993616045
+        }
+      ]
+    },
+    "restored_build": {
+      "command": "make -j1 CXX=g++-13",
+      "exit_code": 0,
+      "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/restore-build.log"
+    },
+    "database": "native legacy19, stage4 two, stage5 three, input lifecycle2 all passed",
+    "differential": "184640 inputs each versus R54 SSE2 and scalar reference, both native and ASAN/UBSAN; four successful comparison suites. Complete request fields and errors compared, including 262144-byte runs and guard-page tails.",
+    "asan_scope": "Focused JSON differential only; detect_leaks=0, no whole-database sanitizer or leak-test claim in this round.",
+    "runtime_avx2_available": "runtime_avx2_available=1",
+    "docker": "Candidate and restored R54 each passed all20 frozen public cases.",
+    "restored_json": "184640 comparisons against scalar reference passed."
+  },
+  "measurements": {
+    "shape": {
+      "primary": {
+        "triplets": [
+          {
+            "seed": 314159,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.510073544047895,
+                  0.4943519176579663,
+                  0.4992521010491851
+                ],
+                "median3_rounded6": "0.499252"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5007327881298577,
+                  0.5042456052183182,
+                  0.5082379295428007
+                ],
+                "median3_rounded6": "0.504246"
+              }
+            },
+            "delta": 0.0049939999999999984
+          },
+          {
+            "seed": 314159,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4811213538456505,
+                  0.5025351208569967,
+                  0.5113316401717213
+                ],
+                "median3_rounded6": "0.502535"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5158312781555104,
+                  0.5115670990722829,
+                  0.5088480486220096
+                ],
+                "median3_rounded6": "0.511567"
+              }
+            },
+            "delta": 0.00903200000000004
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4953795147233034,
+                  0.4869169273123748,
+                  0.4769091967177829
+                ],
+                "median3_rounded6": "0.486917"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.497099855755708,
+                  0.4853599786332932,
+                  0.48374058265486886
+                ],
+                "median3_rounded6": "0.485360"
+              }
+            },
+            "delta": -0.001556999999999975
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.47247055096179086,
+                  0.4898219104181243,
+                  0.4965221611535349
+                ],
+                "median3_rounded6": "0.489822"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.48374128825178553,
+                  0.49676629827624885,
+                  0.499435326495046
+                ],
+                "median3_rounded6": "0.496766"
+              }
+            },
+            "delta": 0.006944000000000006
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5135703754077504,
+                  0.4903001198725181,
+                  0.5039271297385141
+                ],
+                "median3_rounded6": "0.503927"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5001490446147163,
+                  0.5079189068673572,
+                  0.4520990264458948
+                ],
+                "median3_rounded6": "0.500149"
+              }
+            },
+            "delta": -0.003778000000000059
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5015937124261939,
+                  0.509227400956724,
+                  0.5074986630497093
+                ],
+                "median3_rounded6": "0.507499"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5060463771448825,
+                  0.5146278440447783,
+                  0.5059276711605668
+                ],
+                "median3_rounded6": "0.506046"
+              }
+            },
+            "delta": -0.0014530000000000376
+          }
+        ],
+        "mean_delta": 0.002363666666666662,
+        "median_delta": 0.0017704999999999804,
+        "descriptive_se": 0.0021604275605639944,
+        "positive_count": 3,
+        "count": 6
+      },
+      "grid_positive": 246,
+      "grid_count": 256,
+      "reference": {
+        "write": {
+          "T": 0.20702827599598095,
+          "B": 5980160.0,
+          "M": 8445952.0
+        },
+        "query": {
+          "T": 0.22654780150332954,
+          "B": 5984256.0,
+          "M": 8755200.0
+        }
+      },
+      "pooled18_secondary_delta": 0.004602065572727854,
+      "mean_component_diagnostic": {
+        "write_T": 0.0015931428224402189,
+        "write_B": 3.9181156387256555e-05,
+        "write_M": -0.00018674851595491815,
+        "query_T": 0.0010420076130998046,
+        "query_B": 5.093058202283729e-05,
+        "query_M": -0.0003400909514290479
+      },
+      "raw_records": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/score-workload/records.json",
+      "records": 36,
+      "all_outputs_bitwise_equal": true,
+      "query_count": 1000
+    },
+    "confirmation": {
+      "primary": {
+        "triplets": [
+          {
+            "seed": 314159,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.49594571332087534,
+                  0.4929814705900469,
+                  0.49908768766844375
+                ],
+                "median3_rounded6": "0.495946"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.4965885378130088,
+                  0.4985230081750352,
+                  0.49909031746909216
+                ],
+                "median3_rounded6": "0.498523"
+              }
+            },
+            "delta": 0.002576999999999996
+          },
+          {
+            "seed": 314159,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4930397671929883,
+                  0.4946503604895864,
+                  0.4873566904526308
+                ],
+                "median3_rounded6": "0.493040"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.5078585371603769,
+                  0.49319333202397897,
+                  0.4996548888724474
+                ],
+                "median3_rounded6": "0.499655"
+              }
+            },
+            "delta": 0.0066150000000000375
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.503508124195729,
+                  0.4941537962686309,
+                  0.4954121647252605
+                ],
+                "median3_rounded6": "0.495412"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.49809612686764887,
+                  0.4957478343597999,
+                  0.5014303980390273
+                ],
+                "median3_rounded6": "0.498096"
+              }
+            },
+            "delta": 0.002683999999999964
+          },
+          {
+            "seed": 20260214,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5009191149801775,
+                  0.5027233693930172,
+                  0.491199169294341
+                ],
+                "median3_rounded6": "0.500919"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.493919683047301,
+                  0.49815622680573474,
+                  0.48323959624690566
+                ],
+                "median3_rounded6": "0.493920"
+              }
+            },
+            "delta": -0.0069989999999999775
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 0,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.5009661522477075,
+                  0.5016790921469053,
+                  0.5045536924351987
+                ],
+                "median3_rounded6": "0.501679"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.4970397646461911,
+                  0.4945571334449031,
+                  0.5007030741994469
+                ],
+                "median3_rounded6": "0.497040"
+              }
+            },
+            "delta": -0.004639000000000004
+          },
+          {
+            "seed": 20261114,
+            "occurrence": 1,
+            "scores": {
+              "A": {
+                "complete_round_E": [
+                  0.4959042805514546,
+                  0.5002331485218261,
+                  0.5042311636399983
+                ],
+                "median3_rounded6": "0.500233"
+              },
+              "B": {
+                "complete_round_E": [
+                  0.49889483543104857,
+                  0.49780189175675843,
+                  0.4994327990628473
+                ],
+                "median3_rounded6": "0.498895"
+              }
+            },
+            "delta": -0.0013380000000000614
+          }
+        ],
+        "mean_delta": -0.0001833333333333409,
+        "median_delta": 0.0006194999999999673,
+        "descriptive_se": 0.002079245931688806,
+        "positive_count": 3,
+        "count": 6
+      },
+      "grid_positive": 76,
+      "grid_count": 256,
+      "reference": {
+        "write": {
+          "T": 0.19837967400235357,
+          "B": 5980160.0,
+          "M": 8597504.0
+        },
+        "query": {
+          "T": 0.2242171382997185,
+          "B": 5984256.0,
+          "M": 8800256.0
+        }
+      },
+      "pooled18_secondary_delta": 0.0006094763420322336,
+      "mean_component_diagnostic": {
+        "write_T": -0.0002846317032585838,
+        "write_B": 1.0782253327193403e-06,
+        "write_M": -0.00027835351639230593,
+        "query_T": 0.000800821943514024,
+        "query_B": 2.7594030535177394e-05,
+        "query_M": -0.0005230074626901976
+      },
+      "raw_records": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59/score-confirm/records.json",
+      "records": 36,
+      "all_outputs_bitwise_equal": true,
+      "query_count": 10000
+    }
+  },
+  "queries_compared": 396000,
+  "independent_full_sort_queries": 24,
+  "all_returned_distances_validated": true,
+  "restored_proof": {
+    "src_sha256": {
+      "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "220fbf2f5db7273d81394b80fe875f685491790cd4d88e751f478bc04fe4e97c",
+    "docker_elf_sha256": "20ed268f95d88f76edf2b790480a3316e32d46c07597b9b3551a86b7d9300874",
+    "docker_image": "sha256:d909e07c0cc0b1f46065dce448c47a418da51468259f610632342dedebdf2193",
+    "matches_R54": true,
+    "public20_passed": true,
+    "extended_json_differential_on_restored_R54": 184640
+  },
+  "evidence_dir": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r59",
+  "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/json-avx2-r59",
+  "limits": [
+    "Official baseline, frozen workload and scoreboard E scaling unknown; E values here are local surrogate diagnostics.",
+    "Confirmation uses10000 unique queries and query time divided by10; it is not the official1000-query workload.",
+    "Write/query share a container, counters sampled before shutdown, official cold-cache/writeback windows not replicated.",
+    "Sensitivity counts are not probabilities. Six-triplet standard errors are descriptive, not proven independent confidence intervals.",
+    "No raw runs discarded, favorable seed selection, best-metric mixing or value-based triplet regrouping.",
+    "No online formal evaluation authorized or performed. Public20 is not formal admission.",
+    "conversation.json unchanged; no student contribution invented."
+  ],
+  "next": "R60: isolate SQL quoted-string scanning from R52. Current R54 searches quote and backslash separately; assess one bounded SIMD classification pass without changing token ownership, escape decoding or parser semantics. Retain R54 and the prospective median3 T/B/M decision method."
+}

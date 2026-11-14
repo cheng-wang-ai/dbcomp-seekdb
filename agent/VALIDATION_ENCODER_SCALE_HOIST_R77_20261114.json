@@ -1,0 +1,1256 @@
+{
+  "date": "2026-11-14",
+  "scope": "R77 bounded-domain scale hoisting diagnostic; production R73 unchanged",
+  "decision": {
+    "round": 77,
+    "slug": "encoder-scale-hoist-r77",
+    "status": "DIAGNOSTIC_READY_FOR_PRODUCT_EXPERIMENT",
+    "baseline": "R73",
+    "production_source_unchanged": true,
+    "favorable_paired_means": "18/24",
+    "broad_favorable_paired_means": "7/12",
+    "preparation_favorable_paired_means": "6/6",
+    "reason": "Bitwise equivalence and exact guards pass; per-table encoding preparation median improves49.6-50.8%. Query diagnostic mixed but18/24 paired scenario means favorable. New full-product T/B/M experiment required; not promoted from kernel timing.",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/encoder-scale-hoist-r77"
+  },
+  "plan": {
+    "round": 77,
+    "baseline": "R73",
+    "kind": "diagnostic_only",
+    "source_unchanged": true,
+    "hypothesis": "Hoist exact power-of-two scale once per128D encoding instead of128 ldexp calls; same guarded domain and arithmetic order.",
+    "proof": ".validation/optimization-20261114-r77/PROOF.md",
+    "correctness": [
+      "All278 admitted exponents; finite float32 bit patterns scaling equality",
+      "Original/candidate acceptance, partial codes and successful radius bits; endpoints/half-integers/zero/subnormal/nonfinite; invalid exponents and fenv guards",
+      "Full-sort output bit equality, original integer and VNNI exact paths"
+    ],
+    "timing": {
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "distributions": [
+        "uniform",
+        "clustered"
+      ],
+      "strides": [
+        1,
+        2,
+        10,
+        100
+      ],
+      "rows": 10000,
+      "queries": 64,
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "cpu": 15,
+      "A": "original encoder",
+      "B": "hoisted scale encoder",
+      "scope": "kernel preparation and exact query only; no score claim"
+    },
+    "selection": "Consistent exact encoding and broadly favorable timing can justify a new product T/B/M experiment, not promotion. Keep negative results.",
+    "research": [
+      "https://github.com/bminor/glibc/blob/master/math/s_ldexp_template.c"
+    ],
+    "limits": [
+      "No imported code/dependencies",
+      "No official baseline or score mapping",
+      "No online evaluation authorization"
+    ]
+  },
+  "proof": {
+    "path": ".validation/optimization-20261114-r77/PROOF.md",
+    "sha256": "7a7ee60f77f1ce9ab1ebfbf44c3aa088776e2706fad1fe3e5fc70eb9d6d17be5",
+    "derivation_timing": "Bounded float32-to-binary64 exact scaling proof recorded before execution; no reassociation or FMA.",
+    "source_reference": "https://github.com/bminor/glibc/blob/master/math/s_ldexp_template.c",
+    "reference_scope": "Libc source suggests repeated wrapper work; actual diagnostic assembly independently verifies loop-call removal. No code imported."
+  },
+  "initial_failure": {
+    "path": ".validation/optimization-20261114-r77/initial-missing-climits",
+    "exit_code": 1,
+    "reason": "Diagnostic omitted climits for INT_MIN/INT_MAX; preserved initial source and compiler failure. Added include before all successful measurements."
+  },
+  "commands": [
+    {
+      "name": "build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        ".validation/optimization-20261114-r77/diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r77/batch-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.589861782995285
+    },
+    {
+      "name": "check-native",
+      "command": [
+        ".validation/optimization-20261114-r77/batch-native",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3148423419916071
+    },
+    {
+      "name": "build-forced-avx2",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-DMVDB_STAGE2_TEST_FORCE_AVX2_ONLY",
+        ".validation/optimization-20261114-r77/diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r77/batch-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.094895201007603
+    },
+    {
+      "name": "check-forced-avx2",
+      "command": [
+        ".validation/optimization-20261114-r77/batch-forced-avx2",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.314663670011214
+    },
+    {
+      "name": "build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        ".validation/optimization-20261114-r77/diagnostic.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r77/batch-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 24.17077023400634
+    },
+    {
+      "name": "check-asan",
+      "command": [
+        ".validation/optimization-20261114-r77/batch-asan",
+        "check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.56538294100028
+    },
+    {
+      "name": "timing",
+      "command": [
+        ".validation/optimization-20261114-r77/batch-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 2.2702594319998752
+    }
+  ],
+  "numeric": {
+    "native": [
+      {
+        "type": "encoder_checks",
+        "exponents": 278,
+        "finite_scaling_comparisons": 567147,
+        "encoder_comparisons": 373914,
+        "accepted": 157557,
+        "rejected": 216357,
+        "state_guards": 7
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 784
+      }
+    ],
+    "forced-avx2": [
+      {
+        "type": "encoder_checks",
+        "exponents": 278,
+        "finite_scaling_comparisons": 567147,
+        "encoder_comparisons": 373914,
+        "accepted": 157557,
+        "rejected": 216357,
+        "state_guards": 7
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 784
+      }
+    ],
+    "asan": [
+      {
+        "type": "encoder_checks",
+        "exponents": 278,
+        "finite_scaling_comparisons": 567147,
+        "encoder_comparisons": 373914,
+        "accepted": 157557,
+        "rejected": 216357,
+        "state_guards": 7
+      },
+      {
+        "type": "fullsort",
+        "comparisons": 784
+      }
+    ]
+  },
+  "assembly": {
+    "original": {
+      "symbol": "0000000000013450 000000000000017c t _ZN4mvdb12_GLOBAL__N_121exact_byte_encode_128EPKfiPsRd",
+      "calls": [
+        "134bb:\te8 f0 fe ff ff       \tcall   133b0 <mvdb::(anonymous namespace)::exact_simd_state_ok()>",
+        "134f5:\te8 36 06 ff ff       \tcall   3b30 <ldexp@plt>",
+        "13530:\te8 0b 02 ff ff       \tcall   3740 <nearbyint@plt>",
+        "1359d:\te8 0e 03 ff ff       \tcall   38b0 <nextafter@plt>",
+        "135c0:\te8 1b 04 ff ff       \tcall   39e0 <__stack_chk_fail@plt>",
+        "135c5:\te8 46 03 ff ff       \tcall   3910 <sqrt@plt>"
+      ],
+      "branches": [
+        "1347b:\t74 33                \tje     134b0 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x60>",
+        "1348e:\t0f 85 2c 01 00 00    \tjne    135c0 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x170>",
+        "134c5:\t74 b6                \tje     1347d <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2d>",
+        "134d2:\t77 a9                \tja     1347d <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2d>",
+        "13512:\t0f 82 65 ff ff ff    \tjb     1347d <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2d>",
+        "13520:\t0f 87 57 ff ff ff    \tja     1347d <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x2d>",
+        "13561:\t75 85                \tjne    134e8 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x98>",
+        "1356b:\t7a 0d                \tjp     1357a <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x12a>",
+        "1356d:\t75 0b                \tjne    1357a <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x12a>",
+        "13575:\te9 06 ff ff ff       \tjmp    13480 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x30>",
+        "1358f:\t77 34                \tja     135c5 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x175>",
+        "135be:\teb af                \tjmp    1356f <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x11f>",
+        "135ca:\teb c9                \tjmp    13595 <mvdb::(anonymous namespace)::exact_byte_encode_128(float const*, int, short*, double&)+0x145>"
+      ]
+    },
+    "candidate": {
+      "symbol": "000000000001d3a0 0000000000000196 T _ZN4mvdb28diagnostic_encode_scaled_128EPKfiPsRd",
+      "calls": [
+        "1d40c:\te8 9f 5f ff ff       \tcall   133b0 <mvdb::(anonymous namespace)::exact_simd_state_ok()>",
+        "1d436:\te8 f5 66 fe ff       \tcall   3b30 <ldexp@plt>",
+        "1d496:\te8 a5 62 fe ff       \tcall   3740 <nearbyint@plt>",
+        "1d507:\te8 a4 63 fe ff       \tcall   38b0 <nextafter@plt>",
+        "1d52a:\te8 b1 64 fe ff       \tcall   39e0 <__stack_chk_fail@plt>",
+        "1d52f:\te8 dc 63 fe ff       \tcall   3910 <sqrt@plt>"
+      ],
+      "branches": [
+        "1d3cd:\t74 31                \tje     1d400 <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x60>",
+        "1d3e0:\t0f 85 44 01 00 00    \tjne    1d52a <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x18a>",
+        "1d416:\t74 b7                \tje     1d3cf <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x2f>",
+        "1d424:\t77 a9                \tja     1d3cf <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x2f>",
+        "1d478:\t0f 82 51 ff ff ff    \tjb     1d3cf <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x2f>",
+        "1d486:\t0f 87 43 ff ff ff    \tja     1d3cf <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x2f>",
+        "1d4ca:\t75 84                \tjne    1d450 <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0xb0>",
+        "1d4d4:\t7a 0d                \tjp     1d4e3 <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x143>",
+        "1d4d6:\t75 0b                \tjne    1d4e3 <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x143>",
+        "1d4de:\te9 ef fe ff ff       \tjmp    1d3d2 <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x32>",
+        "1d4f9:\t77 34                \tja     1d52f <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x18f>",
+        "1d528:\teb ae                \tjmp    1d4d8 <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x138>",
+        "1d534:\teb c9                \tjmp    1d4ff <mvdb::diagnostic_encode_scaled_128(float const*, int, short*, double&)+0x15f>"
+      ]
+    }
+  },
+  "assembly_interpretation": "Original ldexp call at0x134f5 lies within coordinate loop backedge0x13561->0x134e8. Candidate ldexp at0x1d436 precedes loop0x1d450..0x1d4ca; loop uses exact scale multiplication. nearbyint remains a per-coordinate call. Diagnostic binary code layout may differ from product build.",
+  "analysis": {
+    "scope": "Kernel diagnostic, not full product or official score. All results retained.",
+    "timing_records": 288,
+    "preparation_timings": 72,
+    "timed_query_outputs_checked": 18432,
+    "independent_full_sort_queries": 1536,
+    "scenarios": [
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 1,
+        "counts": {
+          "A": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          },
+          "B": {
+            "exact": 603,
+            "rejected": 79014,
+            "refined": 383
+          }
+        },
+        "median_s": {
+          "A": 0.0020405315,
+          "B": 0.001989561
+        },
+        "relative_median_change": -0.02497903119848932,
+        "mean_paired_delta_s": -7.771166666666602e-06,
+        "descriptive_se_s": 9.355320600525194e-05,
+        "deltas_s": [
+          0.00017116349999999995,
+          -4.9873999999999665e-05,
+          -0.0001446030000000001
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 2,
+        "counts": {
+          "A": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          },
+          "B": {
+            "exact": 567,
+            "rejected": 39114,
+            "refined": 319
+          }
+        },
+        "median_s": {
+          "A": 0.0021110225,
+          "B": 0.002116565
+        },
+        "relative_median_change": 0.0026255049389574125,
+        "mean_paired_delta_s": 2.6114333333333416e-05,
+        "descriptive_se_s": 4.451702395744558e-05,
+        "deltas_s": [
+          -6.072200000000003e-05,
+          8.65585000000002e-05,
+          5.250650000000008e-05
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 10,
+        "counts": {
+          "A": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          },
+          "B": {
+            "exact": 440,
+            "rejected": 7403,
+            "refined": 157
+          }
+        },
+        "median_s": {
+          "A": 0.0008819920000000001,
+          "B": 0.000851274
+        },
+        "relative_median_change": -0.03482798029914114,
+        "mean_paired_delta_s": -3.380633333333335e-05,
+        "descriptive_se_s": 6.433907426888989e-06,
+        "deltas_s": [
+          -4.1361999999999974e-05,
+          -2.1008000000000094e-05,
+          -3.9048999999999985e-05
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "stride": 100,
+        "counts": {
+          "A": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          },
+          "B": {
+            "exact": 249,
+            "rejected": 501,
+            "refined": 50
+          }
+        },
+        "median_s": {
+          "A": 0.0003680685,
+          "B": 0.000340581
+        },
+        "relative_median_change": -0.07468039237261537,
+        "mean_paired_delta_s": -4.145183333333333e-05,
+        "descriptive_se_s": 8.807981684876015e-06,
+        "deltas_s": [
+          -3.498800000000001e-05,
+          -3.0491999999999965e-05,
+          -5.8875500000000016e-05
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 1,
+        "counts": {
+          "A": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          },
+          "B": {
+            "exact": 609,
+            "rejected": 74708,
+            "refined": 4683
+          }
+        },
+        "median_s": {
+          "A": 0.002334999,
+          "B": 0.002378974
+        },
+        "relative_median_change": 0.018832984510914086,
+        "mean_paired_delta_s": 6.274833333333163e-06,
+        "descriptive_se_s": 0.0001594028998299418,
+        "deltas_s": [
+          -0.00031243250000000024,
+          0.00017248999999999997,
+          0.00015876699999999976
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 2,
+        "counts": {
+          "A": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          },
+          "B": {
+            "exact": 586,
+            "rejected": 34163,
+            "refined": 5251
+          }
+        },
+        "median_s": {
+          "A": 0.0027361925,
+          "B": 0.0023044520000000002
+        },
+        "relative_median_change": -0.1577887886177598,
+        "mean_paired_delta_s": -0.00045304616666666677,
+        "descriptive_se_s": 4.085903958972162e-05,
+        "deltas_s": [
+          -0.00039447500000000003,
+          -0.0005316819999999999,
+          -0.0004329815000000004
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 10,
+        "counts": {
+          "A": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          },
+          "B": {
+            "exact": 463,
+            "rejected": 6660,
+            "refined": 877
+          }
+        },
+        "median_s": {
+          "A": 0.000900582,
+          "B": 0.000854754
+        },
+        "relative_median_change": -0.050887093013184836,
+        "mean_paired_delta_s": -5.718016666666671e-05,
+        "descriptive_se_s": 2.008400825767723e-05,
+        "deltas_s": [
+          -4.438599999999999e-05,
+          -9.655200000000018e-05,
+          -3.060249999999997e-05
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "stride": 100,
+        "counts": {
+          "A": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          },
+          "B": {
+            "exact": 267,
+            "rejected": 452,
+            "refined": 81
+          }
+        },
+        "median_s": {
+          "A": 0.0003428335,
+          "B": 0.0003185555
+        },
+        "relative_median_change": -0.0708157166671286,
+        "mean_paired_delta_s": -3.1983666666666684e-05,
+        "descriptive_se_s": 5.103109789900437e-06,
+        "deltas_s": [
+          -4.132149999999999e-05,
+          -2.3747000000000015e-05,
+          -3.088250000000004e-05
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 1,
+        "counts": {
+          "A": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          },
+          "B": {
+            "exact": 664,
+            "rejected": 79041,
+            "refined": 295
+          }
+        },
+        "median_s": {
+          "A": 0.0020039155,
+          "B": 0.0020040515000000004
+        },
+        "relative_median_change": 6.786713312023629e-05,
+        "mean_paired_delta_s": -0.00010089599999999991,
+        "descriptive_se_s": 0.0001156530548173429,
+        "deltas_s": [
+          -0.0003048974999999999,
+          9.552099999999989e-05,
+          -9.331149999999974e-05
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 2,
+        "counts": {
+          "A": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          },
+          "B": {
+            "exact": 577,
+            "rejected": 39128,
+            "refined": 295
+          }
+        },
+        "median_s": {
+          "A": 0.0019389475,
+          "B": 0.0018436264999999999
+        },
+        "relative_median_change": -0.04916120730447848,
+        "mean_paired_delta_s": -0.00010912083333333349,
+        "descriptive_se_s": 0.0001744104498258186,
+        "deltas_s": [
+          -4.10215000000002e-05,
+          0.00015310449999999956,
+          -0.00043944549999999985
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 10,
+        "counts": {
+          "A": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          },
+          "B": {
+            "exact": 459,
+            "rejected": 7378,
+            "refined": 163
+          }
+        },
+        "median_s": {
+          "A": 0.0008429634999999999,
+          "B": 0.0007877125
+        },
+        "relative_median_change": -0.06554376316412258,
+        "mean_paired_delta_s": -5.790433333333335e-05,
+        "descriptive_se_s": 1.2914583895520774e-05,
+        "deltas_s": [
+          -4.046550000000001e-05,
+          -8.312450000000002e-05,
+          -5.012300000000001e-05
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "stride": 100,
+        "counts": {
+          "A": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          },
+          "B": {
+            "exact": 250,
+            "rejected": 514,
+            "refined": 36
+          }
+        },
+        "median_s": {
+          "A": 0.000353684,
+          "B": 0.000330106
+        },
+        "relative_median_change": -0.06666402777620706,
+        "mean_paired_delta_s": -2.6892166666666673e-05,
+        "descriptive_se_s": 1.6624069481059998e-06,
+        "deltas_s": [
+          -2.8779499999999998e-05,
+          -2.357800000000001e-05,
+          -2.831900000000001e-05
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 1,
+        "counts": {
+          "A": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          },
+          "B": {
+            "exact": 642,
+            "rejected": 74711,
+            "refined": 4647
+          }
+        },
+        "median_s": {
+          "A": 0.002341433,
+          "B": 0.002304823
+        },
+        "relative_median_change": -0.015635723934872336,
+        "mean_paired_delta_s": -6.236866666666646e-05,
+        "descriptive_se_s": 0.00013006247559228757,
+        "deltas_s": [
+          0.0001442075000000001,
+          -2.875000000000013e-05,
+          -0.00030256349999999935
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 2,
+        "counts": {
+          "A": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          },
+          "B": {
+            "exact": 623,
+            "rejected": 34773,
+            "refined": 4604
+          }
+        },
+        "median_s": {
+          "A": 0.002336336,
+          "B": 0.0022315625
+        },
+        "relative_median_change": -0.04484521918080275,
+        "mean_paired_delta_s": 9.065750000000023e-05,
+        "descriptive_se_s": 0.00024582209802229604,
+        "deltas_s": [
+          -0.0002789569999999998,
+          -5.291999999999623e-06,
+          0.0005562215000000001
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 10,
+        "counts": {
+          "A": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          },
+          "B": {
+            "exact": 466,
+            "rejected": 6780,
+            "refined": 754
+          }
+        },
+        "median_s": {
+          "A": 0.00084101,
+          "B": 0.000802718
+        },
+        "relative_median_change": -0.04553096871618645,
+        "mean_paired_delta_s": -1.8126666666666569e-06,
+        "descriptive_se_s": 3.558727355194706e-05,
+        "deltas_s": [
+          6.89795e-05,
+          -4.358949999999997e-05,
+          -3.0828e-05
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "stride": 100,
+        "counts": {
+          "A": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          },
+          "B": {
+            "exact": 259,
+            "rejected": 429,
+            "refined": 112
+          }
+        },
+        "median_s": {
+          "A": 0.00034215799999999996,
+          "B": 0.0003152365
+        },
+        "relative_median_change": -0.07868148633087624,
+        "mean_paired_delta_s": -3.225066666666667e-05,
+        "descriptive_se_s": 3.818295718569271e-06,
+        "deltas_s": [
+          -3.98145e-05,
+          -2.755800000000001e-05,
+          -2.9379500000000012e-05
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 1,
+        "counts": {
+          "A": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          },
+          "B": {
+            "exact": 622,
+            "rejected": 79045,
+            "refined": 333
+          }
+        },
+        "median_s": {
+          "A": 0.001977745,
+          "B": 0.0019245375
+        },
+        "relative_median_change": -0.026903114405547712,
+        "mean_paired_delta_s": -0.00012251716666666687,
+        "descriptive_se_s": 9.456268339146502e-05,
+        "deltas_s": [
+          -2.167900000000036e-05,
+          -0.0003115005000000003,
+          -3.437199999999996e-05
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 2,
+        "counts": {
+          "A": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          },
+          "B": {
+            "exact": 567,
+            "rejected": 39144,
+            "refined": 289
+          }
+        },
+        "median_s": {
+          "A": 0.0017812915,
+          "B": 0.0017852419999999998
+        },
+        "relative_median_change": 0.002217772891185854,
+        "mean_paired_delta_s": 0.00014304733333333334,
+        "descriptive_se_s": 0.00010992902871903808,
+        "deltas_s": [
+          0.00019527200000000024,
+          -6.801799999999998e-05,
+          0.0003018879999999997
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 10,
+        "counts": {
+          "A": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          },
+          "B": {
+            "exact": 411,
+            "rejected": 7437,
+            "refined": 152
+          }
+        },
+        "median_s": {
+          "A": 0.00080827,
+          "B": 0.0007891045000000001
+        },
+        "relative_median_change": -0.02371175473542253,
+        "mean_paired_delta_s": -3.619600000000006e-05,
+        "descriptive_se_s": 2.481578576397155e-05,
+        "deltas_s": [
+          -8.581150000000004e-05,
+          -1.2482000000000075e-05,
+          -1.0294500000000055e-05
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "stride": 100,
+        "counts": {
+          "A": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          },
+          "B": {
+            "exact": 256,
+            "rejected": 501,
+            "refined": 43
+          }
+        },
+        "median_s": {
+          "A": 0.0003431295,
+          "B": 0.0003125275
+        },
+        "relative_median_change": -0.0891849870092779,
+        "mean_paired_delta_s": -3.4568999999999994e-05,
+        "descriptive_se_s": 2.203034044221734e-06,
+        "deltas_s": [
+          -3.8212999999999995e-05,
+          -3.0602000000000016e-05,
+          -3.4891999999999963e-05
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 1,
+        "counts": {
+          "A": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          },
+          "B": {
+            "exact": 619,
+            "rejected": 74705,
+            "refined": 4676
+          }
+        },
+        "median_s": {
+          "A": 0.0029803615,
+          "B": 0.002542743
+        },
+        "relative_median_change": -0.14683403338823164,
+        "mean_paired_delta_s": -0.00048105616666666685,
+        "descriptive_se_s": 5.618985328355779e-05,
+        "deltas_s": [
+          -0.0005902424999999997,
+          -0.00040342700000000047,
+          -0.00044949900000000034
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 2,
+        "counts": {
+          "A": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          },
+          "B": {
+            "exact": 620,
+            "rejected": 32933,
+            "refined": 6447
+          }
+        },
+        "median_s": {
+          "A": 0.0023626015000000004,
+          "B": 0.002367924
+        },
+        "relative_median_change": 0.002252813265376963,
+        "mean_paired_delta_s": 0.00031579016666666656,
+        "descriptive_se_s": 0.0001711145247296223,
+        "deltas_s": [
+          -1.3763500000000574e-05,
+          0.0004006525000000002,
+          0.0005604815
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 10,
+        "counts": {
+          "A": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          },
+          "B": {
+            "exact": 460,
+            "rejected": 6423,
+            "refined": 1117
+          }
+        },
+        "median_s": {
+          "A": 0.0008984045,
+          "B": 0.0009924425
+        },
+        "relative_median_change": 0.10467222726511283,
+        "mean_paired_delta_s": 4.304866666666671e-05,
+        "descriptive_se_s": 4.637821043454685e-05,
+        "deltas_s": [
+          0.00012539600000000006,
+          -3.50979999999999e-05,
+          3.8847999999999964e-05
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "stride": 100,
+        "counts": {
+          "A": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          },
+          "B": {
+            "exact": 275,
+            "rejected": 401,
+            "refined": 124
+          }
+        },
+        "median_s": {
+          "A": 0.000360073,
+          "B": 0.000333942
+        },
+        "relative_median_change": -0.07257139524485312,
+        "mean_paired_delta_s": -3.193383333333332e-05,
+        "descriptive_se_s": 4.2271983859814735e-06,
+        "deltas_s": [
+          -4.015999999999997e-05,
+          -2.6130999999999984e-05,
+          -2.9510500000000015e-05
+        ]
+      }
+    ],
+    "preparation": [
+      {
+        "seed": 20260214,
+        "distribution": 0,
+        "median_s": {
+          "A": 0.009194137,
+          "B": 0.0045246695
+        },
+        "relative_median_change": -0.5078744747875739,
+        "mean_paired_delta_s": -0.004642970999999999,
+        "descriptive_se_s": 3.502169358531017e-05,
+        "deltas_s": [
+          -0.0047065425,
+          -0.004636652,
+          -0.004585718499999999
+        ]
+      },
+      {
+        "seed": 20260214,
+        "distribution": 1,
+        "median_s": {
+          "A": 0.0089614935,
+          "B": 0.004509548
+        },
+        "relative_median_change": -0.49678611048482046,
+        "mean_paired_delta_s": -0.004439736499999999,
+        "descriptive_se_s": 3.801551841134559e-05,
+        "deltas_s": [
+          -0.004508176500000001,
+          -0.004434195999999999,
+          -0.004376837
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 0,
+        "median_s": {
+          "A": 0.008943328,
+          "B": 0.0044685275
+        },
+        "relative_median_change": -0.5003507083716487,
+        "mean_paired_delta_s": -0.0045165045,
+        "descriptive_se_s": 9.0998098569421e-05,
+        "deltas_s": [
+          -0.0046906555,
+          -0.004383651999999998,
+          -0.004475206000000001
+        ]
+      },
+      {
+        "seed": 20261114,
+        "distribution": 1,
+        "median_s": {
+          "A": 0.008898677,
+          "B": 0.004474260000000001
+        },
+        "relative_median_change": -0.4971994151490159,
+        "mean_paired_delta_s": -0.004417532500000001,
+        "descriptive_se_s": 6.980007033007476e-05,
+        "deltas_s": [
+          -0.0043315405,
+          -0.004365291,
+          -0.004555766000000001
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 0,
+        "median_s": {
+          "A": 0.009017054,
+          "B": 0.0045486675
+        },
+        "relative_median_change": -0.49554837977015553,
+        "mean_paired_delta_s": -0.004650994833333334,
+        "descriptive_se_s": 0.00019137355696654634,
+        "deltas_s": [
+          -0.004488635,
+          -0.005032343000000002,
+          -0.0044320065
+        ]
+      },
+      {
+        "seed": 314159,
+        "distribution": 1,
+        "median_s": {
+          "A": 0.008937611,
+          "B": 0.004478936
+        },
+        "relative_median_change": -0.49886653155971994,
+        "mean_paired_delta_s": -0.0044623245,
+        "descriptive_se_s": 2.195030453661213e-05,
+        "deltas_s": [
+          -0.0044402895,
+          -0.004440459,
+          -0.004506225000000001
+        ]
+      }
+    ],
+    "favorable_paired_means": 18,
+    "broad_favorable_paired_means": 7,
+    "preparation_favorable_paired_means": 6,
+    "counts_equal_every_scenario": true
+  },
+  "docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r77-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 0.2643143479945138
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r77-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r77/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.525528711004881
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r77-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06393907401070464
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r77-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r77-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06389215799572412
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r77-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r77/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03184926399262622
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r77-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06405328599794302
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.003699572989717126
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.007634160996531136
+    }
+  ],
+  "retained_identities": {
+    "src_sha256": {
+      "src/db.cpp": "7678db89b13ec57bb32194ad205542d22a2890f7ec7da75764fae502ac62cc75",
+      "src/db.h": "640fe14144a37f72b74d3135ae1f8adf3805528b023d9425e18dc640ad35db84",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "7acd6dd4ee81c688b32292e0da2c81aab229670a9408310fbaf460ec2fd6a38f",
+    "docker_elf_sha256": "e0d9fd6b531c966a93740d82b608b5989a03056baf85696ade63f9b1f3a666c9",
+    "docker_image": "sha256:bc893c8c182e141b7e8f2c008a90e36d0d4c2041372796d0669c216961c8bf5d",
+    "public20_passed": true,
+    "matches_R73": true
+  },
+  "final_checks": [
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "f4d4e26653af823a7601668802f80e374ad6643c",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "agent/conversation.json"
+      ],
+      "exit_code": 0,
+      "output": ""
+    }
+  ],
+  "limits": [
+    "Kernel preparation/query timings do not provide official or full-product T/B/M score improvement.",
+    "Sparse100/1000-candidate microbenchmark may exercise optional byte screening where current product chooses original path; broad>=2048 rows are the relevant integration lane.",
+    "All query pruning/exact/refinement counts identical; unchanged-count timing spread and outliers show noise. No exclusions or retries for favorable outcomes.",
+    "FP sticky flags not promised identical; rejected values cannot enter byte codes.",
+    "Forced AVX2 is a controlled build on this CPU, not physical testing on all machines.",
+    "Public20 is not formal admission; no online evaluation; conversation.json unchanged."
+  ],
+  "next": "R78 isolate the two-line production encoder scaling change, retain original compiler/state/exponent guards and exact residual arithmetic, run actual numeric/lifecycle regressions and local Docker20, then36-container complete T/B/M and conditional36 long confirmation."
+}

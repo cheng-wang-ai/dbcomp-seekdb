@@ -1,0 +1,694 @@
+{
+  "date": "2026-11-14",
+  "scope": "R54 local optimization, user-resumed goal remains active",
+  "baseline_commit": "36b22eede4ac2ff4786f9c8510388782009e164b",
+  "change": "src/util.cpp: parse one bounded block of eight fractional digits in existing Clinger path. No dependencies or arithmetic-contract changes. Corrected comment about exact representability of powers of ten.",
+  "research": [
+    {
+      "url": "https://github.com/fastfloat/fast_float/blob/main/include/fast_float/ascii_number.h",
+      "use": "Idea of bounded integer-word decimal digit batching. Classifier and explicit pair/quad reduction independently implemented."
+    },
+    {
+      "url": "https://arxiv.org/abs/2101.11408",
+      "title": "Number Parsing at a Gigabyte per Second",
+      "use": "Separate digit accumulation from correct rounding; retain existing guarded Clinger conversion and compatibility fallback."
+    }
+  ],
+  "proof": {
+    "source_sha256": {
+      "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "220fbf2f5db7273d81394b80fe875f685491790cd4d88e751f478bc04fe4e97c",
+    "docker_elf_sha256": "20ed268f95d88f76edf2b790480a3316e32d46c07597b9b3551a86b7d9300874",
+    "image": "sha256:c6bcd11a0c28b8c0fdefe35933e125dbbc5a7b54778afc1881ac8c3a794e2c15",
+    "numerical_argument": [
+      "Only complete in-bounds eight-byte blocks are loaded through memcpy, on little-endian targets; all others use unchanged scalar loop.",
+      "The first mask restricts each byte to 0x30..0x3f. Adding 6 independently, with no inter-byte carries in that range, rejects low nibbles 10..15. Thus precisely ASCII digits pass.",
+      "Subtract 0x30, reduce decimal pairs in 16-bit lanes (max 99), then quads in 32-bit lanes (max 9999), then combine two quads (max 99999999). No cross-lane carries or overflow.",
+      "Accept chunk only when existing significant count <=7 and either mantissa nonzero or first fractional byte nonzero. These conditions make all eight consumed digits significant; mantissa, significant count, total digit count and exponent equal eight original scalar steps.",
+      "The existing binary64 Clinger conversion, rounding-mode/locale guard and fallback are unchanged. 10^22 is exactly representable in binary64, although greater than 2^53; corrected misleading prior comment."
+    ],
+    "validation_counts_per_configuration": {
+      "digit_and_binary64_oracle": 1006177,
+      "vector_parser_differential": 221710,
+      "four_rounding_mode_vectors": 201619
+    },
+    "configurations": [
+      "native strict FP",
+      "ASAN+UBSAN strict FP (leak detection disabled)"
+    ],
+    "limitations": [
+      "No big-endian target executed; compile-time branch uses scalar fallback there.",
+      "No claim to preserve floating-point sticky flags beyond existing parser contract."
+    ]
+  },
+  "correctness_summary": {
+    "run_tests": {
+      "passed": true,
+      "test_count": 19
+    },
+    "stage4_tests": {
+      "passed": true,
+      "test_count": 2
+    },
+    "stage5_tests": {
+      "passed": true,
+      "test_count": 3
+    },
+    "frozen_docker": {
+      "passed": true,
+      "test_count": 20
+    }
+  },
+  "native_commands": [
+    {
+      "name": "build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.8665772859967547
+    },
+    {
+      "name": "baseline-util-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-Dmvdb=mvdb_reference",
+        "-c",
+        ".validation/optimization-20261114-r54/baseline-util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r54/baseline-native.o"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6155907700012904
+    },
+    {
+      "name": "candidate-util-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-c",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r54/util-native.o"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6154900310066296
+    },
+    {
+      "name": "build-chunk-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "tests/decimal_chunk_tests.cpp",
+        "-o",
+        ".validation/optimization-20261114-r54/chunk-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.8160544480051612
+    },
+    {
+      "name": "chunk-native",
+      "command": [
+        ".validation/optimization-20261114-r54/chunk-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11505323600431439
+    },
+    {
+      "name": "build-parser-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "tests/vector_parser_differential.cpp",
+        ".validation/optimization-20261114-r54/baseline-native.o",
+        ".validation/optimization-20261114-r54/util-native.o",
+        "-o",
+        ".validation/optimization-20261114-r54/parser-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5153764319984475
+    },
+    {
+      "name": "parser-native",
+      "command": [
+        ".validation/optimization-20261114-r54/parser-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.16477853700052947
+    },
+    {
+      "name": "build-rounding-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        ".validation/optimization-20261114-r50/clinger_fuzz.cpp",
+        ".validation/optimization-20261114-r54/baseline-native.o",
+        ".validation/optimization-20261114-r54/util-native.o",
+        "-o",
+        ".validation/optimization-20261114-r54/rounding-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.6658071120036766
+    },
+    {
+      "name": "rounding-native",
+      "command": [
+        ".validation/optimization-20261114-r54/rounding-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4149426060030237
+    },
+    {
+      "name": "baseline-util-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-Dmvdb=mvdb_reference",
+        "-c",
+        ".validation/optimization-20261114-r54/baseline-util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r54/baseline-asan.o"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.0667625950009096
+    },
+    {
+      "name": "candidate-util-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-c",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r54/util-asan.o"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.1165997900097864
+    },
+    {
+      "name": "build-chunk-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "tests/decimal_chunk_tests.cpp",
+        "-o",
+        ".validation/optimization-20261114-r54/chunk-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.367058054995141
+    },
+    {
+      "name": "chunk-asan",
+      "command": [
+        ".validation/optimization-20261114-r54/chunk-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.36640248900221195
+    },
+    {
+      "name": "build-parser-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "tests/vector_parser_differential.cpp",
+        ".validation/optimization-20261114-r54/baseline-asan.o",
+        ".validation/optimization-20261114-r54/util-asan.o",
+        "-o",
+        ".validation/optimization-20261114-r54/parser-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.8664196330064442
+    },
+    {
+      "name": "parser-asan",
+      "command": [
+        ".validation/optimization-20261114-r54/parser-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.9168084420089144
+    },
+    {
+      "name": "build-rounding-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        ".validation/optimization-20261114-r50/clinger_fuzz.cpp",
+        ".validation/optimization-20261114-r54/baseline-asan.o",
+        ".validation/optimization-20261114-r54/util-asan.o",
+        "-o",
+        ".validation/optimization-20261114-r54/rounding-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.7691080770018743
+    },
+    {
+      "name": "rounding-asan",
+      "command": [
+        ".validation/optimization-20261114-r54/rounding-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.667766593003762
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r54/run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5152698500023689
+    },
+    {
+      "name": "stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r54/stage4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11425140898791142
+    },
+    {
+      "name": "stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r54/stage5_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.26454433299659286
+    }
+  ],
+  "docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r54-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 16.66374515699863
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r54-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r54/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.376401012006681
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r54-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0322139110066928
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r54-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r54-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06405556200479623
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r54-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r54/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03194858400092926
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r54-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06401812200783752
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.0036903370055370033
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.003461615997366607
+    }
+  ],
+  "performance_commands": [
+    {
+      "command": "env -i PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 python3 .validation/optimization-20261114-r54/score_workload.py",
+      "exit_code": 0
+    },
+    {
+      "command": "env -i PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 python3 .validation/optimization-20261114-r54/score_confirm.py",
+      "exit_code": 0
+    }
+  ],
+  "decision": {
+    "round": 54,
+    "slug": "decimal-chunk-r54",
+    "status": "PROMOTED",
+    "baseline": "R53",
+    "candidate_image": "sha256:c6bcd11a0c28b8c0fdefe35933e125dbbc5a7b54778afc1881ac8c3a794e2c15",
+    "selection_reason": "Both prespecified complete-run E median diagnostics and majority baseline sensitivity grids improve; confirmation paired mean is positive. Accept expected aggregate benefit without requiring every metric/seed to improve. Shape paired mean was negative and all unfavorable runs remain included. Evidence is noisy, not a statistical guarantee or an official score.",
+    "shape": {
+      "whole_run_E_medians": {
+        "A": 0.4981417215639127,
+        "B": 0.501197258373852
+      },
+      "median_difference": 0.0030555368099393077,
+      "paired_delta_mean": -0.0010044131420775784,
+      "paired_delta_standard_error": 0.002857123130859122,
+      "grid_positive_count": 240,
+      "grid_count": 256
+    },
+    "confirmation": {
+      "whole_run_E_medians": {
+        "A": 0.4997830611868835,
+        "B": 0.5015225947072534
+      },
+      "median_difference": 0.0017395335203698736,
+      "paired_delta_mean": 0.0014969020697572593,
+      "paired_delta_standard_error": 0.0010331696777922236,
+      "grid_positive_count": 253,
+      "grid_count": 256
+    },
+    "shape_positive_triplets": 3,
+    "confirmation_positive_triplets": 4,
+    "containers": 72,
+    "all_result_bits_equal": true,
+    "query_responses_checked": 396000,
+    "limits": [
+      "Official E scaling/baselines remain unverified.",
+      "10,000-query confirmation duration divided by ten only for local diagnostic formula; this is not an official workload measurement.",
+      "Local resource windows end before shutdown and phases share a container; no global cache reset.",
+      "Memory/I/O differences are observations, not established causal benefits of parser code.",
+      "Four rounding modes and ASAN/UBSAN parser tests passed; ASAN leak detection was disabled.",
+      "No official submission requested or made in this round."
+    ]
+  },
+  "shape_metrics": {
+    "A": {
+      "write": {
+        "T": 0.2190880574999028,
+        "B": 5984256.0,
+        "rbytes": 4096.0,
+        "wbytes": 5980160.0,
+        "M": 8536064.0
+      },
+      "query": {
+        "T": 0.2457381245039869,
+        "B": 5988352.0,
+        "rbytes": 4096.0,
+        "wbytes": 5984256.0,
+        "M": 8753152.0
+      }
+    },
+    "B": {
+      "write": {
+        "T": 0.21308301750104874,
+        "B": 5980160.0,
+        "rbytes": 0.0,
+        "wbytes": 5980160.0,
+        "M": 8370176.0
+      },
+      "query": {
+        "T": 0.24968692899710732,
+        "B": 5984256.0,
+        "rbytes": 0.0,
+        "wbytes": 5984256.0,
+        "M": 8538112.0
+      }
+    }
+  },
+  "shape_seed_results": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.22655942550045438,
+          "query_s": 0.24510937099694274
+        },
+        "B": {
+          "write_s": 0.22022264049883233,
+          "query_s": 0.24641556550341193
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.027969637491905397,
+        "query_s": 0.005329027205922099
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.20769983150239568,
+          "query_s": 0.2454909524967661
+        },
+        "B": {
+          "write_s": 0.2147802364997915,
+          "query_s": 0.2556053999942378
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.034089603954802206,
+        "query_s": 0.041200897200498465
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.21567713300464675,
+          "query_s": 0.26237599400337785
+        },
+        "B": {
+          "write_s": 0.20582179449411342,
+          "query_s": 0.24596857049618848
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.045694869795589343,
+        "query_s": -0.06253401180817686
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "confirm_seed_results": [
+    {
+      "seed": 20260214,
+      "medians": {
+        "A": {
+          "write_s": 0.2237470905020018,
+          "query_s": 2.4578412954942905
+        },
+        "B": {
+          "write_s": 0.21806852849840652,
+          "query_s": 2.4213138850027462
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.025379378077519554,
+        "query_s": -0.014861582217902458
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 20261114,
+      "medians": {
+        "A": {
+          "write_s": 0.19908638899505604,
+          "query_s": 2.1269390960005694
+        },
+        "B": {
+          "write_s": 0.1952365150063997,
+          "query_s": 2.1557248630051618
+        }
+      },
+      "relative_regression": {
+        "write_s": -0.019337705646727765,
+        "query_s": 0.01353389340518496
+      },
+      "all_output_bits_equal": true
+    },
+    {
+      "seed": 314159,
+      "medians": {
+        "A": {
+          "write_s": 0.19681144649803173,
+          "query_s": 2.2143089805031195
+        },
+        "B": {
+          "write_s": 0.19708117950358428,
+          "query_s": 2.1633819149938063
+        }
+      },
+      "relative_regression": {
+        "write_s": 0.0013705148270186651,
+        "query_s": -0.022999078248665206
+      },
+      "all_output_bits_equal": true
+    }
+  ],
+  "shape_component_attribution": {
+    "write_T": 0.0006405676957747936,
+    "write_B": 0.0002512470953512577,
+    "write_M": 0.000276175654992869,
+    "query_T": -0.003293729921515526,
+    "query_B": 0.0005595693205799751,
+    "query_M": 0.000561757012739042
+  },
+  "confirm_component_attribution": {
+    "write_T": 0.0016198941072123885,
+    "write_B": 6.490470167590939e-05,
+    "write_M": -2.3985205847149027e-07,
+    "query_T": 7.984572464569961e-05,
+    "query_B": -7.410195084224525e-05,
+    "query_M": -0.00019340066087604468
+  },
+  "evidence_dir": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r54",
+  "old_baseline_archive": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r53-folio-mlp4",
+  "retained_snapshot": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r54-decimal-chunk",
+  "conversation_json": "Unmodified; no student evidence invented."
+}

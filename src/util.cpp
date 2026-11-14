@@ -121,9 +121,40 @@ constexpr double kExactPow10[23] = {
     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 };
 
+// Consume a complete eight-byte digit block only.  Each reduction lane is
+// wider than its maximum decimal value (99, then 9999), so multiplication
+// cannot carry into the adjacent lane.  memcpy permits unaligned input.
+bool decimal_eight_digits(const char *p, const char *end,
+                          uint32_t &value) noexcept {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (end - p < 8) return false;
+    uint64_t bytes;
+    std::memcpy(&bytes, p, sizeof(bytes));
+    constexpr uint64_t high = 0xf0f0f0f0f0f0f0f0ULL;
+    constexpr uint64_t zero = 0x3030303030303030ULL;
+    if ((bytes & high) != zero ||
+        ((bytes + 0x0606060606060606ULL) & high) != zero) return false;
+    const uint64_t digits = bytes - zero;
+    constexpr uint64_t pairs_mask = 0x00ff00ff00ff00ffULL;
+    const uint64_t pairs = (digits & pairs_mask) * 10 +
+                           ((digits >> 8) & pairs_mask);
+    constexpr uint64_t quads_mask = 0x0000ffff0000ffffULL;
+    const uint64_t quads = (pairs & quads_mask) * 100 +
+                           ((pairs >> 16) & quads_mask);
+    value = static_cast<uint32_t>(quads) * 10000 +
+            static_cast<uint32_t>(quads >> 32);
+    return true;
+#else
+    (void)p;
+    (void)end;
+    (void)value;
+    return false;
+#endif
+}
+
 // Exact Clinger binary64 fast path for the common delimited decimal form when
 // the caller already verified C-dot decimal semantics and FE_TONEAREST.  All
-// operands (mantissa < 10^15 < 2^53 and 10^k <= 10^22 < 2^53) are exact in
+// operands (mantissa < 10^15 < 2^53 and powers 10^k for k <= 22) are exact in
 // binary64, so a single IEEE multiply or divide yields the exact rounded
 // double bit pattern as std::strtod.  Every edge case falls through unchanged.
 bool clinger_delimited_double(std::string_view text, size_t &position,
@@ -165,6 +196,18 @@ bool clinger_delimited_double(std::string_view text, size_t &position,
     }
     if (fast_ok && p < end && *p == '.') {
         ++p;
+        // A nonzero existing mantissa, or a nonzero first fractional digit,
+        // makes all eight digits significant.  Preserve the original leading
+        // zero and >15-significant-digit logic in every other case.
+        uint32_t chunk;
+        if (sig_digits <= 7 && p < end && (mantissa != 0 || *p != '0') &&
+            decimal_eight_digits(p, end, chunk)) {
+            mantissa = mantissa * 100000000ULL + chunk;
+            sig_digits += 8;
+            digits += 8;
+            exp10 -= 8;
+            p += 8;
+        }
         while (p < end && *p >= '0' && *p <= '9') {
             const unsigned d = static_cast<unsigned>(*p - '0');
             ++digits;

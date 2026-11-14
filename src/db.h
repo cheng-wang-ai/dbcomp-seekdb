@@ -75,6 +75,13 @@ public:
     size_t test_row_cache_limit() const { return row_cache_dynamic_limit(); }
     size_t test_compact_bytes() const { return compact_cache_.bytes; }
     bool test_compact_valid() const { return compact_cache_.valid; }
+    bool test_byte_codes_valid() const { return compact_cache_.byte_codes_valid; }
+    bool test_byte_codes_attempted() const { return compact_cache_.byte_codes_attempted; }
+    size_t test_byte_codes_bytes() const { return compact_cache_.byte_codes.capacity(); }
+    size_t test_byte_dot_bytes() const {
+        return compact_cache_.byte_dot_corrections.capacity() * sizeof(int32_t);
+    }
+    bool test_byte_dot_attempted() const { return compact_cache_.byte_dot_attempted; }
     size_t test_compact_scalars() const { return compact_cache_.scalars.size(); }
     size_t test_compact_equality() const { return compact_cache_.equality.size(); }
     bool test_compact_equality_validated() const {
@@ -279,6 +286,18 @@ private:
         std::vector<int64_t> pks;
         std::vector<uint64_t> offsets;
         std::vector<float> vectors;
+        // Optional exact-screen sidecar. Its capacity is charged in bytes;
+        // ordinary CompactCache moves/clears preserve or invalidate it with
+        // the source vectors. Scalar-only extensions leave it valid.
+        std::vector<int8_t> byte_codes;
+        // Optional VNNI correction sum(x*x + 256*x), separately charged.
+        // Failure leaves byte_codes available for the AVX2 integer path.
+        std::vector<int32_t> byte_dot_corrections;
+        bool byte_dot_attempted = false;
+        double byte_error_radius = 0.0;
+        int byte_exponent = 0;
+        bool byte_codes_attempted = false;
+        bool byte_codes_valid = false;
         std::vector<CompactScalarColumn> scalars;
         std::vector<CompactEqualityIndex> equality;
         size_t bytes = 0;
@@ -829,6 +848,8 @@ private:
     bool compact_extend(Table &table,
                         const std::vector<uint32_t> &new_scalars,
                         const std::vector<uint32_t> &target_scalars);
+    bool compact_prepare_byte_codes() noexcept;
+    bool compact_prepare_byte_dot() noexcept;
     bool compact_try_topk(const SelectPlan &plan, Table &table,
                           size_t limit, bool allow_ann, ExecResult &result);
     void compact_discard_ivf() noexcept;

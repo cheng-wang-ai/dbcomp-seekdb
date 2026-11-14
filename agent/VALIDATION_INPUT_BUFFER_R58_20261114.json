@@ -1,0 +1,659 @@
+{
+  "date": "2026-11-14",
+  "scope": "R58 isolated input-buffer reclamation; reverted after complete local aggregate comparison",
+  "decision": {
+    "round": 58,
+    "slug": "input-buffer-reclaim-r58",
+    "status": "NOT_PROMOTED",
+    "baseline": "R54",
+    "mean_median3_delta": -0.0005498333333333605,
+    "descriptive_se": 0.0019019764004260934,
+    "triplet_positive": "2/6",
+    "grid_positive": "96/256",
+    "confirmation": "NOT_RUN: preregistered primary and sensitivity gates did not pass",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/input-buffer-reclaim-r58",
+    "reason": "Default-shape chronological median3 primary was negative; pooled18 median was slightly positive but is secondary. No per-case regression gate or arbitrary minimum speedup used."
+  },
+  "plan": {
+    "round": 58,
+    "slug": "input-buffer-reclaim-r58",
+    "baseline": "R54",
+    "baseline_image": "sha256:c6bcd11a0c28b8c0fdefe35933e125dbbc5a7b54778afc1881ac8c3a794e2c15",
+    "fixed_before_timing": true,
+    "source_change": "main.cpp only: after successful owned JSON decoding, release getline capacity >16 KiB for input <=4096 bytes and shrink request.sql under same capacity/size thresholds. Preserve R54 JSON/SQL/numeric kernels.",
+    "hypothesis": "Reduce setup/query cgroup peak after large durable INSERT batches without repeated allocations during sustained bulk writes or sustained small queries.",
+    "provenance": "Isolate main.cpp hunk from rejected R52 (which also changed JSON and SQL SIMD scanners).",
+    "ownership_audit": [
+      "JsonRequest id_raw/op/sql/search_mode are owning std::string values.",
+      "line string_view is not read after successful parse; line guard holds reference to mutable char* so nullptr reset prevents double free.",
+      "Pinned libstdc++13 basic_string::shrink_to_fit is noexcept and nonbinding; allocation failure retains capacity rather than changing execution success."
+    ],
+    "validation": [
+      "Long INSERT/small query alternation, malformed input, IDs, rollback, SIGKILL recovery and EOF under native and ASAN/UBSAN",
+      "Native legacy, stage4, stage5",
+      "Synthetic EINTR read branch with current main.cpp",
+      "Complete frozen Docker public20"
+    ],
+    "measurement": {
+      "containers": 36,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "N": 10000,
+      "D": 128,
+      "Q": 1000,
+      "K": 10,
+      "batch": 100,
+      "half_filtered": true,
+      "cpu": 15,
+      "primary": "For each seed and chronological same-label occurrence, aggregate 3 complete round E values via official median3 and round6. Mean of six paired triplet deltas is expected local median3 benefit. Pooled18 median is secondary only.",
+      "sensitivity": "256 reference scalings, same complete-run then median3 aggregation; positive mean paired-triplet delta in a majority of settings",
+      "confirmation": "Run 10000-query paired sequence only if primary mean delta>0 and majority sensitivity positive. Normalize query duration to1000 for diagnostic formula; all observations retained.",
+      "promotion": "Correctness/resource gates plus positive primary mean median3 delta and majority sensitivity in both shape and conditional confirmation. Review paired noise; no individual-metric veto or 5% threshold."
+    },
+    "limits": [
+      "Local reference is R54, not official fixed baseline",
+      "No official score scaling known",
+      "Local resource window ends before shutdown and phases share one container",
+      "No online evaluation authorized"
+    ]
+  },
+  "source_change": "Only main.cpp during experiment; now restored byte-for-byte to R54. tests/input_buffer_lifetime_tests.py retained.",
+  "validation": {
+    "native_commands": [
+      {
+        "name": "build",
+        "command": [
+          "make",
+          "-j1",
+          "CXX=g++-13"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.7661398900090717
+      },
+      {
+        "name": "run_tests",
+        "command": [
+          "python3",
+          "tests/run_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r58/run_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.515265002992237
+      },
+      {
+        "name": "stage4_tests",
+        "command": [
+          "python3",
+          "tests/stage4_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r58/stage4_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.11428406999038998
+      },
+      {
+        "name": "stage5_tests",
+        "command": [
+          "python3",
+          "tests/stage5_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r58/stage5_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.2648096779885236
+      },
+      {
+        "name": "input_buffer_lifetime_tests",
+        "command": [
+          "python3",
+          "tests/input_buffer_lifetime_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--work-dir",
+          ".validation/optimization-20261114-r58/input_buffer_lifetime_tests"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.11426493199542165
+      },
+      {
+        "name": "build-asan",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O1",
+          "-g0",
+          "-Isrc",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-fsanitize=address,undefined",
+          "-fno-omit-frame-pointer",
+          "src/db.cpp",
+          "src/json.cpp",
+          "src/main.cpp",
+          "src/sql.cpp",
+          "src/util.cpp",
+          "-o",
+          ".validation/optimization-20261114-r58/minivectordb-asan"
+        ],
+        "exit_code": 0,
+        "duration_s": 23.57267548701202
+      },
+      {
+        "name": "input_buffer_lifetime_tests-asan",
+        "command": [
+          "python3",
+          "tests/input_buffer_lifetime_tests.py",
+          "--binary",
+          ".validation/optimization-20261114-r58/minivectordb-asan",
+          "--work-dir",
+          ".validation/optimization-20261114-r58/input_buffer_lifetime_tests-asan"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.16454120000707917
+      },
+      {
+        "name": "build-eintr",
+        "command": [
+          "g++-13",
+          "-std=c++17",
+          "-O3",
+          "-Isrc",
+          "-ffp-contract=off",
+          "-fno-fast-math",
+          "-fexcess-precision=standard",
+          "-DMVDB_STAGE8_TEST_GETLINE",
+          "src/main.cpp",
+          "tests/stage8_eintr_shim.cpp",
+          "build/db.o",
+          "build/json.o",
+          "build/sql.o",
+          "build/util.o",
+          "-o",
+          ".validation/optimization-20261114-r58/minivectordb-eintr"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.6155675629997859
+      },
+      {
+        "name": "eintr",
+        "command": [
+          "python3",
+          "tests/stage8_io_tests.py",
+          "--binary",
+          "build/minivectordb",
+          "--eintr-binary",
+          ".validation/optimization-20261114-r58/minivectordb-eintr",
+          "--work-dir",
+          ".validation/optimization-20261114-r58/eintr",
+          "--filter",
+          "eintr_retry_branch"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06439340300858021
+      }
+    ],
+    "candidate_docker_commands": [
+      {
+        "name": "preflight-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r58-preflight",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 12.888705225996091
+      },
+      {
+        "name": "preflight-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r58-preflight",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/preflight-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.777875027997652
+      },
+      {
+        "name": "preflight-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r58-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0642612539959373
+      },
+      {
+        "name": "preflight-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r58-preflight-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r58-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06411789100093301
+      },
+      {
+        "name": "preflight-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r58-preflight-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/minivectordb-docker-preflight"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06414951500482857
+      },
+      {
+        "name": "preflight-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r58-preflight-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0645073269988643
+      },
+      {
+        "name": "preflight-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.0037643379910150543
+      },
+      {
+        "name": "preflight-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.007791416006512009
+      }
+    ],
+    "restored_docker_commands": [
+      {
+        "name": "closeout-docker-build",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "build",
+          "-t",
+          "minivectordb:optimization-20261114-r58-closeout",
+          "."
+        ],
+        "exit_code": 0,
+        "duration_s": 0.26465814499533735
+      },
+      {
+        "name": "closeout-public-docker",
+        "command": [
+          "python3",
+          "protocol_check/run.py",
+          "--image",
+          "minivectordb:optimization-20261114-r58-closeout",
+          "--output",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/closeout-public-docker"
+        ],
+        "exit_code": 0,
+        "duration_s": 6.528224359994056
+      },
+      {
+        "name": "closeout-image-id",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "image",
+          "inspect",
+          "--format",
+          "{{.Id}}",
+          "minivectordb:optimization-20261114-r58-closeout"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.03198363499541301
+      },
+      {
+        "name": "closeout-extract-create",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "create",
+          "--name",
+          "mvdb-optimization-r58-closeout-extract-20261114",
+          "--network",
+          "none",
+          "--read-only",
+          "minivectordb:optimization-20261114-r58-closeout"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06407137600763235
+      },
+      {
+        "name": "closeout-extract-copy",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "cp",
+          "mvdb-optimization-r58-closeout-extract-20261114:/app/minivectordb",
+          "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/minivectordb-docker-closeout"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.032004021006287076
+      },
+      {
+        "name": "closeout-extract-remove",
+        "command": [
+          "/home/wangzhengzhuo/.local/bin/docker",
+          "rm",
+          "mvdb-optimization-r58-closeout-extract-20261114"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.06408131201169454
+      },
+      {
+        "name": "closeout-frozen-check",
+        "command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "--",
+          "mysqltest",
+          "protocol_check",
+          "STDIO_PROTOCOL.md",
+          ".github"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003789443988353014
+      },
+      {
+        "name": "closeout-diff-check",
+        "command": [
+          "git",
+          "diff",
+          "--check"
+        ],
+        "exit_code": 0,
+        "duration_s": 0.003604443001677282
+      }
+    ],
+    "restored_native_commands": [
+      {
+        "command": "make -j1 CXX=g++-13",
+        "exit_code": 0,
+        "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/restore-build.log"
+      },
+      {
+        "command": "python3 tests/input_buffer_lifetime_tests.py --binary build/minivectordb --work-dir .validation/optimization-20261114-r58/restored-input-lifetime",
+        "exit_code": 0,
+        "log": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/restored-input-lifetime.log"
+      }
+    ],
+    "restore_note": "copy2 preserved old mtime, first make reported no work; source mtime was refreshed, rebuild succeeded and ELF exact identity verified.",
+    "tests": "legacy19, stage4 two, stage5 three, new lifecycle2 native and ASAN/UBSAN, EINTR retry; candidate Docker20 and restored Docker20 passed",
+    "no_leak_test_claim": true
+  },
+  "measurement": {
+    "runs": 36,
+    "queries_checked": 36000,
+    "all_outputs_bitwise_equal": true,
+    "independent_full_sort_queries": 12,
+    "all_returned_distances_validated": true,
+    "primary": {
+      "triplets": [
+        {
+          "seed": 314159,
+          "occurrence": 0,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.5028602700918018,
+                0.49891644608382535,
+                0.4957918394816538
+              ],
+              "median3_rounded6": "0.498916"
+            },
+            "B": {
+              "complete_round_E": [
+                0.49431616121337424,
+                0.48732456732839324,
+                0.5074529604966571
+              ],
+              "median3_rounded6": "0.494316"
+            }
+          },
+          "delta": -0.0046000000000000485
+        },
+        {
+          "seed": 314159,
+          "occurrence": 1,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.4989158337009368,
+                0.5068856333369663,
+                0.482228314944566
+              ],
+              "median3_rounded6": "0.498916"
+            },
+            "B": {
+              "complete_round_E": [
+                0.5051350710170333,
+                0.5056931008099794,
+                0.4995877455533025
+              ],
+              "median3_rounded6": "0.505135"
+            }
+          },
+          "delta": 0.0062189999999999745
+        },
+        {
+          "seed": 20260214,
+          "occurrence": 0,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.5020060343717577,
+                0.494605576472047,
+                0.49272001291747997
+              ],
+              "median3_rounded6": "0.494606"
+            },
+            "B": {
+              "complete_round_E": [
+                0.4918757963305265,
+                0.4970286743712115,
+                0.49348029745054744
+              ],
+              "median3_rounded6": "0.493480"
+            }
+          },
+          "delta": -0.0011260000000000159
+        },
+        {
+          "seed": 20260214,
+          "occurrence": 1,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.49063471218352817,
+                0.49727957871726786,
+                0.4954078675152007
+              ],
+              "median3_rounded6": "0.495408"
+            },
+            "B": {
+              "complete_round_E": [
+                0.488770066115062,
+                0.49823510784898084,
+                0.4994251474853246
+              ],
+              "median3_rounded6": "0.498235"
+            }
+          },
+          "delta": 0.0028269999999999684
+        },
+        {
+          "seed": 20261114,
+          "occurrence": 0,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.5013943052290326,
+                0.4979733417792899,
+                0.5003136042217021
+              ],
+              "median3_rounded6": "0.500314"
+            },
+            "B": {
+              "complete_round_E": [
+                0.4938947822547533,
+                0.5053390086300906,
+                0.4848300520710845
+              ],
+              "median3_rounded6": "0.493895"
+            }
+          },
+          "delta": -0.0064190000000000635
+        },
+        {
+          "seed": 20261114,
+          "occurrence": 1,
+          "scores": {
+            "A": {
+              "complete_round_E": [
+                0.4900975853759395,
+                0.5075852773060451,
+                0.5031415732428554
+              ],
+              "median3_rounded6": "0.503142"
+            },
+            "B": {
+              "complete_round_E": [
+                0.49922082014072194,
+                0.5073476067082843,
+                0.5029419022592853
+              ],
+              "median3_rounded6": "0.502942"
+            }
+          },
+          "delta": -0.00019999999999997797
+        }
+      ],
+      "mean_delta": -0.0005498333333333605,
+      "median_delta": -0.0006629999999999969,
+      "descriptive_se": 0.0019019764004260934,
+      "positive_count": 2,
+      "count": 6
+    },
+    "grid_positive": 96,
+    "grid_count": 256,
+    "label_medians": {
+      "A": {
+        "write": {
+          "T": 0.20245079000596888,
+          "B": 5980160.0,
+          "rbytes": 0.0,
+          "wbytes": 5980160.0,
+          "M": 8560640.0
+        },
+        "query": {
+          "T": 0.21500421699602157,
+          "B": 5984256.0,
+          "rbytes": 0.0,
+          "wbytes": 5984256.0,
+          "M": 8765440.0
+        }
+      },
+      "B": {
+        "write": {
+          "T": 0.20473251449584495,
+          "B": 5980160.0,
+          "rbytes": 0.0,
+          "wbytes": 5980160.0,
+          "M": 8699904.0
+        },
+        "query": {
+          "T": 0.212917020500754,
+          "B": 5984256.0,
+          "rbytes": 0.0,
+          "wbytes": 5984256.0,
+          "M": 8722432.0
+        }
+      }
+    },
+    "pooled18_secondary_delta": 0.0002833762547380658,
+    "mean_component_diagnostic": {
+      "write_T": -0.000593616286065371,
+      "write_B": 9.661835748790704e-06,
+      "write_M": -0.00018992120551306058,
+      "query_T": 0.0006278976559996596,
+      "query_B": 1.931247585940099e-05,
+      "query_M": 0.00030116891912150556
+    },
+    "raw_records": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58/score-workload/records.json",
+    "analysis": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/score-reassessment-20261114/r58-median3-selection.json"
+  },
+  "restored_proof": {
+    "src_sha256": {
+      "src/db.cpp": "6d6356903e090fed3018d1b75752c03819576dac66533545b12f0a82534d638b",
+      "src/db.h": "da24db69d6065928dba510e903194ce420c37efad15d5c212f5e36c5ea1189f1",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "220fbf2f5db7273d81394b80fe875f685491790cd4d88e751f478bc04fe4e97c",
+    "docker_elf_sha256": "20ed268f95d88f76edf2b790480a3316e32d46c07597b9b3551a86b7d9300874",
+    "docker_image": "sha256:5e1f6c157e674885ea5daab9b8962c7517302cfa5e92afe9d4f8a2a16245037d",
+    "matches_R54": true,
+    "public20_passed": true,
+    "new_lifetime_tests_on_restored_R54": "2 PASS"
+  },
+  "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-experiments/input-buffer-reclaim-r58",
+  "evidence_dir": "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r58",
+  "limits": [
+    "Official fixed baseline, frozen generator and scoreboard E scaling remain unavailable. These are local surrogate efficiencies, not leaderboard scores.",
+    "Write/query share a container; resource snapshots end before shutdown; no official cold-cache initialization or complete writeback window.",
+    "256 reference assumptions are sensitivity cases, not probabilities. Six-triplet SE is descriptive, not an independence-proven confidence interval.",
+    "No online submission. Public20 does not establish formal admission.",
+    "conversation.json unchanged; no student evidence invented."
+  ],
+  "next": "R59: isolate the JSON string-run AVX2 scanner from rejected mixed R52, retain R54 SQL and input-buffer policy. Review primary SIMD-JSON research, compare against SSE2 and scalar references with guard-page tails, then use the prospective complete-round median3 T/B/M selection rule."
+}

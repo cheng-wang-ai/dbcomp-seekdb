@@ -1,5 +1,9 @@
 # MiniVectorDB (OceanBase additional round)
 
+Current local performance entry point: `python3 tests/local_performance.py --image <image> --output <fresh-directory>`.
+See [local measurement rules and limitations](docs/LOCAL_PERFORMANCE.md).
+Historical timing scripts and results below remain diagnostic records of their named snapshots.
+
 > Current candidate: DSH23/24 implementation and DSH25 test-harness repair passed native, sanitizer and actual-production checks. Two independent recall seeds and all four predeclared A/B/A comparisons passed. Publication/formal results are tracked separately; no new formal score is claimed. Historical records below apply only to their named snapshots.
 
 A from-scratch, single-process vector database in C++17 for the

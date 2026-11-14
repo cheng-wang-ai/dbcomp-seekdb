@@ -1,0 +1,5944 @@
+{
+  "date": "2026-11-14",
+  "scope": "R73 runtime-gated256-bit VNNI exact-code screening product",
+  "decision": {
+    "round": 73,
+    "slug": "byte-dot-vnni-r73",
+    "status": "PROMOTED",
+    "baseline": "R63",
+    "mean_median3_delta": 0.0026688333333333425,
+    "confirmation_mean_median3_delta": 0.002169999999999996,
+    "triplet_positive": "4/6 shape,5/6 confirmation",
+    "grid_positive": "245/256 shape,196/256 confirmation",
+    "summary": "Both preregistered complete-round median3 aggregate and majority sensitivity gates pass despite additional query memory. All72 runs retained; no individual-metric veto or arbitrary speedup gate. Not an official-score claim.",
+    "archive_dir": "/home/wangzhengzhuo/Project/OceanBase/archive/optimization-baselines/validated-r73-byte-dot-vnni"
+  },
+  "plan": {
+    "round": 73,
+    "slug": "byte-dot-vnni-r73",
+    "baseline": "R63",
+    "baseline_image": "sha256:b29731e2f3dcd00b954c453f833e80ac73fd402891893d2ce3fb4bc544dc8f9e",
+    "fixed_before_timing": true,
+    "source_change": "db.cpp/db.h: runtime-gated256-bit VNNI integer dot screening with separately budgeted optional4B/row correction. Existing AVX2 byte lane survives unsupported CPU or correction preparation failure.",
+    "hypothesis": "R72 broad diagnostic benefit may overcome extra correction memory and build cost in complete T/B/M comparison.",
+    "provenance": "R72 exploratory432 timings; product measurements not yet run.",
+    "ownership_audit": [
+      "Correction vector owned by CompactCache, automatic moves/stash/clear; sizeof metadata already charged by existing base accounting.",
+      "Separate optional prep requires live byte-code validity, checked size/capacity and current shared budget; no eviction. Staged vector/noexcept swap before final charge.",
+      "Failure negative memo is per-cache; preserves existing byte-screen codes; mutation/recovery invalidate with same view.",
+      "Unsigned query128B + norm on stack; no float distance or cutoff change; retain CPU/FP and forced-feature fallback."
+    ],
+    "validation": [
+      "Actual integer helpers and scalar oracle; state/counter equivalence, guarded code/query/correction spans, fullsort and forced-off fallback",
+      "Actual Database lifecycle/budget/allocation failure/scalar extension/mutation/recovery checks native+ASAN",
+      "Core/heap suites; frozen Docker20; primary36containers and conditional36long"
+    ],
+    "measurement": {
+      "containers": 36,
+      "seeds": [
+        20260214,
+        20261114,
+        314159
+      ],
+      "orders": [
+        "ABBA",
+        "BAAB",
+        "ABBA"
+      ],
+      "N": 10000,
+      "D": 128,
+      "Q": 1000,
+      "K": 10,
+      "batch": 100,
+      "half_filtered": true,
+      "cpu": 15,
+      "primary": "For each seed and chronological same-label occurrence, aggregate 3 complete round E values via official median3 and round6. Mean of six paired triplet deltas is expected local median3 benefit. Pooled18 median is secondary only.",
+      "sensitivity": "256 reference scalings, same complete-run then median3 aggregation; positive mean paired-triplet delta in a majority of settings",
+      "confirmation": "Run 10000-query paired sequence only if primary mean delta>0 and majority sensitivity positive. Normalize query duration to1000 for diagnostic formula; all observations retained.",
+      "promotion": "Correctness/resource gates plus positive primary mean median3 delta and majority sensitivity in both shape and conditional confirmation. Review paired noise; no individual-metric veto or 5% threshold."
+    },
+    "limits": [
+      "Local reference is R63, not official fixed baseline",
+      "No official score scaling known",
+      "Local resource window ends before shutdown and phases share one container",
+      "No online evaluation authorized"
+    ],
+    "research": {
+      "sources": [
+        "https://github.com/facebookresearch/faiss/wiki/Vector-codecs",
+        "https://clang.llvm.org/doxygen/avx512vlvnniintrin_8h.html"
+      ],
+      "application": "Independent exact-code dot identity; no imported code/dependencies."
+    }
+  },
+  "source_change": "src/db.cpp and src/db.h only versus R63: exact integer dot leaf, unsigned query preparation and optional separately budgeted per-row correction. Existing byte-screen fallback retained.",
+  "identities": {
+    "src_sha256": {
+      "src/db.cpp": "7678db89b13ec57bb32194ad205542d22a2890f7ec7da75764fae502ac62cc75",
+      "src/db.h": "640fe14144a37f72b74d3135ae1f8adf3805528b023d9425e18dc640ad35db84",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "native_sha256": "7acd6dd4ee81c688b32292e0da2c81aab229670a9408310fbaf460ec2fd6a38f",
+    "docker_elf_sha256": "e0d9fd6b531c966a93740d82b608b5989a03056baf85696ade63f9b1f3a666c9",
+    "docker_image": "sha256:cc922926831a6fef32f47e1aaba7e8df86a4ab1183af7e2ab285e61c0c6ff4be",
+    "public20_passed": true,
+    "matches_R73": true
+  },
+  "tests": {
+    "tests/byte_dot_numeric.cpp": "e919cef0ef327411ca876a67e9c05dc80b68ba324ab7aa9045e83b162dc5a992",
+    "tests/byte_screen_lifecycle.cpp": "ce6a7d43b03681552d7c931f600a3b22873470eac4ad7828d3af6298ffafadf8"
+  },
+  "proof": {
+    "path": "agent/EXACT_BYTE_DOT_PROOF.md",
+    "sha256": "10c3a66571a1e0e4d0e3cd4fa24011592a6ddada67cd73c0bef513ae1134c298",
+    "derivation_timing": "R72 integer derivation and R73 ownership review written before execution; final product document removes diagnostic-only wording after validation."
+  },
+  "ownership_review": {
+    "path": ".validation/optimization-20261114-r73/OWNERSHIP_REVIEW.md",
+    "sha256": "6b1c6291e3214e48f4cd1c8ff00b834cec9c52c4986436a5148d24b4509ba028"
+  },
+  "assembly": {
+    "symbol": "000000000000f0e0 00000000000001ca t _ZN4mvdb12_GLOBAL__N_128compact_advance_byte_dot_128EPKamPKhPKiiPKjmmjNS0_17ExactPreparedKindERjSA_.isra.0",
+    "dot_instructions": [
+      "f15a:\tvpdpbusd (%rax),%ymm6,%ymm0",
+      "f163:\tvpdpbusd 0x20(%rax),%ymm5,%ymm1",
+      "f16a:\tvpdpbusd 0x40(%rax),%ymm4,%ymm0",
+      "f171:\tvpdpbusd 0x60(%rax),%ymm3,%ymm1",
+      "f21d:\tvpdpbusd (%rdx),%ymm6,%ymm0",
+      "f223:\tvpdpbusd 0x20(%rdx),%ymm5,%ymm1",
+      "f22d:\tvpdpbusd 0x40(%rdx),%ymm4,%ymm0",
+      "f234:\tvpdpbusd 0x60(%rdx),%ymm3,%ymm1"
+    ],
+    "vector_stack_operands": []
+  },
+  "commands": [
+    {
+      "name": "build",
+      "command": [
+        "make",
+        "-j1",
+        "CXX=g++-13"
+      ],
+      "exit_code": 0,
+      "duration_s": 8.88484345699544
+    },
+    {
+      "name": "byte_screen_numeric-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte_screen_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.993397541009472
+    },
+    {
+      "name": "byte_screen_numeric-native",
+      "command": [
+        ".validation/optimization-20261114-r73/byte_screen_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.1141350989928469
+    },
+    {
+      "name": "byte_dot_numeric-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_dot_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte_dot_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.241882296002586
+    },
+    {
+      "name": "byte_dot_numeric-native",
+      "command": [
+        ".validation/optimization-20261114-r73/byte_dot_numeric-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03221945000404958
+    },
+    {
+      "name": "byte_screen_numeric-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte_screen_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 24.722715468000388
+    },
+    {
+      "name": "byte_screen_numeric-asan",
+      "command": [
+        ".validation/optimization-20261114-r73/byte_screen_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.2649937550013419
+    },
+    {
+      "name": "byte_dot_numeric-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_dot_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte_dot_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 24.672954922003555
+    },
+    {
+      "name": "byte_dot_numeric-asan",
+      "command": [
+        ".validation/optimization-20261114-r73/byte_dot_numeric-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11421356399659999
+    },
+    {
+      "name": "lifecycle-build-native",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_lifecycle.cpp",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte-lifecycle-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 12.342775629993412
+    },
+    {
+      "name": "lifecycle-native",
+      "command": [
+        ".validation/optimization-20261114-r73/byte-lifecycle-native",
+        ".validation/optimization-20261114-r73/lifecycle-data-native"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.36477243099943735
+    },
+    {
+      "name": "lifecycle-build-forced-avx2",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE2_TEST_FORCE_AVX2_ONLY",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_lifecycle.cpp",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte-lifecycle-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.745885395997902
+    },
+    {
+      "name": "lifecycle-forced-avx2",
+      "command": [
+        ".validation/optimization-20261114-r73/byte-lifecycle-forced-avx2",
+        ".validation/optimization-20261114-r73/lifecycle-data-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.3651775489997817
+    },
+    {
+      "name": "lifecycle-build-asan",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-O1",
+        "-g0",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_screen_lifecycle.cpp",
+        "src/db.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte-lifecycle-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 25.079173314006766
+    },
+    {
+      "name": "lifecycle-asan",
+      "command": [
+        ".validation/optimization-20261114-r73/byte-lifecycle-asan",
+        ".validation/optimization-20261114-r73/lifecycle-data-asan"
+      ],
+      "exit_code": 0,
+      "duration_s": 1.166918977003661
+    },
+    {
+      "name": "dot-numeric-build-forced-avx2",
+      "command": [
+        "g++-13",
+        "-std=c++17",
+        "-O3",
+        "-Isrc",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fexcess-precision=standard",
+        "-DMVDB_STAGE2_TEST_FORCE_AVX2_ONLY",
+        "-DMVDB_STAGE1_TEST_COUNTERS",
+        "tests/byte_dot_numeric.cpp",
+        "src/json.cpp",
+        "src/sql.cpp",
+        "src/util.cpp",
+        "-o",
+        ".validation/optimization-20261114-r73/byte-dot-numeric-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 11.594520543003455
+    },
+    {
+      "name": "dot-numeric-forced-avx2",
+      "command": [
+        ".validation/optimization-20261114-r73/byte-dot-numeric-forced-avx2"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.015918491000775248
+    },
+    {
+      "name": "run_tests",
+      "command": [
+        "python3",
+        "tests/run_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r73/run_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.4651396620029118
+    },
+    {
+      "name": "stage4_tests",
+      "command": [
+        "python3",
+        "tests/stage4_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r73/stage4_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.11579877100302838
+    },
+    {
+      "name": "stage5_tests",
+      "command": [
+        "python3",
+        "tests/stage5_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r73/stage5_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.26463279500603676
+    },
+    {
+      "name": "heap_replacement_tests",
+      "command": [
+        "python3",
+        "tests/heap_replacement_tests.py",
+        "--binary",
+        "build/minivectordb",
+        "--work-dir",
+        ".validation/optimization-20261114-r73/heap_replacement_tests"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.5154874040017603
+    }
+  ],
+  "docker_commands": [
+    {
+      "name": "preflight-docker-build",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "build",
+        "-t",
+        "minivectordb:optimization-20261114-r73-preflight",
+        "."
+      ],
+      "exit_code": 0,
+      "duration_s": 17.366895038998337
+    },
+    {
+      "name": "preflight-public-docker",
+      "command": [
+        "python3",
+        "protocol_check/run.py",
+        "--image",
+        "minivectordb:optimization-20261114-r73-preflight",
+        "--output",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r73/preflight-public-docker"
+      ],
+      "exit_code": 0,
+      "duration_s": 6.528041926998412
+    },
+    {
+      "name": "preflight-image-id",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "minivectordb:optimization-20261114-r73-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03210665500955656
+    },
+    {
+      "name": "preflight-extract-create",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "create",
+        "--name",
+        "mvdb-optimization-r73-preflight-extract-20261114",
+        "--network",
+        "none",
+        "--read-only",
+        "minivectordb:optimization-20261114-r73-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06391977198654786
+    },
+    {
+      "name": "preflight-extract-copy",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "cp",
+        "mvdb-optimization-r73-preflight-extract-20261114:/app/minivectordb",
+        "/home/wangzhengzhuo/Project/OceanBase/best/submit-repo/.validation/optimization-20261114-r73/minivectordb-docker-preflight"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.03210270300041884
+    },
+    {
+      "name": "preflight-extract-remove",
+      "command": [
+        "/home/wangzhengzhuo/.local/bin/docker",
+        "rm",
+        "mvdb-optimization-r73-preflight-extract-20261114"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.06411562400171533
+    },
+    {
+      "name": "preflight-frozen-check",
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.003962294998927973
+    },
+    {
+      "name": "preflight-diff-check",
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "duration_s": 0.015905920998193324
+    }
+  ],
+  "public20": {
+    "scope": "public-protocol-check",
+    "passed": true,
+    "cases": [
+      {
+        "id": "sql_crud",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 264
+      },
+      {
+        "id": "sql_comparisons",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 259
+      },
+      {
+        "id": "sql_ordering",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 262
+      },
+      {
+        "id": "sql_empty",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 255
+      },
+      {
+        "id": "sql_primary_key",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 306
+      },
+      {
+        "id": "sql_unicode",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 253
+      },
+      {
+        "id": "sql_bigint",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 244
+      },
+      {
+        "id": "sql_unsupported",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 246
+      },
+      {
+        "id": "storage_restart",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 445
+      },
+      {
+        "id": "vector_euclidean",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 242
+      },
+      {
+        "id": "transaction_commit",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 252
+      },
+      {
+        "id": "transaction_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 250
+      },
+      {
+        "id": "storage_mutations",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 441
+      },
+      {
+        "id": "storage_multiple_tables",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 451
+      },
+      {
+        "id": "vector_ties_and_filter",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 249
+      },
+      {
+        "id": "vector_float32",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 259
+      },
+      {
+        "id": "vector_index_maintenance",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 443
+      },
+      {
+        "id": "transaction_failed_insert",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 454
+      },
+      {
+        "id": "transaction_autocommit_atomic",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 453
+      },
+      {
+        "id": "transaction_shutdown_rollback",
+        "status": "PASS",
+        "message": "",
+        "duration_ms": 438
+      }
+    ],
+    "note": "Local diagnostic only; no performance/Agent scores or platform callbacks."
+  },
+  "correctness": {
+    "original_byte_numeric_native_asan": {
+      "full_sort_comparisons": 1176,
+      "boundary_checks": 191616,
+      "certified_rejections": 95119,
+      "refined_rejections": 48
+    },
+    "actual_dot_numeric_native_asan": {
+      "integer_sum_comparisons": 16408,
+      "advance_state_checks": 340698,
+      "full_sort_comparisons": 784,
+      "guarded_code_query_correction_and_invalid_entry": true
+    },
+    "forced_avx2_numeric": {
+      "dot_available": false,
+      "fallback_full_sort_comparisons": 784
+    },
+    "actual_lifecycle_native_asan": {
+      "queries": 60,
+      "byte_queries": 15,
+      "dot_queries": 11,
+      "certified_rejections": 56197,
+      "checks": [
+        "capacity charge",
+        "scalar extension",
+        "resident stash/restore",
+        "mutation invalidation",
+        "transaction bypass",
+        "commit/rollback",
+        "unencodable query",
+        "budget failure keeps byte codes",
+        "injected allocation failure keeps byte codes",
+        "failure memo",
+        "reopen"
+      ]
+    },
+    "forced_avx2_lifecycle": {
+      "queries": 53,
+      "byte_queries": 11,
+      "dot_queries": 0,
+      "certified_rejections": 40093
+    },
+    "core_suites": [
+      "run_tests",
+      "stage4_tests",
+      "stage5_tests",
+      "heap_replacement_tests"
+    ],
+    "all_72_container_query_outputs_bit_equal": true,
+    "total_measured_queries": 396000,
+    "independent_full_sort_oracles": 24
+  },
+  "measurements": {
+    "shape": {
+      "command": [
+        "env",
+        "-i",
+        "PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin",
+        "LANG=C.UTF-8",
+        "LC_ALL=C.UTF-8",
+        "python3",
+        ".validation/optimization-20261114-r73/score_workload.py"
+      ],
+      "exit_code": 0,
+      "containers": 36,
+      "queries_per_container": 1000,
+      "raw_records": ".validation/optimization-20261114-r73/score-workload/records.json",
+      "raw_sha256": "09798a869ef2490b94733e576b5d8d0e5dba3c79504cbc2eefb567f1c957115b",
+      "summary": [
+        {
+          "seed": 20260214,
+          "medians": {
+            "A": {
+              "write_s": 0.21126803699007723,
+              "query_s": 0.18611064899596386
+            },
+            "B": {
+              "write_s": 0.21140474249841645,
+              "query_s": 0.17849671450676396
+            }
+          },
+          "relative_regression": {
+            "write_s": 0.0006470714183122173,
+            "query_s": -0.04091079435956946
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 20261114,
+          "medians": {
+            "A": {
+              "write_s": 0.19826575349725317,
+              "query_s": 0.18867483899521176
+            },
+            "B": {
+              "write_s": 0.19402925599570153,
+              "query_s": 0.18537744100467535
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.02136777243080623,
+            "query_s": -0.017476617486977597
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 314159,
+          "medians": {
+            "A": {
+              "write_s": 0.19754842249676585,
+              "query_s": 0.18829208099487005
+            },
+            "B": {
+              "write_s": 0.1952611654996872,
+              "query_s": 0.18223111199768027
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.01157820937353271,
+            "query_s": -0.032189186954468374
+          },
+          "all_output_bits_equal": true
+        }
+      ],
+      "median3_selection": {
+        "scope": "Expected local median3 efficiency diagnostic with surrogate baseline",
+        "source_analysis": ".validation/score-reassessment-20261114/analyze_r73.py",
+        "reference": {
+          "write": {
+            "T": 0.20222387599642389,
+            "B": 5980160.0,
+            "M": 8755200.0
+          },
+          "query": {
+            "T": 0.18750372050271835,
+            "B": 5984256.0,
+            "M": 9887744.0
+          }
+        },
+        "primary": {
+          "triplets": [
+            {
+              "seed": 314159,
+              "occurrence": 0,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.5003152412047394,
+                    0.5039295379840929,
+                    0.4859668422956793
+                  ],
+                  "median3_rounded6": "0.500315"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.4917839530381884,
+                    0.5065841935068346,
+                    0.5053498085351661
+                  ],
+                  "median3_rounded6": "0.505350"
+                }
+              },
+              "delta": 0.005035000000000012
+            },
+            {
+              "seed": 314159,
+              "occurrence": 1,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.49907291320204594,
+                    0.5008623776105009,
+                    0.5080290596254723
+                  ],
+                  "median3_rounded6": "0.500862"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5037453488907349,
+                    0.5059325657040049,
+                    0.5066216332281424
+                  ],
+                  "median3_rounded6": "0.505933"
+                }
+              },
+              "delta": 0.005070999999999937
+            },
+            {
+              "seed": 20260214,
+              "occurrence": 0,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.4997133308029869,
+                    0.4983392773119791,
+                    0.496095295572434
+                  ],
+                  "median3_rounded6": "0.498339"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5039627972158557,
+                    0.5031631852033001,
+                    0.4896035216085041
+                  ],
+                  "median3_rounded6": "0.503163"
+                }
+              },
+              "delta": 0.0048240000000000505
+            },
+            {
+              "seed": 20260214,
+              "occurrence": 1,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.5028670671703946,
+                    0.4994592043823009,
+                    0.49717225564880935
+                  ],
+                  "median3_rounded6": "0.499459"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.48669750152935026,
+                    0.4994483447589324,
+                    0.49933548842405884
+                  ],
+                  "median3_rounded6": "0.499335"
+                }
+              },
+              "delta": -0.000124000000000013
+            },
+            {
+              "seed": 20261114,
+              "occurrence": 0,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.5012502476674595,
+                    0.4986536929594873,
+                    0.5024546957686016
+                  ],
+                  "median3_rounded6": "0.501250"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.4961355662510327,
+                    0.502951503339473,
+                    0.4892219659191664
+                  ],
+                  "median3_rounded6": "0.496136"
+                }
+              },
+              "delta": -0.005113999999999952
+            },
+            {
+              "seed": 20261114,
+              "occurrence": 1,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.4991767408188714,
+                    0.502892328555223,
+                    0.4976232251192633
+                  ],
+                  "median3_rounded6": "0.499177"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5117165473906087,
+                    0.50549848812339,
+                    0.5028139088479912
+                  ],
+                  "median3_rounded6": "0.505498"
+                }
+              },
+              "delta": 0.006321000000000021
+            }
+          ],
+          "mean_delta": 0.0026688333333333425,
+          "median_delta": 0.004929500000000031,
+          "descriptive_se": 0.0018048511188214647,
+          "positive_count": 4,
+          "count": 6
+        },
+        "sensitivity": [
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008641666666666659
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0006783333333333317
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0009008333333333322
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008900000000000111
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007501666666666675
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0005295000000000161
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007779999999999917
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008560000000000049
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0009126666666666635
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0007326666666666592
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0009468333333333226
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008684999999999943
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0009978333333333321
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.000834666666666678
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.000939333333333329
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0008400000000000074
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0019446666666666501
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0019796666666666665
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0019098333333333328
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0018563333333333487
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.001951333333333342
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00185083333333332
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0019389999999999963
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0018973333333333342
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0019238333333333375
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.002011166666666666
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0018884999999999874
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0018349999999999755
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0018951666666666516
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0020010000000000028
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0018600000000000283
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0018139999999999639
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007588333333333382
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0005834999999999776
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0008121666666666324
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008246666666666588
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006573333333333431
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00043483333333334723
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.000693333333333305
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.000767500000000032
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008245000000000058
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0006381666666666619
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0008588333333333272
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0007983333333333084
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0009141666666666789
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0007418333333333305
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008743333333333473
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0007698333333333215
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00027799999999994496
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0001835000000000031
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0002941666666666694
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0003658333333333245
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00025733333333336866
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00017216666666665845
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.00028366666666664503
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0003126666666666833
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000289833333333341
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.00020299999999999022
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.000313833333333328
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0003753333333333571
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00033316666666666217
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0002380000000000345
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.00038199999999999346
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0004074999999999866
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0015741666666666636
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0015216666666666712
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0015743333333333442
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.001458166666666677
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0015015000000000074
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0014305000000000105
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0015151666666666601
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0015128333333333428
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0015984999999999934
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0015673333333333372
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0015655000000000159
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0014206666666666719
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.001589000000000007
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0016431666666666678
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.001507666666666685
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0013625000000000072
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00248166666666666
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0027003333333333324
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0024264999999999795
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0023733333333333198
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0025650000000000026
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0026688333333333425
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0024839999999999676
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.002414333333333333
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0024444999999999975
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0026628333333333365
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.002405499999999968
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0023524999999999983
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0024119999999999975
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0026043333333333383
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.002376666666666638
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0023236666666666683
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0014916666666666505
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0014183333333333363
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.001491500000000016
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0013930000000000147
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0014025000000000472
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0013378333333333714
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0014321666666666972
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0014296666666666995
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0015158333333333458
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0014678333333333164
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0015004999999999973
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0013555000000000095
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0015238333333333354
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0015433333333333226
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0014423333333333603
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.001297500000000007
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008481666666666684
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0007901666666666659
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0008083333333333368
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008366666666666337
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000815666666666696
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0007383333333333408
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.00082400000000001
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007793333333333541
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000837333333333338
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0008104999999999918
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0008406666666666932
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008473333333333111
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008836666666666529
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0008468333333332967
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008969999999999997
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0007769999999999722
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008381666666666676
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0006528333333333339
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0008739999999999951
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008643333333333281
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007263333333333288
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0005046666666666625
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007586666666666575
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008293333333333486
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008865000000000123
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0007073333333333284
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0009206666666666715
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008428333333333112
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0009656666666666702
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0008113333333333398
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0009113333333333196
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0008141666666666528
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0019196666666666713
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0019526666666666397
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0018841666666666683
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.001830833333333337
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0019283333333333468
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0018241666666666452
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0019183333333332997
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0018714999999999888
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0018979999999999924
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.001987666666666684
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0018624999999999707
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0018093333333332924
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0018696666666666768
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.001978166666666651
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0018341666666666923
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0018025000000000217
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007330000000000022
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0005585000000000173
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.000785666666666666
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007968333333333392
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006338333333333149
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00041000000000002146
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0006745000000000223
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007410000000000102
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007976666666666224
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0006130000000000116
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.000831666666666675
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0007726666666666807
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008829999999999857
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0007169999999999862
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008459999999999949
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0007439999999999854
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0002571666666666972
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.00016683333333331976
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.00027366666666669054
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0003478333333333435
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00024083333333335677
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.000156000000000008
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0002670000000000357
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0003006666666666713
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0002693333333333621
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.00018166666666665407
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.00029599999999996296
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0003546666666666698
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0003150000000000097
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0002163333333333554
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.00036399999999999394
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0003861666666666874
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0005235000000000009
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.00022883333333334477
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0005673333333333271
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0006890000000000044
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000385833333333326
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 8.516666666665469e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0004654999999999983
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0005603333333333386
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0005571666666666734
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0002801666666666647
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0006048333333333322
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0006798333333333609
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006361666666666599
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.00039066666666666877
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0006581666666666633
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0006678333333333305
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0018099999999999783
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0017339999999999762
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0018310000000000086
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.001890999999999976
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0017901666666666853
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.001621333333333345
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0018103333333333398
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0018861666666666703
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0018013333333333585
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.001770999999999967
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0018464999999999916
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.001884499999999974
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0018341666666666552
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0017684999999999877
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.001847500000000002
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.001882666666666662
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0004301666666666574
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0001334999999999901
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.00048083333333331923
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0006001666666666609
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0002928333333333348
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": -1.0000000000010001e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0003721666666666919
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.00048749999999999255
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00046866666666669127
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.00018533333333333366
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0005179999999999999
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.000605500000000018
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0005491666666666747
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.00029883333333335926
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0005888333333333532
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.00059750000000001
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": -2.2166666666674956e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": -9.766666666668107e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": -2.066666666666883e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 1.5666666666691587e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 9.499999999995623e-06
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": -8.133333333332216e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 3.3833333333325534e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 7.583333333333053e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": -4.8166666666626945e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": -0.00010650000000002786
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": -4.8666666666696834e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 3.900000000001125e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": -6.383333333333703e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": -0.00010550000000001762
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": -4.9000000000039755e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.00011250000000001537
+          }
+        ],
+        "grid_positive_count": 245,
+        "grid_count": 256,
+        "limits": [
+          "No score-based triplet regrouping, exclusions or mixed-round metrics.",
+          "The mean across six triplets is a local decision diagnostic, not the official aggregation across all trials.",
+          "Sensitivity grids are not probabilities; SE is descriptive, not an independence-proven confidence interval.",
+          "Reference baseline, generator, resource window and optional longer-query normalization differ from official measurement."
+        ]
+      },
+      "phase_medians": {
+        "A": {
+          "write": {
+            "T_seconds": 0.20222387599642389,
+            "M_bytes": 8755200.0
+          },
+          "query": {
+            "T_seconds": 0.18750372050271835,
+            "M_bytes": 9887744.0
+          }
+        },
+        "B": {
+          "write": {
+            "T_seconds": 0.19620345949806506,
+            "M_bytes": 8749056.0
+          },
+          "query": {
+            "T_seconds": 0.18289364799420582,
+            "M_bytes": 9969664.0
+          }
+        }
+      },
+      "analysis_commands": [
+        {
+          "command": [
+            "python3",
+            ".validation/score-reassessment-20261114/triplet_selection.py",
+            ".validation/score-reassessment-20261114/analyze_r73.py"
+          ],
+          "exit_code": 0
+        },
+        {
+          "command": [
+            "python3",
+            ".validation/score-reassessment-20261114/phase_attribution.py",
+            ".validation/score-reassessment-20261114/analyze_r73.py"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "aggregate_path": ".validation/score-reassessment-20261114/r73-aggregate-analysis.json"
+    },
+    "confirmation": {
+      "command": [
+        "env",
+        "-i",
+        "PATH=/home/wangzhengzhuo/.local/bin:/usr/bin:/bin",
+        "LANG=C.UTF-8",
+        "LC_ALL=C.UTF-8",
+        "python3",
+        ".validation/optimization-20261114-r73/score_confirm.py"
+      ],
+      "exit_code": 0,
+      "containers": 36,
+      "queries_per_container": 10000,
+      "raw_records": ".validation/optimization-20261114-r73/score-confirm/records.json",
+      "raw_sha256": "3674c72a8a02990258ac41a747a3826d868761faef204bb7a4e9c946eaee480b",
+      "summary": [
+        {
+          "seed": 20260214,
+          "medians": {
+            "A": {
+              "write_s": 0.20701079149876023,
+              "query_s": 1.8566920019948157
+            },
+            "B": {
+              "write_s": 0.20668491150718182,
+              "query_s": 1.7722146824962692
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.001574217407793288,
+            "query_s": -0.045498833090132695
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 20261114,
+          "medians": {
+            "A": {
+              "write_s": 0.1906784320017323,
+              "query_s": 1.8672396795082022
+            },
+            "B": {
+              "write_s": 0.1883160129946191,
+              "query_s": 1.8547136609922745
+            }
+          },
+          "relative_regression": {
+            "write_s": -0.01238954496485345,
+            "query_s": -0.00670830780504128
+          },
+          "all_output_bits_equal": true
+        },
+        {
+          "seed": 314159,
+          "medians": {
+            "A": {
+              "write_s": 0.1907622819999233,
+              "query_s": 1.9750317740035825
+            },
+            "B": {
+              "write_s": 0.1920840894963476,
+              "query_s": 1.8387335509978584
+            }
+          },
+          "relative_regression": {
+            "write_s": 0.006929082010168175,
+            "query_s": -0.06901064823348857
+          },
+          "all_output_bits_equal": true
+        }
+      ],
+      "median3_selection": {
+        "scope": "Expected local median3 efficiency diagnostic with surrogate baseline",
+        "source_analysis": ".validation/score-reassessment-20261114/analyze_r73_confirm.py",
+        "reference": {
+          "write": {
+            "T": 0.19208285999775399,
+            "B": 5980160.0,
+            "M": 8747008.0
+          },
+          "query": {
+            "T": 0.1867850205002469,
+            "B": 5984256.0,
+            "M": 9904128.0
+          }
+        },
+        "primary": {
+          "triplets": [
+            {
+              "seed": 314159,
+              "occurrence": 0,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.5017850536091658,
+                    0.4978347171706024,
+                    0.49085003870347516
+                  ],
+                  "median3_rounded6": "0.497835"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.49588840694049124,
+                    0.5009562066815278,
+                    0.5019963507600272
+                  ],
+                  "median3_rounded6": "0.500956"
+                }
+              },
+              "delta": 0.0031209999999999294
+            },
+            {
+              "seed": 314159,
+              "occurrence": 1,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.4944132065093963,
+                    0.4932718332741608,
+                    0.4942289928458214
+                  ],
+                  "median3_rounded6": "0.494229"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5005892193588491,
+                    0.4988962437390844,
+                    0.5020471982560641
+                  ],
+                  "median3_rounded6": "0.500589"
+                }
+              },
+              "delta": 0.006359999999999977
+            },
+            {
+              "seed": 20260214,
+              "occurrence": 0,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.4975905629701374,
+                    0.4969693024813217,
+                    0.4933853534921575
+                  ],
+                  "median3_rounded6": "0.496969"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5015562533700186,
+                    0.503037271637031,
+                    0.5002975732749148
+                  ],
+                  "median3_rounded6": "0.501556"
+                }
+              },
+              "delta": 0.004587000000000008
+            },
+            {
+              "seed": 20260214,
+              "occurrence": 1,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.5005585980111834,
+                    0.49693852634614416,
+                    0.49410472236842057
+                  ],
+                  "median3_rounded6": "0.496939"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.4943824746275593,
+                    0.49775876600419955,
+                    0.49521965265260653
+                  ],
+                  "median3_rounded6": "0.495220"
+                }
+              },
+              "delta": -0.001719000000000026
+            },
+            {
+              "seed": 20261114,
+              "occurrence": 0,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.49975959003422427,
+                    0.4985823957882203,
+                    0.5013164076541513
+                  ],
+                  "median3_rounded6": "0.499760"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5025641195239526,
+                    0.5002103280861563,
+                    0.49882112673133666
+                  ],
+                  "median3_rounded6": "0.500210"
+                }
+              },
+              "delta": 0.00045000000000006146
+            },
+            {
+              "seed": 20261114,
+              "occurrence": 1,
+              "scores": {
+                "A": {
+                  "complete_round_E": [
+                    0.500922508980644,
+                    0.5007480133243201,
+                    0.5002672905482483
+                  ],
+                  "median3_rounded6": "0.500748"
+                },
+                "B": {
+                  "complete_round_E": [
+                    0.5009688283813586,
+                    0.4956078185122041,
+                    0.5028030696152123
+                  ],
+                  "median3_rounded6": "0.500969"
+                }
+              },
+              "delta": 0.00022100000000002673
+            }
+          ],
+          "mean_delta": 0.002169999999999996,
+          "median_delta": 0.0017854999999999954,
+          "descriptive_se": 0.0012407485912410512,
+          "positive_count": 5,
+          "count": 6
+        },
+        "sensitivity": [
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006496666666666595
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0003596666666666655
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007166666666666618
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008234999999999862
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0004941666666666613
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00021633333333332763
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0005923333333333336
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007100000000000162
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007061666666666605
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0004163333333333426
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0007633333333333195
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008848333333333255
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007870000000000007
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0005161666666666879
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008471666666666674
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0010276666666666674
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.002642499999999992
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.002485000000000006
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0027213333333333443
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0028351666666666755
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0025178333333333303
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0023494999999999857
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0025755000000000083
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0026948333333333316
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.002713833333333341
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.002540500000000001
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0027781666666666927
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0028923333333333487
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0028153333333333272
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0026291666666666733
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0028763333333333605
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.002990333333333354
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000609666666666675
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0003163333333333444
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0006830000000000077
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007910000000000231
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00045083333333332626
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00017600000000000948
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0005521666666666684
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0006761666666666629
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006720000000000059
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.00037316666666664666
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.000729499999999994
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008459999999999949
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007528333333333322
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0004728333333333297
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008191666666666672
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0009940000000000133
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0003464999999999903
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": -0.0005501666666666664
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": -0.0002669999999999802
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": -6.949999999998162e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00048116666666664365
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": -0.0006889999999999952
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": -0.00041466666666663726
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": -0.0002603333333333439
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00028800000000001047
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": -0.0005069999999999982
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": -0.000197833333333323
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": -4.999999999958741e-07
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00017883333333333176
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": -0.0004305000000000003
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": -5.6499999999977866e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              0.1,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.00012316666666665568
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000837333333333338
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0006640000000000165
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0008565000000000008
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0009033333333333393
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007610000000000117
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0004713333333333236
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007819999999999957
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007735000000000103
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000869666666666676
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0007220000000000004
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0008848333333333347
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0009900000000000002
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0009165000000000145
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0008319999999999809
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0009629999999999916
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0011588333333333218
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.002459999999999981
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.002289500000000009
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0025724999999999962
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0028014999999999755
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0023408333333333475
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.002169999999999996
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.002401166666666658
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.002588000000000016
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0025408333333333255
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.002346333333333358
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0026558333333333386
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0028946666666666565
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0026866666666666614
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.002448999999999979
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.002804500000000006
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.003056000000000003
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008121666666666508
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0006125000000000158
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0008331666666666626
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008814999999999795
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007353333333333286
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00040933333333335414
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007568333333333362
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007473333333333221
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008439999999999929
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0006861666666666914
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0008626666666666597
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0009636666666666774
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008944999999999833
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0007988333333333412
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0009446666666666678
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0011328333333333422
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0002735000000000006
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": -0.0005754999999999696
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": -0.00019733333333334566
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": -0.00010999999999999899
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0004653333333333176
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": -0.0007433333333333366
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": -0.0003881666666666524
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": -0.00024566666666666254
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0002055000000000251
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": -0.0004999999999999819
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": -0.00012649999999997386
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": -2.450000000000137e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": -8.866666666664431e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": -0.00038450000000000983
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": -2.3999999999986994e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              1,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.00013266666666663282
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00064166666666667
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.00033266666666665706
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007105000000000028
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008196666666666815
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00047583333333335126
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00018916666666667545
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.000583833333333339
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.000703500000000005
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006998333333333532
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0003893333333333156
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0007568333333333177
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008778333333333185
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007804999999999988
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0005021666666666739
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008434999999999785
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0010245000000000022
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0026195000000000155
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0024568333333333157
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0026998333333332902
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.002813999999999983
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.002489833333333339
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0023216666666666663
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0025514999999999657
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0026734999999999953
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.002690833333333346
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0025126666666666817
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0027571666666666625
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.002870833333333304
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00279416666666669
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0026051666666666398
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0028551666666666864
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0029731666666666565
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000601500000000014
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0002894999999999981
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0006766666666666957
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.000785833333333319
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.000435666666666686
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.0001463333333333224
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0005439999999999889
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0006700000000000225
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006656666666666755
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.00034633333333335586
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0007226666666666678
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008400000000000074
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007484999999999853
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.000461833333333328
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008151666666666632
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0009910000000000012
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00036433333333331835
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": -0.000575666666666678
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": -0.00027800000000001895
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": -7.533333333333465e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.000505833333333335
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": -0.0007050000000000297
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": -0.00043950000000000006
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": -0.00027083333333333126
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0002986666666666693
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": -0.0005324999999999913
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": -0.00021049999999998384
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": -3.833333333351045e-06
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00019299999999999873
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": -0.00045600000000003044
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": -6.866666666671684e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              10,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.00011766666666666407
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006531666666666583
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0003493333333333311
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.000756666666666674
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008600000000000089
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0004968333333333352
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00017583333333332876
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0005939999999999834
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007399999999999907
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0007189999999999974
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0004091666666666549
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0008045000000000043
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0009138333333333359
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008279999999999862
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0005236666666666537
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.0008841666666666673
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              0.1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0010141666666666864
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.002596666666666636
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.0024240000000000372
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.00269466666666666
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0028406666666666394
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0024728333333333317
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00230033333333333
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0025358333333333483
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.002692833333333311
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0026636666666666753
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.0024756666666666907
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.002763499999999993
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.002908333333333272
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.00279416666666669
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0025618333333333188
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.002863333333333329
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              1,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0030261666666666263
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006226666666666788
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": 0.00030166666666666303
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": 0.0007298333333333185
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": 0.0008356666666666605
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0004581666666666484
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              1
+            ],
+            "mean_triplet_delta": 0.00011150000000002362
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              10
+            ],
+            "mean_triplet_delta": 0.0005611666666666312
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              1,
+              100
+            ],
+            "mean_triplet_delta": 0.0007133333333333436
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0006884999999999993
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              1
+            ],
+            "mean_triplet_delta": 0.00037816666666666093
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              10
+            ],
+            "mean_triplet_delta": 0.0007796666666666785
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              10,
+              100
+            ],
+            "mean_triplet_delta": 0.0008848333333333347
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": 0.0008025000000000023
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              1
+            ],
+            "mean_triplet_delta": 0.0004931666666666557
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              10
+            ],
+            "mean_triplet_delta": 0.000859666666666666
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              10,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 0.0009811666666666625
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00038600000000005297
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              1
+            ],
+            "mean_triplet_delta": -0.0006464999999999758
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              10
+            ],
+            "mean_triplet_delta": -0.0003008333333333428
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              0.1,
+              100
+            ],
+            "mean_triplet_delta": -0.00010450000000000736
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0005564999999999598
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              1
+            ],
+            "mean_triplet_delta": -0.0008165000000000163
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              10
+            ],
+            "mean_triplet_delta": -0.0004710000000000177
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              1,
+              100
+            ],
+            "mean_triplet_delta": -0.0002968333333333388
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              0.1
+            ],
+            "mean_triplet_delta": -0.0003198333333333525
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              1
+            ],
+            "mean_triplet_delta": -0.0005875000000000186
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              10
+            ],
+            "mean_triplet_delta": -0.00023449999999998936
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              10,
+              100
+            ],
+            "mean_triplet_delta": -2.8166666666680957e-05
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              0.1
+            ],
+            "mean_triplet_delta": -0.00020866666666669031
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              1
+            ],
+            "mean_triplet_delta": -0.00048566666666664354
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              10
+            ],
+            "mean_triplet_delta": -0.00011800000000000699
+          },
+          {
+            "scales_write_T_query_T_write_M_query_M": [
+              100,
+              100,
+              100,
+              100
+            ],
+            "mean_triplet_delta": 8.100000000001624e-05
+          }
+        ],
+        "grid_positive_count": 196,
+        "grid_count": 256,
+        "limits": [
+          "No score-based triplet regrouping, exclusions or mixed-round metrics.",
+          "The mean across six triplets is a local decision diagnostic, not the official aggregation across all trials.",
+          "Sensitivity grids are not probabilities; SE is descriptive, not an independence-proven confidence interval.",
+          "Reference baseline, generator, resource window and optional longer-query normalization differ from official measurement."
+        ]
+      },
+      "phase_medians": {
+        "A": {
+          "write": {
+            "T_seconds": 0.19208285999775399,
+            "M_bytes": 8747008.0
+          },
+          "query": {
+            "T_seconds": 1.867850205002469,
+            "M_bytes": 9904128.0
+          }
+        },
+        "B": {
+          "write": {
+            "T_seconds": 0.1920840894963476,
+            "M_bytes": 9007104.0
+          },
+          "query": {
+            "T_seconds": 1.8370300875030807,
+            "M_bytes": 10237952.0
+          }
+        }
+      },
+      "analysis_commands": [
+        {
+          "command": [
+            "python3",
+            ".validation/score-reassessment-20261114/triplet_selection.py",
+            ".validation/score-reassessment-20261114/analyze_r73_confirm.py"
+          ],
+          "exit_code": 0
+        },
+        {
+          "command": [
+            "python3",
+            ".validation/score-reassessment-20261114/phase_attribution.py",
+            ".validation/score-reassessment-20261114/analyze_r73_confirm.py"
+          ],
+          "exit_code": 0
+        }
+      ],
+      "aggregate_path": ".validation/score-reassessment-20261114/r73-confirm-aggregate-analysis.json"
+    }
+  },
+  "noise_review": "Initial4/6 and confirmation5/6 chronological triplets positive. Mean primary delta exceeds zero in both fixed experiments; descriptive SE approximately0.001805 and0.001241. Neither experiment proves a universal gain or statistical confidence; no data regrouping/exclusion/retry used.",
+  "final_checks": [
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "f4d4e26653af823a7601668802f80e374ad6643c",
+        "--",
+        "mysqltest",
+        "protocol_check",
+        "STDIO_PROTOCOL.md",
+        ".github"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--exit-code",
+        "--",
+        "agent/conversation.json"
+      ],
+      "exit_code": 0,
+      "output": ""
+    }
+  ],
+  "limits": [
+    "Official fixed baseline, frozen generator and scoreboard E scale unavailable. These are local substitute efficiency values, not leaderboard scores.",
+    "Write/query phases share containers and counters are sampled before shutdown; official cold-cache and completed-writeback windows not reproduced.",
+    "Long sequence query time divided by10 only for local formula diagnostic; actual raw10000-query durations retained.",
+    "New feature fallback tested with forced-AVX2 build on this CPU; not a physical-machine test on every unsupported ISA combination.",
+    "Standalone R72 kernel gains do not equal full product gains. Additional4B/row correction and metadata are explicitly charged.",
+    "Public20 is not formal admission. No online evaluation/submission; agent/conversation.json unchanged."
+  ]
+}
