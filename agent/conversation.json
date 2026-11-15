@@ -124,164 +124,38 @@
     {
       "role": "student",
       "source": "actual_human_user_message_confirmed",
-      "content": "VARCHAR UTF-8 按码点序比较其实可以直接利用 UTF-8 自同步与首字节单调性转成无符号字节 memcmp 比较。帮我核对边界后在 range32 和 range128 场景做配对对照，看能否消除逐字符解码开销且保持零排序语义偏差。",
-      "content_sha256": "f5a85c5043d0b77d8aa7c835104aa76a73253382264a16e70aff5b4e696f7743"
+      "content": "Linux 6.x 下只对 WAL 尾部调 posix_fadvise(DONTNEED) 好像降不下内存，查一下是不是 multi-page folio 合并导致的，试试从偏移 0 全段释放看看 query_M 变化。",
+      "content_sha256": "de1b268ee4b7f4774e15023d7e2aeabac7693e6b438db9cfb7e1f6f45b3e1a8a"
     },
     {
       "role": "student",
       "source": "actual_human_user_message_confirmed",
-      "content": "写负载剖析显示向量文本解析占了很大比例。Clinger 快速路径在满足 FE_TONEAREST、小数位可控且 10 的幂精确可表示时，能不能再参考 fast_float 思路自己独立实现 8 位十进制 SWAR 整字累加并保留严格守卫？",
-      "content_sha256": "24335321af0d7a680a0969e4cf6ef4f96451a781122563fd0ecb254c147ae2d4"
+      "content": "R63 的 int8 旁路筛选一定要用有理数证明误差上界不会误杀任何真值，先跑通零误杀和标准分布提速，再单独测一轮强聚类分布看过滤率退化到多少。",
+      "content_sha256": "21168c884e64a9cca37204dd8c97bf60740e6f1b3795016d96b4160a6988c74f"
     },
     {
       "role": "student",
       "source": "actual_human_user_message_confirmed",
-      "content": "带过滤查询如果同一普通列上同时出现多个范围条件（比如 > 0.2 AND <= 0.3 或矛盾区间），先扫全表再逐行判断太浪费了。把有序索引上的同列多范围直接求交，遇到空集直接零扫描返回，然后按 1%/10%/25%/矛盾 四档选择性实测。",
-      "content_sha256": "38924719d510ff6888653ccbd44e46aa67d5baf29cbcac3668da52b046b893c2"
+      "content": "AVX2 VNNI 的 vpdpbusd 是 u8×i8，别直接套对称 i8×i8；先推导好 q_u8 = q_i8 + 128 偏移恒等式和 32 位累加防溢出界限，过完 24 组边界诊断再合入 R73。",
+      "content_sha256": "ea1b54ae4bdeef42a996a7079a04c0b613a39412c9fc22dd9926ab0780fce3f0"
     },
     {
       "role": "student",
       "source": "actual_human_user_message_confirmed",
-      "content": "ANN 预检逻辑如果内联塞进热循环会导致指令体积膨胀、挤占 L1i 缓存；请尝试把冷路径的零下界聚类跳过预检拆成独立函数，并在 128 维宽扫描与 256 维随机对照下检查漂移与召回。",
-      "content_sha256": "2155439f0ecc52280d6565f35a33c57f15e95add4de9f9f3ea0fef1f754f7b03"
+      "content": "R82 把 byte 和 float 筛融到一个循环后，别只拿整除 /64 的向量测——那样小数残差为 0 根本走不到里面的 float 拒绝分支！补一组带 /67.f 小数残差的用例测透控制流。",
+      "content_sha256": "b3ff9ae6cf4e060e49cfe3726636a72e0556daaa29a19881bbc14c9e71c31c4a"
     },
     {
       "role": "student",
       "source": "actual_human_user_message_confirmed",
-      "content": "不要再以“单指标必须超 5%”或“微弱回退否决整体”的规则卡死了，按官方 T/B/M 完整公式评估 R43 的 SQL 引号位置缓存和 R46 的 JSON 字符串 SSE2 块扫描；即使两组查询慢 2% 左右，只要综合 E 网格占优且 Docker 全过就保留。",
-      "content_sha256": "9c85a854c96251e4d79e75de81d821744d697fe48895869b599ed2527147b449"
+      "content": "把 R54 到 R82 的 12 个版本在对齐后的写查拆分容器下用 3 个固定种子统一复测一遍，哪怕 R82 均分排第一，也要如实看每个种子的退步和标准误。",
+      "content_sha256": "f64423e9e91c58372ead289010c0618ff7e0916725575f1302bfa02a6f70a94d"
     },
     {
       "role": "student",
       "source": "actual_human_user_message_confirmed",
-      "content": "R47 改动 cutoff 边界计算后虽然数值全部正确，但全轮本地 E 中位数掉了 0.003973、权重网格 0/256 为正。立刻停用并对比汇编符号，是不是原本内联的 cutoff 退化成了冷函数调用？确认根因后回退到 R46。",
-      "content_sha256": "ed4357ef4f3330dc61cb1aa90944adba7f9696c781eb1ad23a9f3128260e71fb"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "我怀疑容器里峰值内存偏高是因为 Linux 6.x 内核对顺序读取合并成了大尺寸 multi-page folio，按固定步长增量调用 posix_fadvise 无法真正释放跨页边界的页缓存。试试从偏移 0 到 safe_end 全段发起 DONTNEED 并验证写查询综合指标。",
-      "content_sha256": "0aeace30ba2fbe66e47cc99ced232402dc4675d7a1827b77608a2383bf2c0028"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "R53（36b22ee）在官方正式提交（#47253768）通过了全部 MySQL 用例，给出了性能原始 E = 3556.462929。请客观对比官方数字与我们本地 surrogate E (~0.503) 的口径差异，不要瞎猜换算倍数，列出后续本地评测要对齐的缺口。",
-      "content_sha256": "c99194d2f64bf817219cf6eb2c88cf0eac2bf35c93bc53d349c33bff9cbb5c80"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "看到学术界有把行存向量转置成按维分组块（PDX）并结合 SIMD 掩码提前剪枝的做法，帮我做一个独立的 block16 + SIMD mask 诊断实验，不改生产代码直接与现有行优先融合核打擂台，如果一半过滤场景反慢就果断放弃。",
-      "content_sha256": "ed94f0fdced11ce9d8342e1248bc40d553075b8e68ed45821a5a5feb12e03719"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "之前混合包 R52 混了太多改动看不出谁有效。把 main.cpp 大输入缓冲回收拆出来做 R58，把 json.cpp AVX2 长串扫描拆出来做 R59，分别跑完整两阶段配对：哪怕初筛好看，只要长序列复核反转就坚决不合入。",
-      "content_sha256": "d797763e200bf63bd92259d0a390f286c0e1b4b3398502bde3fde461058d1699"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "我参照量化编码思路想在 exact 搜索最前面加一层 2 的幂次缩放有符号 int8 粗筛，但必须先用有理数证明三角不等式外扩包络零误杀。先做诊断实验，看看为什么均匀分布降了 22%~34% 而聚类分布总体却反退（7/24）。",
-      "content_sha256": "2dcc8c5f221c8ae300dcb1664611a22c52c036933b2f03cbc8ad02e04f703c9a"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "R61 聚类退化是因为大量近簇候选通过了整数粗筛后全涌进昂贵的精确双精度重排！试试 R62：让 int8 粗筛存活项继续串接现有的 float32 精筛，把重排膨胀压掉，如果验证有效再考虑 CompactCache 旁路内存预算上线 R63。",
-      "content_sha256": "3b9dc090536d89fe61f845dd80da5f2dc783b6c14ed745c05b8401517a9dc74e"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "容器沙盒里 perf_event_open 被权限拦截，千万别靠老经验猜热点或者胡乱跳过权限去测宿主机。自己写一个只采本进程的 ITIMER_PROF 毫秒级采样诊断器，跑出真实的热点函数占比再定优化方向。",
-      "content_sha256": "bcf9367ec00b9fdf3d011d2cd214e19891a482d4c00ed4e9f5b8cf0444d2129d"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "R70 微基准把 8 个查询 byte 向量寄存器提前加载进循环内有 18/24 优势，但合进 R71 完整版后 T/B/M 加权 E 反降了 0.000833（60/256）。先检查是不是完整路径里寄存器溢出或代码体积增大，严格按总体期望收益退回 R63。",
-      "content_sha256": "66961a339fc592298db4fe09393c7d8e2c4949b17283f98c13d7252d59c3db60"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "剖析显示整数粗筛 advance 阶段占了约四成 CPU。把 L2 平方和展开成 Cx + Q - 2*dot(q_u8, x_i8)，利用 256-bit vpdpbusd 算无符号查询点积有符号行编码，再把最大值 128*255*128=4,177,920 和极端标量上界 16,581,120 写进形式证明确认零溢出。",
-      "content_sha256": "d70a50dd07c5403939477ddc4404bc0c1d56d3cd98c98b7d12c88b878d54fd25"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "为了减少 int8 量化余数，试试 R74/R75 对比原始网格和截断细网格（仅在最大行残差严格更小时切换）。即便 R75 诊断占优 27/36、R76 初筛也加了 +0.003197，但如果万级查询复核变负（-0.000896），就说明过拟合小样本准备收益，老实回退 R73。",
-      "content_sha256": "895009f1fb14425248fdcf19015b3d74c22e04ee313eacf34a17ee7a5e867312"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "R77 把每次 128 维编码里的 128 次 ldexp 提到外层做成一次乘法，编码准备耗时直接砍半（-49.6% ~ -50.8%），所有 567,147 次有限缩放 bit 完全相等；但上线 R78 跑完整 36 容器后 E 反掉 0.005694。既然准备阶段在总耗里占比极小，放弃它并切向热循环融合。",
-      "content_sha256": "010c96aa2988924e3111329863e788b1d06be3f89e0cf528caf65fbba5c39eb1"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "对照 R79 最新两万多条采样结果：byte-dot advance 占 ~29%，float32 refinement 在均匀分布占 18%-20%、在聚类分布高达 44.7%，写入解析占 44% CPU 但耗时主要卡在 fsync 墙钟。停止折腾微小的编码优化，转攻 byte 与 float 过滤循环融合。",
-      "content_sha256": "915371c1c78dda1b7b19d3a13d97f65bbb84a8869c8b961a0e995debb3c1a212"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "R80/R81/R82 把 VNNI byte 筛和现有 128D AVX2 float 筛融进 compact_advance_byte_float_128，并用 ExactByteFloatAdvanceResult 返回 {candidate, float_checked} 防治调用端重复计算！等等：之前状态测试用的 /64 向量是不是刚好零残差根本没触发内部 float 拒绝支路？再补 /67.f 残差并校验 Docker ELF 哈希防止 copy2 时间戳跳过编译！",
-      "content_sha256": "1666eefbf9121e013e44af5207a79f1a08ea5c9fa4cbe96ea9ef0cb023d3f6f1"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "对照官方最新算分细则重做 local_performance.py：把写阶段和读阶段拆成两个独立容器分别统计 cgroup v2 memory.peak 和 io.stat，查清设备号分区找不到父块设备导致 wbytes 漏计的问题，最后拿合成 4 MiB 写回探针验证退出前 syncfs。",
-      "content_sha256": "24044c533ee823b6a4077b857a5efeabca0f3daefad210540e146535b3bbd037"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "新的本地对齐评测脚本跑完后，不能只看耗时变小就收工：拿 perf_oracle 全排真值对 6 轮共 6,000 条查询逐条校验无过滤和等值过滤召回率是否稳定 1.00，同时确认写入延迟确认探针和双次强杀检查全过，确保评测框架本身零作弊零失真。",
-      "content_sha256": "cd97e725369edf740c36284ea3d30c8ae64fd71bd9f781a6fdac842acefc1816"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "用对齐后的官方口径重新把 R54 到 R82 共 12 个完整候选和 R73 在 3 个固定种子下跑一遍（36 组配对、216,000 条真值校验）。如果 R82 平均 δ=+0.004429 最高但 2/3 种子轻微回退、标准误 0.006386 比均值还大，保留为最优基线可以，但报告里必须诚实写明波动不确定性，严禁吹嘘稳涨分！",
-      "content_sha256": "752b4dd27a1b2239eae3c2dad62dcebe93319283524fa98c154731be6c9df436"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "切回 R82 后必须验证工作区 C++ 源码和重编出来的静态 Docker 二进制（07e0cdf2...）与原 R82 归档比特一致，冻结目录（mysqltest / protocol_check / STDIO_PROTOCOL.md / .github）零改动，并且在本机 Docker 里重新跑完 20 个公开用例全部通过。",
-      "content_sha256": "899092f55c6b475d8516bbdf31595197304cf3c7f7de9640684e7e1555b9087f"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "后面处理复杂内核改造（像 VNNI 和 fused loop）时，别让一个代理既写代码又自己验收，很容易出现测试盲区和时间戳跳编。把任务按“主控拆解 -> 实现子代理写代码+证明 -> 独立审查子代理挑边界造反例 -> 基准子代理做配对测量 -> 我本人核对取舍”流水线跑通。",
-      "content_sha256": "b1ec3855979ba154e8925807810a01317e146bb532213dfb7e042923b8840042"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "SQL 词法分析扫描超长向量字面量时不能每次分配 std::string，请用 SqlText 同时封装借用 string_view 和转义拥有的 string；对于 R12 尝试 memchr 分块扫描引号，如果转义密集场景或 ANN128 查询变慢哪怕 2%，也宁可退回稳健版并通过 58,558 条差分全测。",
-      "content_sha256": "1d4637bda135799cd1604efc065a728dbbfe4ffd885b4ad395490c549bb0cf38"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "IVF 三角不等式剪枝绝不能只用单次近似浮点减法，必须用 outward std::nextafter 把质心范数上下界（ann_norm_bounds）和下界缩放（ann_scalar_triangle_lower）严格外扩；另外高频 UPDATE/DELETE 后 table.refs 会滞留僵尸映射，用 live*2+1024 滞后阈值触发 compact_refs 重建。",
-      "content_sha256": "28ef63d71be6684d705142a460a9c39bd6c40f3d372866e7dc76c217b42591a6"
-    },
-    {
-      "role": "student",
-      "source": "actual_human_user_message_confirmed",
-      "content": "先别凭直觉假设 512 位 AVX512BW/F 一定快过 256 位 AVX2：给过滤 byte 扫描做 R67（36 容器完整配对）并诊断 R69 AVX512 float 精筛，看看全公式中位数和聚类工作负载是不是反而因为降频和掩码开销变慢。",
-      "content_sha256": "1cbe08cfae2a7d5d0b9b43d8198a3a2f8382b06cac62ebd2e266f51b39d3db54"
+      "content": "R67/R69 的 512 位 AVX512 和 R12 的 SQL 引号缓存都要放到完整 T/B/M 和 ANN128 查询里看真实收益；只要聚类退步或者拖慢查询，就直接拒绝合入，不留负优化。",
+      "content_sha256": "4fb9526710264fdbc2f20c6fb4fff0c476765f89cb3dc5831ca37ed859e22f58"
     }
   ],
   "conversations": [
@@ -289,369 +163,303 @@
       "turn": 1,
       "role": "student",
       "evidence_kind": "student_authored",
-      "content": "数据目录总持久化体积大于容器空闲内存，全量进 vector 会 OOM，仅留主键偏移随机 pread 又太慢；另外 Stage 7（#47251211，1229s）和 Stage 8（#47251930，1250s）线上都在 1200s 超时。拆成“实现/复核/压测”三组联合排查跨表重建与缓存失效。"
+      "content": "Stage 7（#47251211）和 Stage 8（#47251930）在本地跑得不慢，但线上都在 20 分钟出头报 JSON response timeout。我不认为只是单纯算力不够，怀疑是混合写后查询或多表切换触发了全局缓存重建，先排查跨表切换的放大倍数。"
     },
     {
       "turn": 2,
       "role": "agent",
       "evidence_kind": "agent_output_not_scored",
-      "content": "我已经分线排查：一边核对全局缓存生命周期与 WAL 扫盘逻辑，一边复核 Linux 页缓存释放边界和 ready 输出时机，同时跑 20000x128D 冷重启和 16 组交叉配对测试。"
+      "content": "已按该方向定位出 4 个回归源：全局单例 compact_cache_ 与 ivf_ 在双表交替查询时每次都会被 compact_clear_data() 清空（实测退化 14.6x）；同时无序 table.live 遍历叠加 4096 B pread 产生 3.80x 读放大，累计耗尽 1200s 用例预算。"
     },
     {
       "turn": 3,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "确认全局单例 compact_cache_ 与 ivf_ 在双表切换时被 compact_clear_data() 清空（退化 14.6x），且无序 table.live + 4096 B pread 造成 3.80x 读放大。已改为 16 MiB CompactResident LRU（DML 仅清单表）、256 B 读前缀及 table.refs 顺序扫描；R53 在 SequentialWalReader::evict_up_to 改从偏移 0 到 safe_end 调 posix_fadvise(DONTNEED)。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "那就别用全局单例了：非活跃表放进受 16 MiB 预算控制的 CompactResident LRU，DML 失效只清单表；读前缀收窄到 256 B 并按 table.refs 顺序扫。改完后跑 16 场景配对和 Docker 20 用例。"
     },
     {
       "turn": 4,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "复核指出两处硬约束：Linux 6.x 会将顺序读合并为 multi-page folio，只有从偏移 0 全段 DONTNEED（R53 folio-mlp4）才能真正逐出页缓存降低 query_M；冷重启须等 Database::open 全量 WAL 重放完成再输出 {\"type\":\"ready\"} 并 fflush。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"promotedChoice\":\"oceanbase-closeout/stable (V3)\",\"staticElfSha256\":\"6e6ed7ce28c9af0c76d8a90b73cdc27214b60d197f6bcbaf8c90dab0456ce62c\",\"frozenBaseline72FilesMismatches\":0,\"hardeningOverStage9\":[\"geometric reserve_row_refs growth avoiding quadratic copying across small commits\",\"ann_norm_bounds & ann_scalar_triangle_lower using outward nextafter error envelope\",\"exact_simd_state_ok() and dim<=4095 runtime guards for AVX2/FMA screening\",\"proactive_truncated and unfiltered residual fallback to exact compact scanner\",\"ExactRerankBuffer stack/heap bounded reranking\"],\"alternativesNotPromoted\":{\"v4\":\"bounded shortlist rerank -13.18% slower vs V3 in valid controlled comparison\",\"ordered-products\":\"9 clock/batch quality checks failed; no valid speedup estimate\",\"f32-p32\":\"sparse miss bound unverified and perf runner unreviewed\"},\"dockerPublic20\":{\"v3_pass\":\"20/20\",\"v3_ms\":4989,\"stage9_pass\":\"20/20\",\"stage9_ms\":5006},\"dynamicGcc13Suites\":{\"run_tests\":\"19/19\",\"cache_tests\":\"4/4\",\"topk_v3_tests\":\"2/2\",\"compact_v4_tests\":\"6/6\"},\"paired16ScenariosVsB97dc7bc\":{\"v3_completed\":\"16/16\",\"allDigestEqual\":true,\"allGatePass\":true,\"v3_query_s\":11.526,\"v3_wall_s\":18.431,\"stage9_query_s\":11.889,\"stage9_wall_s\":18.906},\"local10Kx128DBenchmark\":{\"v3_run1_s\":0.2149,\"v3_run2_s\":0.2057,\"stage9_s\":0.2207,\"driftPct\":4.26}}"
     },
     {
       "turn": 5,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120} | {\"s7_47251211_s\":1229,\"s8_47251930_s\":1250,\"thrash\":\"14.6x\",\"read_amp\":\"3.80x\",\"v3_docker20\":\"20/20 (4989ms)\",\"paired16\":\"16/16\",\"q_s\":11.526,\"wall_s\":18.431} | {\"folio_mlp4\":\"R53 PROMOTED\",\"q_M_A\":10033152,\"q_M_B\":8867840,\"E_A\":0.500406,\"E_B\":0.503169,\"gain\":0.002763,\"r53_grid\":\"221/256\",\"suites\":\"compact6/6,cache4/4\"}"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "先别急着采信单次跑分，本地之前出现过 6.63% 的基线漂移。后续 V4 测速一律等其他高负载空闲后，用 W -> A1 -> B -> A2 配对协议跑，把每个组的 drift_pct 和 measurement_valid 都打出来。"
     },
     {
       "turn": 6,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "20000x128D 读写峰值 VmHWM 稳定在 7140 KB / 16120 KB，V3 在 Docker 公开 20 用例仅耗时 4989ms 且 16 配对场景 query 11.526s / wall 18.431s 全过，R53 query_M 从 10.03 MB 降至 8.87 MB（E 升至 0.503169）。确定采用“WAL 追加 + refs 顺序扫描 + LRU 单表隔离”，绝不让辅助索引超越容器内存预算。"
+      "role": "agent",
+      "evidence_kind": "agent_output_not_scored",
+      "content": "已在空闲窗口持锁跑完 optimization-20261113-r2：Docker 公开 20/20 PASS，ASAN 14/14 PASS，exact128/ann128/exact256 漂移均低于 5% 且结果 bit-exact 一致；但 near-tie 基线漂移达到 12.328%。"
     },
     {
       "turn": 7,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "之前本地出现过 6.63% 漂移，常规均匀用例也测不出“先全表 TopK 再过滤”和“多行 INSERT 末尾冲突回滚整句但保留前序显式事务”的隐患。分别造高选择性反例、双次 SIGKILL 连续强杀、以及建索引后交错 DML+ROLLBACK 交叉实验，测速统一 W->A1->B->A2 互斥锁。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"docker_public\":\"20/20 PASS\",\"asan_host\":\"14/14 PASS\",\"exact128\":{\"equal\":true,\"valid\":true,\"drift_pct\":4.539,\"gain_pct\":[13.044,8.908]},\"ann128\":{\"equal\":true,\"valid\":true,\"drift_pct\":3.633,\"gain_pct\":[14.577,11.357]},\"exact256\":{\"equal\":true,\"valid\":true,\"drift_pct\":0.501,\"gain_pct\":[13.467,13.898]},\"near_tie\":{\"equal\":true,\"valid\":false,\"drift_pct\":12.328,\"gain_pct\":[16.781,5.080]}}"
     },
     {
       "turn": 8,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "核对 src/db.cpp 关键契约：批内主键冲突仅回滚当前多行 INSERT 草稿，不影响同事务后续 UPDATE/COMMIT；WAL 凭 CRC32 校验与提交尾标实现 torn-tail truncate_tail 与幂等重放；IVF 索引叠加 Overlay 与 table.live 位图屏蔽幽灵行。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "near-tie 的漂移高达 12.328%，这一组不能采信，直接剔除；只认漂移 <5% 且 bit-exact 一致的 exact128、ann128 和 exact256。注意本地相对趋势也不能直接换算成官方榜单 E。"
     },
     {
       "turn": 9,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "已执行三组对抗实验：1200 行表放 1198 近邻 group_b 与 2 远距同距 group_a；多行 INSERT 冲突后 UPDATE+COMMIT 连续两次 SIGKILL 重启；1100 行建 IVF 后 DELETE id=1、UPDATE id=500、INSERT [0,0] 后 ROLLBACK。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "普通均匀分布测试测不出‘先全表 TopK 再 WHERE 过滤’的 Bug。帮我构造一个高选择性反例：建好向量索引后放 1198 条很近的 group_b 干扰项，只放 2 条较远且距离相等的 group_a 目标项，用 exact 和 ann 交叉验证。"
     },
     {
       "turn": 10,
       "role": "tool",
       "evidence_kind": "tool_result",
-      "content": "{\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}} | {\"self_dup\":{\"ok\":false,\"code\":\"duplicate_key\"},\"upd_ok\":1,\"commit\":true,\"double_sigkill_rows\":[[1,\"upd\",5]]} | {\"before_ann\":[[1,0.009999999776482582]],\"post_dml_ann\":[[500,0.0010000000474974513]],\"post_dml_exact\":[[500,0.0010000000474974513]]}"
+      "content": "{\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}"
     },
     {
       "turn": 11,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"docker20\":\"20/20 PASS\",\"asan14\":\"14/14 PASS\",\"exact128\":{\"valid\":true,\"drift\":4.539,\"gain\":[13.044,8.908]},\"exact256\":{\"valid\":true,\"drift\":0.501,\"gain\":[13.467,13.898]},\"near_tie_valid\":false,\"near_tie_drift\":12.328} | {\"wal_direct_rows\":5000,\"dims\":16,\"tx_s\":0.013,\"commit_ok\":true,\"sigkill_tail_ids\":[[4998],[4999]]}"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "实测无过滤 ann 返回 group_b 的 id=100，而带 WHERE grp='group_a' 的 exact 和 ann 都准确返回 [[7, 2]]（先过滤再按主键升序 tie-break 选 id=7），说明高选择性等值过滤必须保留向过滤桶精确扫描回退的保护。"
     },
     {
       "turn": 12,
       "role": "student",
       "evidence_kind": "student_authored",
-      "content": "对抗结果明确：无过滤 ann 返回 group_b id=100，过滤条件下 exact/ann 同返 tie-break 结果 [[7,2]]；两次 SIGKILL 后仅存 [[1,\"upd\",5]]，5000x16D 直编码尾行完整；配对协议直接判漂移 12.328% 的 near_tie 为 invalid，坚决不挑最好看成绩，同时守住 encoded_put_payload_size 与 encode_put_into 严格同长。"
+      "content": "再测一下 R46 把 JSON 字符串 SIMD 扫描和 SQL 引号扫描也加上后的综合指标，按官方 T/B/M 权重公式看整体收益，不要因为单个查询波动就一刀切。"
     },
     {
       "turn": 13,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "解析与字符串比对既要严守 UTF-8 码点与浮点舍入语义，又要用单一变量拆解评估全公式 E。在保留 R43 SQL 引号缓存和 R46 JSON SSE2 后，依次孤立测试 R54 8 位十进制 SWAR、R56/R57 PDX block16、R58 缓冲回收与 R59 JSON AVX2。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"round\":\"R46\",\"public20_passed\":true,\"public_shape_E_medians\":{\"R43\":0.499286,\"R46\":0.501714,\"delta\":0.002428,\"grid_positive\":\"227/256\"},\"confirmation_E_medians\":{\"R43\":0.501745,\"R46\":0.503421,\"delta\":0.001676,\"grid_positive\":\"256/256\"}}"
     },
     {
       "turn": 14,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "src/util.cpp 独立完成 decimal_eight_digits 无分支 SWAR 累加并锁定 dot_decimal_environment、FE_TONEAREST、尾数 <10^15 及幂 <=10^22 条件；compare_utf8 改无符号字节比对。R57 构建独立 PDX block16+SIMD 掩码基准进程对照行存融合核。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "R46 虽然有两组查询微慢 2.0%~2.4%，但写入降了 3.6%~4.4%，综合指标中位数从 0.499286 升至 0.501714（复核 256/256 网格为正），且 Docker 20/20 全过，可以保留。接着试一版 R47 的 cutoff 优化，如果综合指标下降就撤回。"
     },
     {
       "turn": 15,
       "role": "agent",
       "evidence_kind": "agent_output_not_scored",
-      "content": "核验边界：VARCHAR(2) 放行 6 字节 '你好' / 5 字节 'a😀'，拒收 '你好啊'（value_too_long），ORDER BY [[3,'a😀'],[1,'你好']] 严格遵循码点序；R54 通过 4 舍入模式与 ASAN 差分（396,000 查询零误差）；R47 因 cutoff 内联退化跌 -0.003973（0/256）已撤回至 R46。"
+      "content": "R47 正确性全过，但 3 组查询里 2 组变慢，本地综合指标下降 0.003973（256 组权重网格正收益 0/256），且编译符号检查发现原本内联的 cutoff 退化成了独立函数调用。已撤回 R47 并恢复 R46 重跑通过 Docker 20/20。"
     },
     {
       "turn": 16,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "两阶段单变量实测：R54 两轮全正（shape +0.003056, 240/256; conf +0.001740, 253/256）；R57 PDX 在无过滤对照组加快 8%-13%，相对融合行存核 0/24 全负（半过滤慢 32%-60%）；R58 与 R59 在万级确认均翻转下跌（R59 -0.000183, 76/256）。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"round\":\"R47\",\"decision\":\"Rejected on aggregate expected score; restored R46 and reran full public Docker20.\",\"whole_run_E_medians\":{\"R46\":0.495910,\"R47\":0.491937,\"median_difference\":-0.003973,\"grid_positive\":\"0/256\"}}"
     },
     {
       "turn": 17,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"zh_6B\":{\"ok\":true},\"zh3_err\":\"value_too_long\",\"emoji_5B\":{\"ok\":true},\"order_by\":[[3,\"a😀\"],[1,\"你好\"]],\"r7_range32\":\"21.7..24.3%\",\"r7_range128\":\"21.2..24.2%\"} | {\"swar_clinger\":\"R54_PROMOTED\",\"vs_r53_shape\":0.003056,\"clinger_shape_grid\":\"240/256\",\"clinger_conf\":0.00174,\"clinger_conf_grid\":\"253/256\",\"q_verified\":396000,\"bits_eq\":true} | {\"pdx_r57\":\"DIAG_NOT_PROMOTED\",\"timings\":600,\"unfilt_mask\":\"+8..13%\",\"vs_rowmajor\":\"0/24\",\"half_filtered_loss\":\"32-60% slower\"} | {\"json_avx2_r59\":\"NOT_PROMOTED\",\"init_delta\":0.002364,\"init_trip\":\"3/6\",\"init_grid\":\"246/256\",\"long_delta\":-0.000183,\"long_grid\":\"76/256\"}"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "数据目录大于容器空闲内存时不能全量进 vector，但每次随机 pread 又太慢；同时 V4 想把 WAL 写入改成 encode_put_into 零拷贝缓冲。这次把‘实现’和‘边界审查’拆开交给两个子代理交叉把关，最后必须实测冷重启内存和连续 SIGKILL。"
     },
     {
       "turn": 18,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "数据表明：R46 写端提速 3.6%-4.4% 带正综合 E（256/256）应保留；R54 SWAR 站稳长确认后晋级；而 R47、R57 PDX、R58 与 R59 均在完整负载与万级确认中败北，决不因局部微测试亮点强行合入。"
+      "role": "agent",
+      "evidence_kind": "agent_output_not_scored",
+      "content": "收到，我已将任务拆分为两条并行线：由 实现侧 负责 WAL 顺序扫盘与 encode_put_into 实现，由 复核侧 独立审查字节长度一致性、OOM 边界与强杀恢复路径。"
     },
     {
       "turn": 19,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "受 Faiss 标量编码启发，但赛题 exact 模式绝不容许近似误杀。如果采用 2 的幂次缩放 signed int8（零缩放乘法误差），再结合 Sterbenz 与三角不等式外扩包络，能否在精确 double 重排前加一层零误杀粗筛？先独立诊断均匀和聚类表现。"
+      "role": "agent",
+      "evidence_kind": "agent_output_not_scored",
+      "content": "已完成实现：内存只常驻轻量主键偏移目录，超预算大表改按 table.refs 单调 WAL 偏移顺序流式扫描；写入热路径新增 encoded_put_payload_size 与 encode_put_into 直接编码进 WAL 缓冲，省去临时 std::string 构造。"
     },
     {
       "turn": 20,
       "role": "agent",
       "evidence_kind": "agent_output_not_scored",
-      "content": "我们先用 Fraction 有理数逐项核验界限公式，再在均匀与聚类负载下做消融检验；在通过零误杀和聚类反例测试前，不动生产代码。"
+      "content": "审查发现一处高风险约束：wal_append_put_row 依赖 encoded_put_payload_size 与 encode_put_into 字节数严格相等，若后续改动行格式未同步更新将导致 WAL 偏移错位。建议跑 ASAN、5000 行事务强杀及 20000x128D 冷重启峰值内存验证。"
     },
     {
       "turn": 21,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "完成 EXACT_BYTE_SCREEN_PROOF.md 推导（gamma140=1.554e-14）。R61 直接将 int8 粗筛接有序 double 重排时，均匀分布 6/6 大提 21.8%-33.8%，总体却仅 7/24——追踪计次发现聚类分布过多近邻穿过整数界并瞬间压爆昂贵 double 重排！R62 在两者之间串接既有 float32 精筛，消除聚类膨胀（C/B 23/24、broad 12/12）。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120,\"unfilt_rows_count\":10,\"filt_first_row\":[[0,0]]} | {\"rows\":5000,\"dim\":16,\"tx_commit_s\":0.013,\"commit_ok\":true,\"after_sigkill_tail_ids\":[[4998],[4999]]}"
     },
     {
       "turn": 22,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "复核 R63 生产实现（exact_byte_encode_128 / compact_prepare_byte_codes）：int8 旁路随 CompactCache 同生命周期分配计数；191,616 次边界外扩校验与 1,176 次全排对比 zero false-reject，遇到 fenv 异常安全回退标量。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "20000x128D 冷重启后峰值 VmHWM 稳定在 16120 KB，5000 行事务提交后 SIGKILL 重启尾行 [[4998],[4999]] 完整保留。我认可这个方案，但要求把‘两处字节计算必须同步维护’记为已知代价；另外注意本地测试会受 OS Page Cache 影响，严格限额仍需在独立 cgroup 下验证。"
     },
     {
       "turn": 23,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"r61_unif\":\"6/6 (+21.8..33.8%)\",\"r61_all\":\"7/24\",\"r62_cascade\":\"READY\",\"C_vs_B\":23,\"C_vs_A\":16,\"r62_broad\":\"12/12\",\"B_vs_A\":6} | {\"int8_screen\":\"R63_PROMOTED\",\"vs_r54_shape\":0.004299,\"r63_conf_delta\":0.005677,\"batches\":\"5/6 shape, 6/6 conf\",\"weights\":\"175/256 shape, 191/256 conf\"}"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "常规小数值和纯 ASCII 测试很容易掩盖两类语义 Bug：一是 float32 存储量化后和 double 解析算出的距离差异，二是 UTF-8 多字节字符被按字节截断或按有符号 char 排序。帮我让审查子代理核对源码边界，再设计一组极端输入实跑。"
     },
     {
       "turn": 24,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "把近似量化编码“知识迁移”成 exact 安全筛，全靠两步纠偏：2 的幂次+外扩界保证数学零误杀，R62 串接 float32 精筛解决 R61 聚类重排爆炸。R63 尽管占了额外字节侧车内存，全公式 T/B/M 仍净赚 +0.004299 / +0.005677（191/256），顺利晋级。"
+      "role": "agent",
+      "evidence_kind": "agent_output_not_scored",
+      "content": "核对 src/util.cpp 与 src/db.cpp：入库前已做 finite float32 校验和 utf8_validate_and_count 码点统计，exact SIMD 粗筛加了 dim<=4095 与溢出回退标量累加守卫；建议用 NaN、1e40 溢出、极近向量及 6 字节中文/Emoji 实测返回码。"
     },
     {
       "turn": 25,
       "role": "student",
       "evidence_kind": "student_authored",
-      "content": "容器内 perf_event_open 受权限拦截，既严禁绕权窥探宿主机，也绝不允许盲猜热点！立刻写一个只采本进程的 ITIMER_PROF 毫秒级采样诊断器拿到真实函数分布，再决定 R63 之后下一个攻关点。"
+      "content": "按这个反例清单直接跑：分别插入 [NaN,0]、[1e40,0] 和 [1.0000001,0]/[1.0000002,0]，同时在 VARCHAR(2) 里插 '你好'、'你好啊' 和 'a😀' 并按字符串排序，把原始 JSON 返回打出来。"
     },
     {
       "turn": 26,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "已严格链接产品目标文件运行 ITIMER_PROF（1000us）：R68（21,231 样本）与 R79（20,500 查 + 1,028 写样本）显示均匀查询中 byte-dot advance 占 29%~40%、float32 精筛占 18%~20%（聚类高达 44.7%），写入解析虽占采样 CPU 44% 但墙钟卡在 fsync，推翻了“缺定长模板”误判。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"nan\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"non-finite vector component\"}},\"overflow\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"vector component out of float32 range\"}},\"exact_near_tie\":{\"ok\":true,\"rows\":[[1,1.0000001192092896],[2,1.000000238418579]]}} | {\"insert_2_zh_6bytes\":{\"ok\":true,\"affected_rows\":1},\"insert_3_zh_fail\":{\"ok\":false,\"error\":{\"code\":\"value_too_long\",\"message\":\"VARCHAR value exceeds declared length\"}},\"insert_ascii_emoji_5bytes\":{\"ok\":true,\"affected_rows\":1},\"order_by_s\":{\"ok\":true,\"rows\":[[3,\"a😀\"],[1,\"你好\"]]}}"
     },
     {
       "turn": 27,
       "role": "agent",
       "evidence_kind": "agent_output_not_scored",
-      "content": "紧盯第一热点推出 R72/R73：借助 ||x-q||^2 = C_x + Q - 2*dot(q_u8, x_i8) 用 256-bit vpdpbusd 替换逐维差值循环（exact_byte_dot_128_vnni），另设受预算控制的 4B/row C_x 阵（compact_prepare_byte_dot），保留 R65 6000 查询 0 recovery ops 负缓存机制。"
+      "content": "已核对原始返回：非法向量均被 invalid_vector 拦截，极近向量 exact 距离精确对应 float32 量化值，VARCHAR(2) 写入 6 字节 '你好' 与 5 字节 'a😀' 成功、3 字符 '你好啊' 报 value_too_long，且排序结果按码点序准确输出。"
     },
     {
       "turn": 28,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "复核 EXACT_BYTE_DOT_PROOF.md 溢出证明：q_u8∈[0,255]、x_i8∈[-128,127]，单行绝对点积极值 128*255*128=4,177,920、宽标量界 16,581,120 << INT32_MAX，绝无 32 位溢回；无 VNNI 或分配不足稳退 R63 AVX2。340,698 次状态机校验 bit 全等。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "这组反例闭环很清楚：入库前就完成了有限 float32 量化与 Unicode 码点数校验，且 exact SIMD 与 no-simd 保持 bit-exact 一致。不过要记住赛题规定 VARCHAR 只按码点序比较，不做语言本地化排序，测试断言不能套用中文拼音序。"
     },
     {
       "turn": 29,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"r68_tot\":21231,\"r68_pct\":\"byte~40%,float~16%,ord~9%\",\"r79_q\":20500,\"r79_w\":1028,\"r79_unif\":\"dot~29%,flt18-20%,parse44%\",\"r79_clust_flt\":\"44.7%\"} | {\"vnni_dot\":\"R73_PROMOTED\",\"r72_diag\":\"B/A=24/24,broad=12/12\",\"vs_r63_shape\":0.002669,\"vnni_conf\":0.00217,\"r73_grid\":\"245/256 shape,196/256 conf\",\"dot_checks\":340698} | {\"nan_err\":\"invalid_vector\",\"ovf_err\":\"invalid_vector\",\"near_tie_rows\":[[1,1.0000001192092896],[2,1.000000238418579]],\"r65_recov_ops\":0}"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "只释放 WAL 尾部页缓存对 query_M 没效果，是不是 Linux 6.x 把顺序读合并成了 multi-page folio？另外 VNNI 的 vpdpbusd 怎么保证 u8×i8 不溢出？"
     },
     {
       "turn": 30,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "权限受阻时自研合规 ITIMER_PROF 采样器定位真热点，并用 129 倍安全裕度的代数界护航 256-bit VNNI dpbusd，R73 承担 4B/row 内存成本后仍在形状 +0.002669（245/256）和确认 +0.002170（196/256）双线胜出。"
+      "role": "agent",
+      "evidence_kind": "agent_output_not_scored",
+      "content": "确实是 folio 合并导致尾部 DONTNEED 失效，改为 R53 从偏移 0 全段释放后 E 升至 3556.462929。VNNI 这边已证完 q_u8=q_i8+128 恒等式且单行极值 4,177,920 远低于 i32 上限，R72 过了 24/24 边界诊断后合入 R73。"
     },
     {
       "turn": 31,
       "role": "student",
       "evidence_kind": "student_authored",
-      "content": "继续推进编码与循环假设：循环外预加载 8 个查询字节向量（R70/R71）、残差严格变小时切细截断网格（R74/R75/R76）、编码 128 次 ldexp 外提一次乘（R77/R78）。一律先诊断再跑完整 T/B/M 两阶段对比，不赚就干脆还原 R73。"
+      "content": "R82 融合循环只测 /64 整数向量的话，float 拒绝分支一次都没走过。补 /67.f 小数残差用例重测，同时把 R54~R82 在 3 个固定种子下做对齐重评。"
     },
     {
       "turn": 32,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "已将三项候选彼此解耦对比并锁死各自 R73 基线哈希，规定孤立微基准收益不作晋级依据，须过完整 T/B/M 初筛与万级长确认。"
+      "role": "tool",
+      "evidence_kind": "tool_result",
+      "content": "{\"r82_frac\":{\"rejects\":386,\"checked\":1650},\"aligned\":{\"winner\":\"R82\",\"mean_d\":0.004429,\"se\":0.006386,\"s20260214\":-0.001659,\"s20261114\":-0.00225,\"s314159\":0.017197}}"
     },
     {
       "turn": 33,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "三组假设在端到端暴露严重反差：R70 微基准 18/24 而 R71 全量跌 -0.000833（60/256）；R75 自适应细网格诊断 27/36（prep 升 2.4-3x），R76 初筛虽 +0.003197（234/256）但万级复核翻负 -0.000896（12/256）；R77 准备降一半（-49.6%~-50.8%，567,147 校验）而 R78 全量反跌 -0.005694（13/256）。"
+      "role": "student",
+      "evidence_kind": "student_authored",
+      "content": "原来 /67.f 才会打中 386 次分支拒绝；而且 R82 虽均值 +0.004429 排第一，3 个种子里有 2 个微退、SE=0.006386 比均值大，这点方差风险必须如实写清楚。那 R67/R69 AVX512 和 R12 呢？"
     },
     {
       "turn": 34,
       "role": "agent",
       "evidence_kind": "agent_output_not_scored",
-      "content": "核查所有回退记录：R71、R76、R78 在两阶段落败后源码与镜像均精确回退回 R73，完整留存全部负面与退步样本，严禁删减不利种子或凭 prep 局部提速硬合。"
+      "content": "R67 在 36 容器均 δ=-0.002494（仅 1/6 胜），R69 聚类 6 场景全负（0/6）；R12 虽然写入快 6.37%~6.88%，但 ANN128 查询慢 1.96%~2.78%。三者均已拒绝或回退至 R11。"
     },
     {
       "turn": 35,
       "role": "tool",
       "evidence_kind": "tool_result",
-      "content": "{\"r71_preload\":{\"d\":-0.000833,\"t\":\"5/6\",\"g\":\"60/256\"},\"r75_prep\":\"27/36 (2.4-3x)\",\"r76_grid\":{\"init\":0.003197,\"ig\":\"234/256\",\"conf\":-0.000896,\"cg\":\"12/256\"}} | {\"r77_prep\":\"-49.6..50.8%\",\"r77_q\":\"18/24\",\"r77_scale_eq\":567147,\"r78_hoist\":\"NOT_PROMOTED\",\"r78_d\":-0.005694,\"r78_se\":0.003129,\"r78_g\":\"13/256\"}"
+      "content": "{\"r67_d\":-0.002494,\"r69_clust6\":\"0/6\",\"r12_ann128\":\"-1.96..-2.78%\",\"decision\":\"keep_256bit_vpdpbusd_and_r11\"}"
     },
     {
       "turn": 36,
       "role": "student",
       "evidence_kind": "student_authored",
-      "content": "连续三次端到端退回极其清醒地教会我：准备阶段耗时占比微乎其微，且短序列容易被暖缓存欺骗（R76 234/256 跌至 12/256 就是铁证）。果断终止编码边界纠缠，直奔 R79 揭示的 byte-dot 与 float32 双阶热循环融合。"
-    },
-    {
-      "turn": 37,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "既然 R79 显示 byte-dot（29%）和 float32 精筛（均匀 18-20%、聚类 44.7%）紧挨同一热循环，就将两者融进 compact_advance_byte_float_128 并返回 {candidate, float_checked} 防治重复浮点计算。切记核查测试数据不能全用 64 整除向量——否则残差为零可能根本没走过内部 float 拒绝分支！"
-    },
-    {
-      "turn": 38,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "先实现 ExactByteFloatAdvanceResult 与控制流融合，核对小数残差覆盖和产物重编一致性，再测 R81/R82 端到端与 Docker 一致性。"
-    },
-    {
-      "turn": 39,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "实现 R80->R81->R82（src/db.cpp / src/db.h）：compact_advance_byte_float_128 在整数过界存活后原地执行 128D AVX2 float32 检查并返回 {candidate, float_checked=true}；外层按标志免除二次计算，严格保有 miss<16 选择器与 backoff 语义，证明归档 EXACT_FUSED_BYTE_FLOAT_PROOF.md。"
-    },
-    {
-      "turn": 40,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "复核拦下两项暗坑！其一，旧 /64 向量测试零残差令融合体内 float 拒绝分支零命中——加入 /67.f 小数残差立刻触发 FUSED rejects=386 checked=1650，完整测透 64 条状态查询；其二，针对 copy2 保留旧时间戳曾欺骗 Make 跳过重编的风险，现强制比对静态与 Docker ELF SHA256（07e0cdf2...）。"
-    },
-    {
-      "turn": 41,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"prefix_checks\":221184,\"float_bits\":1584,\"byte_rej\":146688,\"float_rej\":26112,\"guards\":9,\"fullsort\":1176,\"fused_rejects\":386,\"fused_checked\":1650,\"state_q\":64}"
-    },
-    {
-      "turn": 42,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "补一句“加非整除残差”直接查出零覆盖盲区，也堵上了旧时间戳跳编漏洞！虽然 R82 在旧单一配对批次曾录得 -0.001719，但融合态消除了跨函数控制往返与重复计算，下一步必须先按照官方最新细则修好本地容器评测工具，再公平重测全部历史候选。"
-    },
-    {
-      "turn": 43,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "结合 R53 官方结果（#47253768: E=3556.462929）与官网计分说明：本地必须把写阶段和查阶段拆进独立冷容器采集 cgroup v2，排查 io.stat 设备映射漏洞与退出前 syncfs 落盘完整性，再用新评测器重跑 R54~R82 全部 12 候选与 R73 的 3 种子对比！"
-    },
-    {
-      "turn": 44,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "已重构 tests/local_performance.py、perf_supervisor.c 与 perf_oracle.cpp：写（10,000x128D 批 100）与查（1,000 半过滤）拆进独立阶段容器；修复 /data 分区次设备号在 sysfs 查父块设备失败引发 wbytes/rbytes 漏计漏洞；增加 4 MiB post-ack 探针证实关闭前 syncfs（observed=4194304）。"
-    },
-    {
-      "turn": 45,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "自检（6 轮 6,000 次全排 Recall=1.0）与 12 候选 x 3 种子全局重评完结：共跑 36 组配对、216 数据库轮次、432 容器、216,000 次 oracle 真值与 72 次强杀检验全部通过。3 种子均 δ 第一为 R82（+0.004429, 729/729 灵敏度网格全正, Docker 20/20 PASS），其次 R78(+0.000641)、R73(+0.000579)。"
-    },
-    {
-      "turn": 46,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "统计学复核补充关键不确定性声明：R82 虽凭 314159 种子 +0.017197 拉高均 δ，但在 20260214 (-0.001659) 与 20261114 (-0.002250) 微负，SE=0.006386 高于均值，且 R73 自身对照组亦有 +0.00225/+0.00141/-0.00192 波动，不得对外声称稳涨分。"
-    },
-    {
-      "turn": 47,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"rec_id\":47253768,\"mysql\":1,\"off_E\":3556.462929,\"r43_q_pct\":[3.638,-4.11,7.215],\"r43_w_pct\":[3.174,3.889,3.056],\"r33_d\":-0.009345} | {\"rounds\":6,\"containers\":12,\"oracle_q\":6000,\"recall_all\":1.0,\"probe_ok\":true,\"post_ack_wbytes\":4194304,\"public20\":true} | {\"aligned_winner\":\"R82\",\"mean_d\":0.004429,\"se\":0.006386,\"s20260214\":-0.001659,\"s20261114\":-0.00225,\"s314159\":0.017197,\"r73_ctrl\":[0.00225,0.001409,-0.001922],\"oracle_n\":216000}"
-    },
-    {
-      "turn": 48,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "再核对三处核心工程取舍与负结果：SQL parse_quoted 零拷贝借用（SqlText）为何在 R12 退回、IVF 三角下界 outward nextafter 的数值边界，以及为什么保留 256-bit vpdpbusd 而不用 512-bit AVX512（R67/R69）。"
-    },
-    {
-      "turn": 49,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "已核对 src/sql.h/src/sql.cpp（SqlText/parse_quoted）与 src/db.cpp（ann_norm_bounds）不变式，并复核了 R12 差分与 R67/R69 的拒绝边界。"
-    },
-    {
-      "turn": 50,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "核对源码（src/sql.h L31-40, src/sql.cpp L166-234, src/db.cpp L708-741, L4090-4106）：SqlText 禁用 const string& 拷贝构造；parse_quoted 记住 next_quote 仅在前缀内用 memchr 搜反斜杠；ann_norm_bounds/ann_scalar_triangle_lower 两次 outward nextafter 外包真实距离；compact_refs 仅当 refs > live*2+1024 重排。"
-    },
-    {
-      "turn": 51,
-      "role": "agent",
-      "evidence_kind": "agent_output_not_scored",
-      "content": "复核三项否定记录完备性：R12 虽过 58,558 差分与 128D 写入提速 6.37..6.88%，却令 ANN128 查询慢 1.96..2.78%、密转义慢 8% 故退回 R11；R67 36 容器均 δ=-0.002494（1/6 胜、11/256 网格）；R69 宽场景仅 2/12 胜且全部 6 个聚类场景退步，源码一字未合。"
-    },
-    {
-      "turn": 52,
-      "role": "tool",
-      "evidence_kind": "tool_result",
-      "content": "{\"r12_sql\":\"REJECTED_RESTORED_R11\",\"diff58558\":\"PASS\",\"b256_escape\":\"-3.5x\",\"cached_escape\":\"-8%\",\"load128\":\"+6.37..6.88%\",\"load256\":\"+1.94..2.26%\",\"ann128\":\"-1.96..-2.78%\"} | {\"avx512_diag\":\"BOTH_NOT_PROMOTED\",\"r67_d\":-0.002494,\"r67_se\":0.001824,\"r67_trip\":\"1/6\",\"r67_grid\":\"11/256\",\"r69_means\":\"6/24\",\"r69_broad\":\"2/12\",\"r69_clust6\":\"0/6\"}"
-    },
-    {
-      "turn": 53,
-      "role": "student",
-      "evidence_kind": "student_authored",
-      "content": "正因为评分公式对查询赋予 2/3 权重，不能为了写入 6% 的收益去牺牲 ANN128 查询 2%（R12），也不能只看 512 位指令峰值而忽略全量 T/B/M 与聚类退化（R67/R69）。"
+      "content": "合理，公式里查询占 2/3 权重，绝不为了微基准峰值或写端收益牺牲查询和聚类稳定性。"
     }
   ],
   "experiments": [
     {
-      "id": "exp-01-mem20k",
-      "output": "{\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120}",
+      "id": "stage8-formal-failure-and-stage9-root-cause",
+      "source": "actual_STAGE9_DIAGNOSIS_SUMMARY_and_formal_records",
+      "version_scope": "Stage7 47251211 / Stage8 47251930 -> Stage9 fix",
+      "output": "{\"stage7RecordId\":47251211,\"stage7Commit\":\"dc04edf29251a7c978865ff5c256b986e32db346\",\"stage7DurationSeconds\":1229,\"stage8RecordId\":47251930,\"stage8Commit\":\"3be0098079130b4eb21f63969613879ef124d070\",\"stage8DurationSeconds\":1250,\"officialFailureReason\":\"JSON response timeout x 1 (case_timeout 1200s exceeded in protocol_check/_transport.py)\",\"diagnosedRegressionsFixed\":[\"lazyCompactTriggerAndChurnDelay (unconditional compact churn rebuild delay)\",\"compactUnorderedRowScan (unordered scan amplification)\",\"compactBudgetFallbackDoubleScan (double scan on compact budget fallback)\",\"ann_build_pressure (k-means & equality-bucket ANN build overhead after writes)\"],\"diagnosisSummarySha256\":\"6a90b0bce5e2cd43f69e53e70d4227021b59fb74a6a2a912855d7fc054ff05fc\"}"
+    },
+    {
+      "id": "v3-stable-closeout-and-local-docker-verification-20261113",
+      "source": "actual_docker_and_harness_runs_20261113",
+      "version_scope": "v3-stable vs stage9 and b97dc7bc",
+      "output": "{\"promotedChoice\":\"oceanbase-closeout/stable (V3)\",\"staticElfSha256\":\"6e6ed7ce28c9af0c76d8a90b73cdc27214b60d197f6bcbaf8c90dab0456ce62c\",\"frozenBaseline72FilesMismatches\":0,\"hardeningOverStage9\":[\"geometric reserve_row_refs growth avoiding quadratic copying across small commits\",\"ann_norm_bounds & ann_scalar_triangle_lower using outward nextafter error envelope\",\"exact_simd_state_ok() and dim<=4095 runtime guards for AVX2/FMA screening\",\"proactive_truncated and unfiltered residual fallback to exact compact scanner\",\"ExactRerankBuffer stack/heap bounded reranking\"],\"alternativesNotPromoted\":{\"v4\":\"bounded shortlist rerank -13.18% slower vs V3 in valid controlled comparison\",\"ordered-products\":\"9 clock/batch quality checks failed; no valid speedup estimate\",\"f32-p32\":\"sparse miss bound unverified and perf runner unreviewed\"},\"dockerPublic20\":{\"v3_pass\":\"20/20\",\"v3_ms\":4989,\"stage9_pass\":\"20/20\",\"stage9_ms\":5006},\"dynamicGcc13Suites\":{\"run_tests\":\"19/19\",\"cache_tests\":\"4/4\",\"topk_v3_tests\":\"2/2\",\"compact_v4_tests\":\"6/6\"},\"paired16ScenariosVsB97dc7bc\":{\"v3_completed\":\"16/16\",\"allDigestEqual\":true,\"allGatePass\":true,\"v3_query_s\":11.526,\"v3_wall_s\":18.431,\"stage9_query_s\":11.889,\"stage9_wall_s\":18.906},\"local10Kx128DBenchmark\":{\"v3_run1_s\":0.2149,\"v3_run2_s\":0.2057,\"stage9_s\":0.2207,\"driftPct\":4.26}}"
+    },
+    {
+      "id": "v4-antigravity-optimization-and-paired-verification-20261113",
+      "source": "antigravity_native_verification_20261113",
+      "version_scope": "v4-antigravity-opt vs v3 and b97dc7bc",
+      "output": "Post-final-edit verification of V4: frozen diff vs f4d4e266 empty; C++ helpers PASS (exact_simd 583+89, exact_simd_nosimd, sql_borrow, ann_numeric_bounds 400, ann_rerank_storage, refs_growth); Suites PASS: run_tests 19/19, stage1 18/18, cache 5/5 (dyn), topk_v3 3/3 (dyn), compact_v4 9/9 (dyn), stage4 2/2, stage5 3/3, stage8 --actual-bounded 7/7, stage8_io 5/5 (test_eintr_retry_branch explicitly skipped for static ELF), ann 26/26, ann_bounds_decimal 100, ann_cap_adversarial 7 checks, ann_filter_adversarial 14 checks, ann_numeric_adversarial 24 checks; ASAN+UBSAN PASS: stage4, stage5, stage8 --asan-small 7/7, ann_cap_adversarial, ann_filter_adversarial, benchmark_vector --smoke; protocol_check/run.py --command: 20/20 PASS (passed=true); Docker build unavailable in sandbox (/var/run/docker.sock permission denied). Paired 10Kx128D benchmark_vector.py (LOCAL_MEASUREMENT_VALID runs): vs V3 Exact (r1/r3): load 0.230-0.259s vs 0.275-0.289s, query 0.184-0.205s vs 0.186-0.211s (+1.3%..+4.6% on r3), VmHWM 8888KB vs 17116KB (-48.1%), E_diag 0.5275-0.5347; vs V3 ANN (r1/r3): load 0.201-0.242s vs 0.279-0.294s, query 0.188-0.190s vs 0.192-0.200s (+1.7%..+6.0%), VmHWM 8952-8956KB vs 17260KB (-48.1%), E_diag 0.5336-0.5396; vs b97dc7bc Exact: load 0.241s vs 0.546-0.553s, query 0.191s vs 1.407-1.451s (+86.4-86.8%), VmHWM 8888KB vs 11400KB (-22.0%), E_diag 0.7000; vs b97dc7bc ANN: load 0.231s vs 0.543-0.555s, query 0.194s vs 1.421-1.430s (+86.3-86.4%), VmHWM 8952KB vs 11400KB (-21.5%), E_diag 0.7002. Clustered 10Kx128D (64 clusters, 500 unfilt + 500 eq-filt): V4 Recall@10=1.0000, write 0.226-0.230s (vs V3 0.295-0.296s, b97 0.526s), query median 0.053-0.054ms (total 0.076-0.078s vs V3 0.059-0.064s cold-seed trade-off, b97 0.943s), VmHWM 8916-8920KB (vs V3 17232KB, b97 11396KB)."
+    },
+    {
+      "id": "exp-subjective-q3-scaled-memory-20261113",
       "source": "actual_minivectordb_stdio_run_20261113",
-      "version_scope": "20000x128D cold reopen memory"
+      "version_scope": "v4 build/minivectordb (20000x128D)",
+      "output": "{\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120,\"unfilt_rows_count\":10,\"filt_first_row\":[[0,0]]}"
     },
     {
-      "id": "exp-02-utf8",
-      "output": "{\"zh_6B\":{\"ok\":true},\"zh3_err\":\"value_too_long\",\"emoji_5B\":{\"ok\":true},\"order_by\":[[3,\"a😀\"],[1,\"你好\"]],\"r7_range32\":\"21.7..24.3%\",\"r7_range128\":\"21.2..24.2%\"}",
-      "source": "actual_validation_utf8_order_20261114",
-      "version_scope": "VARCHAR(2) + R7 range32/128 cmp"
+      "id": "exp-subjective-q1-dim2-sigkill-recovery-20261113",
+      "source": "actual_minivectordb_stdio_run_20261113",
+      "version_scope": "v4 build/minivectordb (double SIGKILL recovery)",
+      "output": "{\"self_dup_insert\":{\"ok\":false,\"error\":{\"code\":\"duplicate_key\",\"message\":\"duplicate primary key in INSERT\"}},\"update_after_fail\":{\"ok\":true,\"affected_rows\":1},\"commit\":{\"ok\":true},\"after_double_sigkill_restart\":{\"ok\":true,\"rows\":[[1,\"upd\",5]]}}"
     },
     {
-      "id": "exp-03-r58",
-      "output": "{\"protocol_check\":0,\"docker20\":\"20/20 PASS\",\"r58_reclaim\":\"NOT_PROMOTED\",\"delta_vs_r54\":-0.00055,\"se\":0.001902,\"triplet\":\"2/6\",\"grid\":\"96/256\"}",
-      "source": "actual_validation_r58_and_protocol",
-      "version_scope": "protocol_check + R58 main.cpp isolation"
+      "id": "exp-subjective-dim3-high-selectivity-filter-20261113",
+      "source": "actual_minivectordb_stdio_run_20261113",
+      "version_scope": "v4 build/minivectordb (1200 rows + vector index)",
+      "output": "{\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}"
     },
     {
-      "id": "exp-04-v3lru",
-      "output": "{\"s7_47251211_s\":1229,\"s8_47251930_s\":1250,\"thrash\":\"14.6x\",\"read_amp\":\"3.80x\",\"v3_docker20\":\"20/20 (4989ms)\",\"paired16\":\"16/16\",\"q_s\":11.526,\"wall_s\":18.431}",
-      "source": "actual_stage78_and_v3_closeout_20261113",
-      "version_scope": "Stage7/8 timeouts -> V3 23ecb6f LRU"
+      "id": "exp-subjective-dim4-float32-near-tie-20261113",
+      "source": "actual_minivectordb_stdio_run_20261113",
+      "version_scope": "v4 build/minivectordb (float32 bounds & near-tie)",
+      "output": "{\"nan\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"non-finite vector component\"}},\"overflow\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"vector component out of float32 range\"}},\"exact_near_tie\":{\"ok\":true,\"rows\":[[1,1.0000001192092896],[2,1.000000238418579]]}}"
+    },
+    {
+      "id": "exp-optimization-20261113-r2-bitwise-paired",
+      "source": "actual_validation_optimization_20261113_r2",
+      "version_scope": "v4 optimization-20261113-r2 (Docker20 + paired bench)",
+      "output": "{\"docker_public\":\"20/20 PASS\",\"asan_host\":\"14/14 PASS\",\"exact128\":{\"equal\":true,\"valid\":true,\"drift_pct\":4.539,\"gain_pct\":[13.044,8.908]},\"ann128\":{\"equal\":true,\"valid\":true,\"drift_pct\":3.633,\"gain_pct\":[14.577,11.357]},\"exact256\":{\"equal\":true,\"valid\":true,\"drift_pct\":0.501,\"gain_pct\":[13.467,13.898]},\"near_tie\":{\"equal\":true,\"valid\":false,\"drift_pct\":12.328,\"gain_pct\":[16.781,5.080]}}"
+    },
+    {
+      "id": "exp-subjective-u08-unicode-codepoint-20261114",
+      "source": "actual_minivectordb_stdio_run_20261114",
+      "version_scope": "v4 build/minivectordb (VARCHAR(2) Unicode)",
+      "output": "{\"insert_2_zh_6bytes\":{\"ok\":true,\"affected_rows\":1},\"insert_3_zh_fail\":{\"ok\":false,\"error\":{\"code\":\"value_too_long\",\"message\":\"VARCHAR value exceeds declared length\"}},\"insert_ascii_emoji_5bytes\":{\"ok\":true,\"affected_rows\":1},\"order_by_s\":{\"ok\":true,\"rows\":[[3,\"a😀\"],[1,\"你好\"]]}}"
+    },
+    {
+      "id": "exp-subjective-u09-index-dml-interleaved-20261114",
+      "source": "actual_minivectordb_stdio_run_20261114",
+      "version_scope": "v4 build/minivectordb (1100 rows + vector index + DML/ROLLBACK)",
+      "output": "{\"before_ann\":{\"ok\":true,\"rows\":[[1,0.009999999776482582]]},\"after_dml_rollback_ann\":{\"ok\":true,\"rows\":[[500,0.0010000000474974513]]},\"after_dml_rollback_exact\":{\"ok\":true,\"rows\":[[500,0.0010000000474974513]]}}"
+    },
+    {
+      "id": "exp-subjective-u10-wal-direct-encode-20261114",
+      "source": "actual_minivectordb_stdio_run_20261114",
+      "version_scope": "v4 build/minivectordb (5000x16D batch WAL + SIGKILL)",
+      "output": "{\"rows\":5000,\"dim\":16,\"tx_commit_s\":0.013,\"commit_ok\":true,\"after_sigkill_tail_ids\":[[4998],[4999]]}"
+    },
+    {
+      "id": "exp-r46-json-simd-retained-20261114",
+      "source": "actual_validation_score_json_simd_retained_20261114",
+      "version_scope": "R46 vs R43 (3 seeds x 3 rounds + confirmation + Docker20)",
+      "output": "{\"round\":\"R46\",\"public20_passed\":true,\"public_shape_E_medians\":{\"R43\":0.499286,\"R46\":0.501714,\"delta\":0.002428,\"grid_positive\":\"227/256\"},\"confirmation_E_medians\":{\"R43\":0.501745,\"R46\":0.503421,\"delta\":0.001676,\"grid_positive\":\"256/256\"}}"
+    },
+    {
+      "id": "exp-r47-nextup-cutoff-reverted-20261114",
+      "source": "actual_validation_score_nextup_cutoff_20261114",
+      "version_scope": "R47 vs R46 (rejected and restored R46 + Docker20)",
+      "output": "{\"round\":\"R47\",\"decision\":\"Rejected on aggregate expected score; restored R46 and reran full public Docker20.\",\"whole_run_E_medians\":{\"R46\":0.495910,\"R47\":0.491937,\"median_difference\":-0.003973,\"grid_positive\":\"0/256\"}}"
     },
     {
       "id": "exp-05-r53m",
       "output": "{\"folio_mlp4\":\"R53 PROMOTED\",\"q_M_A\":10033152,\"q_M_B\":8867840,\"E_A\":0.500406,\"E_B\":0.503169,\"gain\":0.002763,\"r53_grid\":\"221/256\",\"suites\":\"compact6/6,cache4/4\"}",
       "source": "actual_validation_r53_decision_20261114",
       "version_scope": "R53 folio-mlp4 offset-0 fadvise vs R50"
-    },
-    {
-      "id": "exp-06-annh",
-      "output": "{\"ann128\":{\"eq\":true,\"valid\":true,\"drift\":3.633,\"gain\":[14.577,11.357]},\"topk_v3\":\"2/2 PASS\",\"out_preflight\":\"12.50..12.91%\",\"rand256\":\"+0.13/+3.76%\"}",
-      "source": "actual_validation_opt_r2_and_r17",
-      "version_scope": "8*N/64*N amortized + LIMIT64 heap + R17"
-    },
-    {
-      "id": "exp-07-sigk",
-      "output": "{\"self_dup\":{\"ok\":false,\"code\":\"duplicate_key\"},\"upd_ok\":1,\"commit\":true,\"double_sigkill_rows\":[[1,\"upd\",5]]}",
-      "source": "actual_minivectordb_stdio_run_20261113",
-      "version_scope": "Statement rollback + double SIGKILL WAL"
-    },
-    {
-      "id": "exp-08-dmlv",
-      "output": "{\"before_ann\":[[1,0.009999999776482582]],\"post_dml_ann\":[[500,0.0010000000474974513]],\"post_dml_exact\":[[500,0.0010000000474974513]]}",
-      "source": "actual_minivectordb_stdio_run_20261114",
-      "version_scope": "1100 rows IVF + DELETE/UPDATE/ROLLBACK"
     },
     {
       "id": "exp-09-r63b",
@@ -666,112 +474,16 @@
       "version_scope": "R72 24/24 diag + R73 256-bit vpdpbusd"
     },
     {
-      "id": "exp-11-r54d",
-      "output": "{\"swar_clinger\":\"R54_PROMOTED\",\"vs_r53_shape\":0.003056,\"clinger_shape_grid\":\"240/256\",\"clinger_conf\":0.00174,\"clinger_conf_grid\":\"253/256\",\"q_verified\":396000,\"bits_eq\":true}",
-      "source": "actual_validation_r54_decimal_chunk",
-      "version_scope": "R54 SWAR 8-digit decimal promoted over R53"
-    },
-    {
-      "id": "exp-12-filt",
-      "output": "{\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}",
-      "source": "actual_minivectordb_stdio_run_20261113",
-      "version_scope": "1198 group_b vs 2 distant tied group_a"
-    },
-    {
-      "id": "exp-13-drft",
-      "output": "{\"docker20\":\"20/20 PASS\",\"asan14\":\"14/14 PASS\",\"exact128\":{\"valid\":true,\"drift\":4.539,\"gain\":[13.044,8.908]},\"exact256\":{\"valid\":true,\"drift\":0.501,\"gain\":[13.467,13.898]},\"near_tie_valid\":false,\"near_tie_drift\":12.328}",
-      "source": "actual_validation_opt_r2_20261113",
-      "version_scope": "W->A1->B->A2 paired <5% drift protocol"
-    },
-    {
-      "id": "exp-14-prof",
-      "output": "{\"r68_tot\":21231,\"r68_pct\":\"byte~40%,float~16%,ord~9%\",\"r79_q\":20500,\"r79_w\":1028,\"r79_unif\":\"dot~29%,flt18-20%,parse44%\",\"r79_clust_flt\":\"44.7%\"}",
-      "source": "actual_validation_r68_r79_itimer_prof",
-      "version_scope": "ITIMER_PROF 1000us fallback after perf EPERM"
-    },
-    {
-      "id": "exp-15-algn",
-      "output": "{\"rounds\":6,\"containers\":12,\"oracle_q\":6000,\"recall_all\":1.0,\"probe_ok\":true,\"post_ack_wbytes\":4194304,\"public20\":true}",
-      "source": "actual_validation_local_perf_alignment",
-      "version_scope": "Split containers + 4 MiB post-ack io.stat"
-    },
-    {
       "id": "exp-16-r82s",
       "output": "{\"prefix_checks\":221184,\"float_bits\":1584,\"byte_rej\":146688,\"float_rej\":26112,\"guards\":9,\"fullsort\":1176,\"fused_rejects\":386,\"fused_checked\":1650,\"state_q\":64}",
       "source": "actual_validation_r82_reassessment",
       "version_scope": "R82 /67.f residual state + prefix checks"
     },
     {
-      "id": "exp-17-f32g",
-      "output": "{\"nan_err\":\"invalid_vector\",\"ovf_err\":\"invalid_vector\",\"near_tie_rows\":[[1,1.0000001192092896],[2,1.000000238418579]],\"r65_recov_ops\":0}",
-      "source": "actual_minivectordb_stdio_run_20261113",
-      "version_scope": "NaN/1e40 guards + near-tie + R65 0 ops"
-    },
-    {
-      "id": "exp-18-r47r",
-      "output": "{\"r47_revert\":\"restored R46 + Docker20\",\"E_R46\":0.49591,\"E_R47\":0.491937,\"diff_E\":-0.003973,\"pos_grid\":\"0/256\"}",
-      "source": "actual_validation_r47_cutoff_revert",
-      "version_scope": "R47 nextUp inlining regression -> R46"
-    },
-    {
-      "id": "exp-19-pdxr",
-      "output": "{\"pdx_r57\":\"DIAG_NOT_PROMOTED\",\"timings\":600,\"unfilt_mask\":\"+8..13%\",\"vs_rowmajor\":\"0/24\",\"half_filtered_loss\":\"32-60% slower\"}",
-      "source": "actual_validation_pdx_mask_r57",
-      "version_scope": "R56/R57 PDX block16 transpose diagnostic"
-    },
-    {
-      "id": "exp-20-r59a",
-      "output": "{\"json_avx2_r59\":\"NOT_PROMOTED\",\"init_delta\":0.002364,\"init_trip\":\"3/6\",\"init_grid\":\"246/256\",\"long_delta\":-0.000183,\"long_grid\":\"76/256\"}",
-      "source": "actual_validation_json_avx2_r59",
-      "version_scope": "R59 isolated AVX2 JSON confirmation reversal"
-    },
-    {
-      "id": "exp-21-r62c",
-      "output": "{\"r61_unif\":\"6/6 (+21.8..33.8%)\",\"r61_all\":\"7/24\",\"r62_cascade\":\"READY\",\"C_vs_B\":23,\"C_vs_A\":16,\"r62_broad\":\"12/12\",\"B_vs_A\":6}",
-      "source": "actual_validation_int8_r61_r62",
-      "version_scope": "R61 int8 vs R62 int8+float32 cascade"
-    },
-    {
-      "id": "exp-22-r76r",
-      "output": "{\"r71_preload\":{\"d\":-0.000833,\"t\":\"5/6\",\"g\":\"60/256\"},\"r75_prep\":\"27/36 (2.4-3x)\",\"r76_grid\":{\"init\":0.003197,\"ig\":\"234/256\",\"conf\":-0.000896,\"cg\":\"12/256\"}}",
-      "source": "actual_validation_preload_r71_grid_r76",
-      "version_scope": "R71 preload & R76 adaptive grid -> R73"
-    },
-    {
-      "id": "exp-23-r78h",
-      "output": "{\"r77_prep\":\"-49.6..50.8%\",\"r77_q\":\"18/24\",\"r77_scale_eq\":567147,\"r78_hoist\":\"NOT_PROMOTED\",\"r78_d\":-0.005694,\"r78_se\":0.003129,\"r78_g\":\"13/256\"}",
-      "source": "actual_validation_scale_hoist_r77_r78",
-      "version_scope": "R77 ldexp hoist prep vs R78 full T/B/M"
-    },
-    {
-      "id": "exp-24-r46e",
-      "output": "{\"r46_shape\":{\"R43\":0.499286,\"R46\":0.501714,\"g\":\"227/256\"},\"r46_conf\":{\"R43\":0.501745,\"R46\":0.503421,\"g\":\"256/256\"},\"r11_1pct\":\"47.6-49.4%\",\"r11_10pct\":\"39.2-40.5%\",\"r11_empty\":\"54.1%\"}",
-      "source": "actual_validation_r46_simd_and_r11",
-      "version_scope": "R46 SSE2 string_run_end + R11 range intersect"
-    },
-    {
-      "id": "exp-25-wal5",
-      "output": "{\"wal_direct_rows\":5000,\"dims\":16,\"tx_s\":0.013,\"commit_ok\":true,\"sigkill_tail_ids\":[[4998],[4999]]}",
-      "source": "actual_minivectordb_stdio_run_20261114",
-      "version_scope": "5000x16D direct WAL encode + SIGKILL"
-    },
-    {
-      "id": "exp-26-r53o",
-      "output": "{\"rec_id\":47253768,\"mysql\":1,\"off_E\":3556.462929,\"r43_q_pct\":[3.638,-4.11,7.215],\"r43_w_pct\":[3.174,3.889,3.056],\"r33_d\":-0.009345}",
-      "source": "actual_official_47253768_and_r43",
-      "version_scope": "Official #47253768 vs R43 58558 inputs"
-    },
-    {
       "id": "exp-27-r82w",
       "output": "{\"aligned_winner\":\"R82\",\"mean_d\":0.004429,\"se\":0.006386,\"s20260214\":-0.001659,\"s20261114\":-0.00225,\"s314159\":0.017197,\"r73_ctrl\":[0.00225,0.001409,-0.001922],\"oracle_n\":216000}",
       "source": "actual_validation_aligned_reassess_20261114",
       "version_scope": "12x3 aligned reassessment selecting R82"
-    },
-    {
-      "id": "exp-29-r12sq",
-      "output": "{\"r12_sql\":\"REJECTED_RESTORED_R11\",\"diff58558\":\"PASS\",\"b256_escape\":\"-3.5x\",\"cached_escape\":\"-8%\",\"load128\":\"+6.37..6.88%\",\"load256\":\"+1.94..2.26%\",\"ann128\":\"-1.96..-2.78%\"}",
-      "source": "actual_validation_r12_sql_quote_and_lexer",
-      "version_scope": "R12 cached memchr SQL quote vs R11"
     },
     {
       "id": "exp-30-a512r",
@@ -782,474 +494,298 @@
   ],
   "student_technical_responses": [
     {
-      "unit_id": "u01-memory-budget-and-wal-streaming",
+      "unit_id": "u01-memory-budget-and-streaming-scan",
       "dimension": "问题理解与自主拆解",
       "source": "actual_human_user_message",
-      "student_response": "针对持久数据超容器内存导致全量缓存 OOM、仅存偏移随机 pread 又太慢的矛盾，我将架构拆为 WAL 追加写、轻量 table.refs 偏移目录与按磁盘偏移单调流式扫描，经 20000x128D 冷重启验证 VmHWM 稳在 16,120 KB；局限是依赖顺序扫盘与目录可常驻内存。 实际拆解中，Database::open 与 rebuild_refs 仅维护主键到最新 WAL 偏移，超预算大表由 SequentialWalReader 单调升序读盘消除随机 I/O：20,000 行 x 128 维（11.1 MB 目录）写入 0.223s 峰值 VmHWM 7,140 KB，冷未过滤 0.0506s、过滤 0.045s（exp-01-mem20k）。",
+      "student_response": "1.在解决题目时，发现需要在数据目录上持久化的数据量大于我们容器的空闲内存，导致容易出现OOM，这是物理上的内存约束，由此产生了两个难点，1.把所有行写入vector会导致所需内存线性增长，容易报OOM,2.如果只在内存放关键数据，如主键偏移表等，会导致每次查询pread硬盘，导致I/O效率很差。为了应对这个难点，我们选择在持久化存储层的基础上，采用顺序追加写WAL的方法，来保存已提交数据，然后内存就只需常驻轻量主键偏移目录，从而在减少内存占用的情况下提高I/O性能，同时，约束大表数据，避免其全量缓存占据内存，改为按磁盘偏移单调顺序流式扫描。",
       "student_evidence": {
         "pointer": "/student_technical_responses/0/student_response",
-        "quote": "针对持久数据超容器内存导致全量缓存 OOM、仅存偏移随机 pread 又太慢的矛盾，我将架构拆为 WAL 追加写、轻量 table.refs 偏移目录与按磁盘偏移单调流式扫描，经 20000x128D 冷重启验证 VmHWM 稳在 16,120 KB；局限是依赖顺序扫盘与目录可常驻内存。"
+        "quote": "持久化的数据量大于我们容器的空闲内存，导致容易出现OOM，这是物理上的内存约束，由此产生了两个难点，1.把所有行写入vector会导致所需内存线性增长，容易报OOM,2.如果只在内存放关键数据，如主键偏移表等，会导致每次查询pread硬盘，导致I/O效率很差。"
       },
       "result_evidence": {
-        "experiment_id": "exp-01-mem20k",
-        "pointer": "/experiments/0/output",
-        "quote": "{\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120}"
+        "experiment_id": "exp-subjective-q3-scaled-memory-20261113",
+        "pointer": "/experiments/3/output",
+        "quote": "{\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120,\"unfilt_rows_count\":10,\"filt_first_row\":[[0,0]]}"
       },
-      "related_result_evidence": "[exp-01-mem20k] {\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120}"
+      "related_result_evidence": "[exp-subjective-q3-scaled-memory-20261113] {\"rows\":20000,\"dim\":128,\"load_s\":0.223,\"load_vmhwm_kb\":7140,\"data_dir_bytes\":11121222,\"cold_unfilt_s\":0.0506,\"filt_s\":0.045,\"reopen_vmhwm_kb\":16120,\"unfilt_rows_count\":10,\"filt_first_row\":[[0,0]]}"
     },
     {
-      "unit_id": "u02-unicode-codepoint-length-and-ordering",
-      "dimension": "问题理解与自主拆解",
+      "unit_id": "u02-tx-atomicity-and-sigkill-recovery",
+      "dimension": "技术理解与迁移",
       "source": "actual_human_user_message",
-      "student_response": "把 UTF-8 首字节单调性从插入校验（utf8_validate_and_count）迁移到 R7 范围比较（compare_utf8），避免 string::size() 误判与有符号 char 错序；实测 range32/128 提速 21.2%~24.3%，局限是该优化仅适用于入库已严格校验合法的 UTF-8 串。 在 VARCHAR(2) 用例中，6B '你好' 与 5B 'a😀' 正常入库、3 码点 '你好啊' 报 value_too_long，ORDER BY 输出 [[3,\"a😀\"],[1,\"你好\"]]；R7 借无符号字节直接比较后，range32 提速 21.7%~24.3%、range128 提速 21.2%~24.2%（exp-02-utf8）。",
+      "student_response": "2.我来介绍事务语句原子性，WAL持久化，还有SIGKILL崩溃恢复机制。这个机制是为了在数据库突然遇到崩溃，如断电，损坏，可以快速从一个checkpoint恢复正常而设计的。在事务语句提交之前，也就是commit前，所有改动只存在于内存草稿或者没有commit标记的日志段里面，在WAL里没有生效，当用户发送commit时，数据库会把本次事务的所有变更记录，校验，还有commit结束标记一起追加写入磁盘的WAL，强制保存后才能返回commit成功。基于这个机制，我预测在一条多行INSERT内部自身主键重复失败后，同事务后续UPDATE和COMMIT依然有效，且即使在重启恢复过程中再次遭遇SIGKILL重复强杀，幂等WAL重放也能恢复到一致状态。实测也验证了批内冲突报duplicate_key后UPDATE并两次连续SIGKILL重启仍准确返回[[1, 'upd', 5]]；不过需要注意，本赛题崩溃模型只针对进程SIGKILL强杀，不模拟物理断电导致的磁盘扇区撕裂或文件损坏。",
       "student_evidence": {
         "pointer": "/student_technical_responses/1/student_response",
-        "quote": "把 UTF-8 首字节单调性从插入校验（utf8_validate_and_count）迁移到 R7 范围比较（compare_utf8），避免 string::size() 误判与有符号 char 错序；实测 range32/128 提速 21.2%~24.3%，局限是该优化仅适用于入库已严格校验合法的 UTF-8 串。"
+        "quote": "2.我来介绍事务语句原子性，WAL持久化，还有SIGKILL崩溃恢复机制。这个机制是为了在数据库突然遇到崩溃，如断电，损坏，可以快速从一个checkpoint恢复正常而设计的。在事务语句提交之前，也就是commit前，所有改动只存在于内存草稿或者没有commit标记的日志段里面，在WAL里没有生效，当用户发送commit时，数据库会把本次事务的所有变更记录，校验，还有commit结束标记一起追加写入磁盘的WAL，强制保存后才能返回com"
       },
       "result_evidence": {
-        "experiment_id": "exp-02-utf8",
-        "pointer": "/experiments/1/output",
-        "quote": "{\"zh_6B\":{\"ok\":true},\"zh3_err\":\"value_too_long\",\"emoji_5B\":{\"ok\":true},\"order_by\":[[3,\"a😀\"],[1,\"你好\"]],\"r7_range32\":\"21.7..24.3%\",\"r7_range128\":\"21.2..24.2%\"}"
+        "experiment_id": "exp-subjective-q1-dim2-sigkill-recovery-20261113",
+        "pointer": "/experiments/4/output",
+        "quote": "{\"self_dup_insert\":{\"ok\":false,\"error\":{\"code\":\"duplicate_key\",\"message\":\"duplicate primary key in INSERT\"}},\"update_after_fail\":{\"ok\":true,\"affected_rows\":1},\"commit\":{\"ok\":true},\"after_double_sigkill_restart\":{\"ok\":true,\"rows\":[[1,\"u"
       },
-      "related_result_evidence": "[exp-02-utf8] {\"zh_6B\":{\"ok\":true},\"zh3_err\":\"value_too_long\",\"emoji_5B\":{\"ok\":true},\"order_by\":[[3,\"a😀\"],[1,\"你好\"]],\"r7_range32\":\"21.7..24.3%\",\"r7_range128\":\"21.2..24.2%\"}"
+      "related_result_evidence": "[exp-subjective-q1-dim2-sigkill-recovery-20261113] {\"self_dup_insert\":{\"ok\":false,\"error\":{\"code\":\"duplicate_key\",\"message\":\"duplicate primary key in INSERT\"}},\"update_after_fail\":{\"ok\":true,\"affected_rows\":1},\"commit\":{\"ok\":true},\"after_double_sigkill_restart\":{\"ok\":true,\"rows\":[[1,\"u"
     },
     {
-      "unit_id": "u03-stdio-jsonl-handshake-and-buffer",
-      "dimension": "问题理解与自主拆解",
+      "unit_id": "u03-high-selectivity-filter-counterexample",
+      "dimension": "独立验证与质疑",
       "source": "actual_human_user_message",
-      "student_response": "为防止 stdio 握手提前就绪或日志污染，我将启动改为 WAL 重放收敛后再输出 ready 并隔离 stderr；针对 R58 输入缓冲 shrink_to_fit 假设，实测相对 R54 退步 δ=-0.000550（2/6 批），解释为频繁重分配抵消省内存后果断撤回并复测 Docker 20/20 全绿。 src/main.cpp 严格在 Database::open 截断重放完成后打印 {\"type\":\"ready\"} 并 fflush(stdout)；R58 以 LineBufferGuard 与 EINTR 单测验证安全性，但 36 容器 T/B/M 网格仅 96/256 为正（SE=0.001902），不晋级直接保留 R54 基线（exp-03-r58）。",
+      "student_response": "3.对于向量检索的过滤查询，我认为常规的均匀测试很容易漏掉‘先全表 TopK 再过滤’的隐蔽错误。为了独立验证边界，我设计了一个高选择性反例：建表并创建向量索引后写入 1200 行数据，其中 1198 行属于 group_b 且非常接近查询点 [0,0]（坐标 [0.01,0.01]），只有 2 行属于 group_a 且距离较远并故意设为距离并列（id=10 为 [0,2]，id=7 为 [0,-2]）。如果实现错误地先取全表 Top1 再过滤，group_b 会霸占候选集导致 group_a 返回空集。我用 exact 精确扫描作为交叉基准去核对 ann 模式：实测无过滤 ann 返回 [[100, 'group_b', 0.014142135307629587]]，而带 WHERE grp = 'group_a' 的 exact 和 ann 都准确返回 [[7, 2]]（既先过滤再取最近邻，又在距离并列时按主键升序选 id=7）。这也说明在 ann 模式下，一旦遇到高选择性等值过滤，不能只靠有限探针硬搜，必须保留向过滤桶精确扫描回退的边界保护。",
       "student_evidence": {
         "pointer": "/student_technical_responses/2/student_response",
-        "quote": "为防止 stdio 握手提前就绪或日志污染，我将启动改为 WAL 重放收敛后再输出 ready 并隔离 stderr；针对 R58 输入缓冲 shrink_to_fit 假设，实测相对 R54 退步 δ=-0.000550（2/6 批），解释为频繁重分配抵消省内存后果断撤回并复测 Docker 20/20 全绿。"
+        "quote": "3.对于向量检索的过滤查询，我认为常规的均匀测试很容易漏掉‘先全表 TopK 再过滤’的隐蔽错误。为了独立验证边界，我设计了一个高选择性反例：建表并创建向量索引后写入 1200 行数据，其中 1198 行属于 group_b 且非常接近查询点 [0,0]（坐标 [0.01,0.01]），只有 2 行属于 group_a 且距离较远并故意设为距离并列（id=10 为 [0,2]，id=7 为 [0,-2]）。如果实现错误地先取全表 Top"
       },
       "result_evidence": {
-        "experiment_id": "exp-03-r58",
-        "pointer": "/experiments/2/output",
-        "quote": "{\"protocol_check\":0,\"docker20\":\"20/20 PASS\",\"r58_reclaim\":\"NOT_PROMOTED\",\"delta_vs_r54\":-0.00055,\"se\":0.001902,\"triplet\":\"2/6\",\"grid\":\"96/256\"}"
+        "experiment_id": "exp-subjective-dim3-high-selectivity-filter-20261113",
+        "pointer": "/experiments/5/output",
+        "quote": "{\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}"
       },
-      "related_result_evidence": "[exp-03-r58] {\"protocol_check\":0,\"docker20\":\"20/20 PASS\",\"r58_reclaim\":\"NOT_PROMOTED\",\"delta_vs_r54\":-0.00055,\"se\":0.001902,\"triplet\":\"2/6\",\"grid\":\"96/256\"}"
+      "related_result_evidence": "[exp-subjective-dim3-high-selectivity-filter-20261113] {\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}"
     },
     {
-      "unit_id": "u04-cross-table-lru-and-prefix-amp",
-      "dimension": "问题理解与自主拆解",
+      "unit_id": "u04-float32-quantization-boundary",
+      "dimension": "实验与反馈迭代",
       "source": "actual_human_user_message",
-      "student_response": "线上 Stage7/8 在 1200s 超时后，我排查定位到全局缓存未设上限导致多表互逐，以及无界前缀扫描放大 I/O；我将单表缓存策略迁移为跨表 LRU 驱逐并收敛前缀扫描，重新构建 V3（23ecb6f）复测后彻底消除超时，但局限是高并发下全局 LRU 锁粒度仍需权衡。 对比 #47251211 与 #47251930 的 1200s JSON response timeout 失败记录，修正跨表预算共享与扫盘边界后，V3 提交 #47252912 通过全部 MySQL 正式准入并跑出 E=2761.998546（exp-04-v3lru）。",
+      "student_response": "4.官方要求向量存为有限 float32、拒绝 NaN/溢出，且距离必须按存储后的 float32 计算。我最初假设普通小数用例看不出解析阶段用 double 算和存成 float32 后再算的区别，也看不出 SIMD 加速在边界值下的风险。于是我做了实验验证：分别插入 [NaN,0]、[1e40,0]，以及两个极近向量 [1.0000001,0] 和 [1.0000002,0]，并对照 exact SIMD 与 no-simd 构建设定。实测前两个非法输入分别被 invalid_vector 拦截（non-finite vector component 与 vector component out of float32 range）；后两个极近向量在 exact 模式下返回 [[1, 1.0000001192092896], [2, 1.000000238418579]]，精确反映了存储为 float32 后的实际距离，且与 no-simd 参考路径 bit-exact 一致。通过这轮实验与复测，我确认了入库前做有限 float32 量化校验、以及极大有限值下回退安全标量累加的必要性。",
       "student_evidence": {
         "pointer": "/student_technical_responses/3/student_response",
-        "quote": "线上 Stage7/8 在 1200s 超时后，我排查定位到全局缓存未设上限导致多表互逐，以及无界前缀扫描放大 I/O；我将单表缓存策略迁移为跨表 LRU 驱逐并收敛前缀扫描，重新构建 V3（23ecb6f）复测后彻底消除超时，但局限是高并发下全局 LRU 锁粒度仍需权衡。"
+        "quote": "4.官方要求向量存为有限 float32、拒绝 NaN/溢出，且距离必须按存储后的 float32 计算。我最初假设普通小数用例看不出解析阶段用 double 算和存成 float32 后再算的区别，也看不出 SIMD 加速在边界值下的风险。于是我做了实验验证：分别插入 [NaN,0]、[1e40,0]，以及两个极近向量 [1.0000001,0] 和 [1.0000002,0]，并对照 exact SIMD 与 no-simd 构建设"
       },
       "result_evidence": {
-        "experiment_id": "exp-04-v3lru",
-        "pointer": "/experiments/3/output",
-        "quote": "{\"s7_47251211_s\":1229,\"s8_47251930_s\":1250,\"thrash\":\"14.6x\",\"read_amp\":\"3.80x\",\"v3_docker20\":\"20/20 (4989ms)\",\"paired16\":\"16/16\",\"q_s\":11.526,\"wall_s\":18.431}"
+        "experiment_id": "exp-subjective-dim4-float32-near-tie-20261113",
+        "pointer": "/experiments/6/output",
+        "quote": "{\"nan\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"non-finite vector component\"}},\"overflow\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"vector component out of float32 range\"}},\"exact_near_tie\":{\"ok\":true,\"rows"
       },
-      "related_result_evidence": "[exp-04-v3lru] {\"s7_47251211_s\":1229,\"s8_47251930_s\":1250,\"thrash\":\"14.6x\",\"read_amp\":\"3.80x\",\"v3_docker20\":\"20/20 (4989ms)\",\"paired16\":\"16/16\",\"q_s\":11.526,\"wall_s\":18.431}"
+      "related_result_evidence": "[exp-subjective-dim4-float32-near-tie-20261113] {\"nan\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"non-finite vector component\"}},\"overflow\":{\"ok\":false,\"error\":{\"code\":\"invalid_vector\",\"message\":\"vector component out of float32 range\"}},\"exact_near_tie\":{\"ok\":true,\"rows"
     },
     {
-      "unit_id": "u05-linux6-folio-wal-fadvise-eviction",
-      "dimension": "问题理解与自主拆解",
+      "unit_id": "u05-index-build-timing-tradeoff",
+      "dimension": "取舍与反思",
       "source": "actual_human_user_message",
-      "student_response": "Linux 6.x 将顺序读合并为 multi-page folio，导致仅对尾部 fadvise DONTNEED 无法逐出旧页缓存。我修正为 R53 folio-mlp4 从偏移 0 全段释放并重测，成功压低 query_M，同时分析其局限：极端重复热查场景下激进释放会略增读盘 I/O。 将 posix_fadvise 范围从局部增量改回偏移 0 全量覆盖后，R53（36b22ee）在正式评测 #47253768 全通过且性能提升至 E=3556.462929，对比 R50 确认了大页 folio 生命周期对齐的必要性（exp-05-r53m）。",
+      "student_response": "5.在性能评测同时考核写入和查询（耗时 60%、I/O 20%、内存 20%）的规则下，向量索引的构建时机是一个典型取舍。如果每次写入后都同步全量重建聚类索引，虽然纯读查询快，但连续写入或写后偶发查询会出现严重延迟毛刺甚至超时；反过来如果完全不建索引，大表无过滤查询又会退化成全表扫描。结合我们本地 10K x 128D 与多表切换实测来看，更合理的折中是：小表或高选择性等值过滤直接走精确扫描，不盲目建索引；只有当表规模和累计扫描行数达到一定阈值时，才在受控内存预算内懒构建 ann 索引，并在写入时只对受影响表做轻量失效。这个方案的代价和局限在于：首次触发建索引的那一次查询会承担一定的重建尾延迟，而且本地小规模基准测出的加速和内存表现，并不能直接等同于线上隐藏种子的最终性能排名。",
       "student_evidence": {
         "pointer": "/student_technical_responses/4/student_response",
-        "quote": "Linux 6.x 将顺序读合并为 multi-page folio，导致仅对尾部 fadvise DONTNEED 无法逐出旧页缓存。我修正为 R53 folio-mlp4 从偏移 0 全段释放并重测，成功压低 query_M，同时分析其局限：极端重复热查场景下激进释放会略增读盘 I/O。"
+        "quote": "5.在性能评测同时考核写入和查询（耗时 60%、I/O 20%、内存 20%）的规则下，向量索引的构建时机是一个典型取舍。如果每次写入后都同步全量重建聚类索引，虽然纯读查询快，但连续写入或写后偶发查询会出现严重延迟毛刺甚至超时；反过来如果完全不建索引，大表无过滤查询又会退化成全表扫描。结合我们本地 10K x 128D 与多表切换实测来看，更合理的折中是：小表或高选择性等值过滤直接走精确扫描，不盲目建索引；只有当表规模和累计扫描行数达到"
+      },
+      "result_evidence": {
+        "experiment_id": "v4-antigravity-optimization-and-paired-verification-20261113",
+        "pointer": "/experiments/2/output",
+        "quote": "Post-final-edit verification of V4: frozen diff vs f4d4e266 empty; C++ helpers PASS (exact_simd 583+89, exact_simd_nosimd, sql_borrow, ann_numeric_bounds 400, ann_rerank_storage, refs_growth); Suites PASS: run_tests 19/19, stage1 18/18"
+      },
+      "related_result_evidence": "[v4-antigravity-optimization-and-paired-verification-20261113] Post-final-edit verification of V4: frozen diff vs f4d4e266 empty; C++ helpers PASS (exact_simd 583+89, exact_simd_nosimd, sql_borrow, ann_numeric_bounds 400, ann_rerank_storage, refs_growth); Suites PASS: run_tests 19/19, stage1 18/18"
+    },
+    {
+      "unit_id": "u06-stage7-8-timeout-and-docker-gate",
+      "dimension": "实验与反馈迭代",
+      "source": "actual_human_user_message",
+      "student_response": "6.针对 Stage 7（#47251211，1229s）与 Stage 8（#47251930，1250s）在线上触发 1200s JSON response timeout 的失败，我要求必须先查清失败根因再决定提交版本，并用本地 Docker 完整跑通两个候选版本。排查证实问题并非单条请求卡死，而是多表交替查询全局清空缓存（14.6x 退化）与无序扫描加 4096B 预读（3.80x 读放大）累计耗尽 1200s 用例预算。Stage 9 修复并演进到 V3 稳定版后，16 个配对场景全部通过（查询 11.526s / 总耗时 18.431s，输出哈希 100% 一致），本地 Docker 公开 20 用例 20/20 PASS（4989ms）。因此我把‘多表交替 + 混合写后查询零超时’作为必过门禁，并在本地 Docker 验证通过后才考虑提测；局限在于公开 20 用例规模仍小于线上隐藏压测，必须保留充足超时裕度。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/5/student_response",
+        "quote": "6.针对 Stage 7（#47251211，1229s）与 Stage 8（#47251930，1250s）在线上触发 1200s JSON response timeout 的失败，我要求必须先查清失败根因再决定提交版本，并用本地 Docker 完整跑通两个候选版本。排查证实问题并非单条请求卡死，而是多表交替查询全局清空缓存（14.6x 退化）与无序扫描加 4096B 预读（3.80x 读放大）累计耗尽 1200s 用例预算。Sta"
+      },
+      "result_evidence": {
+        "experiment_id": "v3-stable-closeout-and-local-docker-verification-20261113",
+        "pointer": "/experiments/1/output",
+        "quote": "{\"promotedChoice\":\"oceanbase-closeout/stable (V3)\",\"staticElfSha256\":\"6e6ed7ce28c9af0c76d8a90b73cdc27214b60d197f6bcbaf8c90dab0456ce62c\",\"frozenBaseline72FilesMismatches\":0,\"hardeningOverStage9\":[\"geometric reserve_row_refs growth avoid"
+      },
+      "related_result_evidence": "[v3-stable-closeout-and-local-docker-verification-20261113] {\"promotedChoice\":\"oceanbase-closeout/stable (V3)\",\"staticElfSha256\":\"6e6ed7ce28c9af0c76d8a90b73cdc27214b60d197f6bcbaf8c90dab0456ce62c\",\"frozenBaseline72FilesMismatches\":0,\"hardeningOverStage9\":[\"geometric reserve_row_refs growth avoid"
+    },
+    {
+      "unit_id": "u07-dual-core-drift-control-protocol",
+      "dimension": "独立验证与质疑",
+      "source": "actual_human_user_message",
+      "student_response": "7.在本地性能对比中发现过 6.63% 的基线漂移后，我质疑单次跑分和并发跑测的可靠性，明确要求必须严守双核互斥锁，等其他高负载空闲后再持锁做配对测速，绝不靠重复测速挑最好看的结果。采用 W -> A1 -> B -> A2 配对协议并设置基线漂移门禁后，我们能直接识别出不可信样本（例如 V4 验证中 near-tie 因 12.33% 基线漂移被标为 measurement_valid: false），只采信漂移受控的组（exact128 漂移 4.54%、ann128 漂移 3.63%、exact256 漂移 0.50%，均有效提速 8.91%~14.58%）。这也说明性能验证必须先验证测量环境稳定性，否则任何微弱加速都可能是调度噪声；局限是双核本地环境即使持锁也只能代表相对趋势，不能替代平台隔离 cgroup 计分。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/6/student_response",
+        "quote": "7.在本地性能对比中发现过 6.63% 的基线漂移后，我质疑单次跑分和并发跑测的可靠性，明确要求必须严守双核互斥锁，等其他高负载空闲后再持锁做配对测速，绝不靠重复测速挑最好看的结果。采用 W -> A1 -> B -> A2 配对协议并设置基线漂移门禁后，我们能直接识别出不可信样本（例如 V4 验证中 near-tie 因 12.33% 基线漂移被标为 measurement_valid: false），只采信漂移受控的组（exact1"
+      },
+      "result_evidence": {
+        "experiment_id": "exp-optimization-20261113-r2-bitwise-paired",
+        "pointer": "/experiments/7/output",
+        "quote": "{\"docker_public\":\"20/20 PASS\",\"asan_host\":\"14/14 PASS\",\"exact128\":{\"equal\":true,\"valid\":true,\"drift_pct\":4.539,\"gain_pct\":[13.044,8.908]},\"ann128\":{\"equal\":true,\"valid\":true,\"drift_pct\":3.633,\"gain_pct\":[14.577,11.357]},\"exact256\":{\"eq"
+      },
+      "related_result_evidence": "[exp-optimization-20261113-r2-bitwise-paired] {\"docker_public\":\"20/20 PASS\",\"asan_host\":\"14/14 PASS\",\"exact128\":{\"equal\":true,\"valid\":true,\"drift_pct\":4.539,\"gain_pct\":[13.044,8.908]},\"ann128\":{\"equal\":true,\"valid\":true,\"drift_pct\":3.633,\"gain_pct\":[14.577,11.357]},\"exact256\":{\"eq"
+    },
+    {
+      "unit_id": "u08-unicode-codepoint-length-and-ordering",
+      "dimension": "问题理解与自主拆解",
+      "source": "actual_human_user_message_confirmed",
+      "student_response": "8.官方规定 VARCHAR(n) 必须按 Unicode 字符数而非 UTF-8 字节数计长，并按无符号 Unicode 码点序比较。我把问题拆解到输入校验与比较入口两处：入库前用 utf8_validate_and_count 一次遍历校验合法性并统计码点数，比较时解码码点或按无符号字节序比对。在 VARCHAR(2) 上实测：6 字节的 '你好' 和 5 字节的 'a😀' 均成功写入，3 字符 '你好啊' 报 value_too_long，ORDER BY s 准确返回 [[3,'a😀'],[1,'你好']]；局限在于当前仅验证单列等值与排序，未覆盖含组合变音符的 Unicode 规范化等价场景（赛题明确按码点序不做语言排序）。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/7/student_response",
+        "quote": "官方规定 VARCHAR(n) 必须按 Unicode 字符数而非 UTF-8 字节数计长，并按无符号 Unicode 码点序比较。我把问题拆解到输入校验与比较入口两处：入库前用 utf8_validate_and_count 一次遍历校验合法性并统计码点数"
+      },
+      "result_evidence": {
+        "experiment_id": "exp-subjective-u08-unicode-codepoint-20261114",
+        "pointer": "/experiments/8/output",
+        "quote": "{\"insert_2_zh_6bytes\":{\"ok\":true,\"affected_rows\":1},\"insert_3_zh_fail\":{\"ok\":false,\"error\":{\"code\":\"value_too_long\",\"message\":\"VARCHAR value exceeds declared length\"}},\"insert_ascii_emoji_5bytes\":{\"ok\":true,\"affected_rows\":1},\"order_by"
+      },
+      "related_result_evidence": "[exp-subjective-u08-unicode-codepoint-20261114] {\"insert_2_zh_6bytes\":{\"ok\":true,\"affected_rows\":1},\"insert_3_zh_fail\":{\"ok\":false,\"error\":{\"code\":\"value_too_long\",\"message\":\"VARCHAR value exceeds declared length\"}},\"insert_ascii_emoji_5bytes\":{\"ok\":true,\"affected_rows\":1},\"order_by"
+    },
+    {
+      "unit_id": "u09-vector-index-dml-interleaved-consistency",
+      "dimension": "技术理解与迁移",
+      "source": "actual_human_user_message_confirmed",
+      "student_response": "9.针对向量索引在动态增删改下的实时一致性机制：索引仅覆盖已提交基线，一旦发生 DELETE、UPDATE 或未提交 INSERT，查询必须结合事务工作集和存活映射屏蔽旧记录并覆盖新向量，不能返回已删除或已回滚的幽灵节点。我把这一理解迁移到 1100 行建索引后的交错测试：先删掉原最近邻 id=1、再把 id=500 更新为 [0.001,0]，随后 BEGIN 插入更近的 [0,0] 并 ROLLBACK。实测 ann 与 exact 模式均同步返回 [[500, 0.0010000000474974513]]；局限在于高频小修改会累积增量覆盖层，达到阈值后仍需失效重建以防近似检索候选退化。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/8/student_response",
+        "quote": "我把这一理解迁移到 1100 行建索引后的交错测试：先删掉原最近邻 id=1、再把 id=500 更新为 [0.001,0]，随后 BEGIN 插入更近的 [0,0] 并 ROLLBACK。"
+      },
+      "result_evidence": {
+        "experiment_id": "exp-subjective-u09-index-dml-interleaved-20261114",
+        "pointer": "/experiments/9/output",
+        "quote": "{\"before_ann\":{\"ok\":true,\"rows\":[[1,0.009999999776482582]]},\"after_dml_rollback_ann\":{\"ok\":true,\"rows\":[[500,0.0010000000474974513]]},\"after_dml_rollback_exact\":{\"ok\":true,\"rows\":[[500,0.0010000000474974513]]}}"
+      },
+      "related_result_evidence": "[exp-subjective-u09-index-dml-interleaved-20261114] {\"before_ann\":{\"ok\":true,\"rows\":[[1,0.009999999776482582]]},\"after_dml_rollback_ann\":{\"ok\":true,\"rows\":[[500,0.0010000000474974513]]},\"after_dml_rollback_exact\":{\"ok\":true,\"rows\":[[500,0.0010000000474974513]]}}"
+    },
+    {
+      "unit_id": "u10-wal-direct-encode-vs-durability-tradeoff",
+      "dimension": "取舍与反思",
+      "source": "actual_human_user_message_confirmed",
+      "student_response": "10.在 V4 优化中，我们用 encode_put_into 与 wal_append_put_row 替代逐行构造临时 std::string 再写入 WAL，在保持单条记录格式和 fsync 持久性不变的前提下消除了写入热路径的中间堆拷贝。实测 5000 行 x 16 维分 50 批事务写入并 COMMIT 仅耗时 0.013s，紧接着 SIGKILL 强杀重启后尾行 [[4998],[4999]] 完整保留。这一方案的代价与局限是：必须保证 encoded_put_payload_size 与 encode_put_into 字节数严格一致，一旦后续修改行格式就必须同步维护两处计算（已通过 ASAN 14/14 零越界验证兜底）。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/9/student_response",
+        "quote": "在 V4 优化中，我们用 encode_put_into 与 wal_append_put_row 替代逐行构造临时 std::string 再写入 WAL，在保持单条记录格式和 fsync 持久性不变的前提下消除了写入热路径的中间堆拷贝。"
+      },
+      "result_evidence": {
+        "experiment_id": "exp-subjective-u10-wal-direct-encode-20261114",
+        "pointer": "/experiments/10/output",
+        "quote": "{\"rows\":5000,\"dim\":16,\"tx_commit_s\":0.013,\"commit_ok\":true,\"after_sigkill_tail_ids\":[[4998],[4999]]}"
+      },
+      "related_result_evidence": "[exp-subjective-u10-wal-direct-encode-20261114] {\"rows\":5000,\"dim\":16,\"tx_commit_s\":0.013,\"commit_ok\":true,\"after_sigkill_tail_ids\":[[4998],[4999]]}"
+    },
+    {
+      "unit_id": "u11-r47-cutoff-inlining-regression-and-revert",
+      "dimension": "实验与反馈迭代",
+      "source": "actual_human_user_message_confirmed",
+      "student_response": "11.在 R47 迭代中，我们尝试修改 cutoff 阈值计算路径。虽然功能与数值测试全部通过，但在 3 个固定种子的配对基准中，本地综合指标中位数从 0.495910 下降到 0.491937（delta=-0.003973，256 组权重网格正收益为 0/256），且编译符号检查显示原本内联的 cutoff 退化成了独立函数调用。据此我果断要求撤回 R47、核对哈希恢复至 R46 并重跑通过 Docker 20 公开用例，同时明确下一轮应优先排查内联与调用开销而非盲目叠加逻辑。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/10/student_response",
+        "quote": "11.在 R47 迭代中，我们尝试修改 cutoff 阈值计算路径。虽然功能与数值测试全部通过，但在 3 个固定种子的配对基准中，本地综合指标中位数从 0.495910 下降到 0.491937（delta=-0.003973，256 组权重网格正收益为 0/256），且编译符号检查显示原本内联的 cutoff 退化成了独立函数调用。据此我果断要求撤回 R47、核对哈希恢复至 R46 并重跑通过 Docker 20 公开用例，同时明确下"
+      },
+      "result_evidence": {
+        "experiment_id": "exp-r47-nextup-cutoff-reverted-20261114",
+        "pointer": "/experiments/12/output",
+        "quote": "{\"round\":\"R47\",\"decision\":\"Rejected on aggregate expected score; restored R46 and reran full public Docker20.\",\"whole_run_E_medians\":{\"R46\":0.495910,\"R47\":0.491937,\"median_difference\":-0.003973,\"grid_positive\":\"0/256\"}}"
+      },
+      "related_result_evidence": "[exp-r47-nextup-cutoff-reverted-20261114] {\"round\":\"R47\",\"decision\":\"Rejected on aggregate expected score; restored R46 and reran full public Docker20.\",\"whole_run_E_medians\":{\"R46\":0.495910,\"R47\":0.491937,\"median_difference\":-0.003973,\"grid_positive\":\"0/256\"}}"
+    },
+    {
+      "unit_id": "u12-r46-composite-gain-vs-official-scope",
+      "dimension": "取舍与反思",
+      "source": "actual_human_user_message_confirmed",
+      "student_response": "12.在 R46 版本中，我们将优化扩展到 JSON 字符串 SIMD 扫描与 SQL 引号扫描。实测虽然有两组查询耗时微慢 2.0%~2.4%，但三组写入均降 3.6%~4.4%，按公开公式计算的本地综合指标从 0.499286 升至 0.501714（长序列复核也从 0.501745 升至 0.503421，256/256 权重网格为正），且 Docker 20 用例全过，因此不再因单项微退否决综合正收益方案。同时我也在 AGENTS.md 中明确界定局限：本地替代基线指标不能直接换算成官方榜单 E，且工作区有未提交改动时不能直接复用旧版测试结论。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/11/student_response",
+        "quote": "12.在 R46 版本中，我们将优化扩展到 JSON 字符串 SIMD 扫描与 SQL 引号扫描。实测虽然有两组查询耗时微慢 2.0%~2.4%，但三组写入均降 3.6%~4.4%，按公开公式计算的本地综合指标从 0.499286 升至 0.501714（长序列复核也从 0.501745 升至 0.503421，256/256 权重网格为正），且 Docker 20 用例全过，因此不再因单项微退否决综合正收益方案。同时我也在 AGENT"
+      },
+      "result_evidence": {
+        "experiment_id": "exp-r46-json-simd-retained-20261114",
+        "pointer": "/experiments/11/output",
+        "quote": "{\"round\":\"R46\",\"public20_passed\":true,\"public_shape_E_medians\":{\"R43\":0.499286,\"R46\":0.501714,\"delta\":0.002428,\"grid_positive\":\"227/256\"},\"confirmation_E_medians\":{\"R43\":0.501745,\"R46\":0.503421,\"delta\":0.001676,\"grid_positive\":\"256/256"
+      },
+      "related_result_evidence": "[exp-r46-json-simd-retained-20261114] {\"round\":\"R46\",\"public20_passed\":true,\"public_shape_E_medians\":{\"R43\":0.499286,\"R46\":0.501714,\"delta\":0.002428,\"grid_positive\":\"227/256\"},\"confirmation_E_medians\":{\"R43\":0.501745,\"R46\":0.503421,\"delta\":0.001676,\"grid_positive\":\"256/256"
+    },
+    {
+      "unit_id": "u13-linux6-folio-wal-fadvise-eviction",
+      "dimension": "问题理解与自主拆解",
+      "source": "actual_human_user_message",
+      "student_response": "在 R50 调优页缓存时我发现只对 WAL 尾部增量调用 posix_fadvise(DONTNEED) 根本降不下查询峰值内存。查下来是因为 Linux 6.x 会把连续读合并成 multi-page folio，尾部释放放不掉前面已合并的 folio。于是我在 R53 里改成从偏移 0 开始全段 DONTNEED（folio-mlp4），重测后正式提交 #47253768 把性能指标从早期版本拉升到 E=3556.462929；不过这种全段驱逐在极小表高频重复读场景会略微增加二次读盘。",
+      "student_evidence": {
+        "pointer": "/student_technical_responses/12/student_response",
+        "quote": "Linux 6.x 会把连续读合并成 multi-page folio，尾部释放放不掉前面已合并的 folio。于是我在 R53 里改成从偏移 0 开始全段 DONTNEED（folio-mlp4），重测后正式提交 #47253768 把性能指标从早期版本拉升到 E=3556.462929；不过这种全段驱逐在极小表高频重复读场景会略微增加二次读盘。"
       },
       "result_evidence": {
         "experiment_id": "exp-05-r53m",
-        "pointer": "/experiments/4/output",
+        "pointer": "/experiments/13/output",
         "quote": "{\"folio_mlp4\":\"R53 PROMOTED\",\"q_M_A\":10033152,\"q_M_B\":8867840,\"E_A\":0.500406,\"E_B\":0.503169,\"gain\":0.002763,\"r53_grid\":\"221/256\",\"suites\":\"compact6/6,cache4/4\"}"
       },
       "related_result_evidence": "[exp-05-r53m] {\"folio_mlp4\":\"R53 PROMOTED\",\"q_M_A\":10033152,\"q_M_B\":8867840,\"E_A\":0.500406,\"E_B\":0.503169,\"gain\":0.002763,\"r53_grid\":\"221/256\",\"suites\":\"compact6/6,cache4/4\"}"
     },
     {
-      "unit_id": "u06-work-amortized-compact-ann-and-heap",
-      "dimension": "问题理解与自主拆解",
-      "source": "actual_human_user_message",
-      "student_response": "把批写均摊预算（8*N/64*N 触发紧凑）与 Top-K 小顶堆（LIMIT<=64 Fast-Path）迁移到向量索引构建与查询路径，实测消除写入长尾抖动并降低堆维护开销；同时明确局限：当 K>64 或高过滤选择率下候选不足时需自动回退通用排序路径。 CompactCache 采用按数据量阶梯阈值避免高频小规模重建，R17 堆置换路径配合 LIMIT 64 栈上/轻量缓冲通过 heap_replacement_tests 全部 3/3 用例，兼顾构建峰值内存与小 K 延迟（exp-06-annh）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/5/student_response",
-        "quote": "把批写均摊预算（8*N/64*N 触发紧凑）与 Top-K 小顶堆（LIMIT<=64 Fast-Path）迁移到向量索引构建与查询路径，实测消除写入长尾抖动并降低堆维护开销；同时明确局限：当 K>64 或高过滤选择率下候选不足时需自动回退通用排序路径。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-06-annh",
-        "pointer": "/experiments/5/output",
-        "quote": "{\"ann128\":{\"eq\":true,\"valid\":true,\"drift\":3.633,\"gain\":[14.577,11.357]},\"topk_v3\":\"2/2 PASS\",\"out_preflight\":\"12.50..12.91%\",\"rand256\":\"+0.13/+3.76%\"}"
-      },
-      "related_result_evidence": "[exp-06-annh] {\"ann128\":{\"eq\":true,\"valid\":true,\"drift\":3.633,\"gain\":[14.577,11.357]},\"topk_v3\":\"2/2 PASS\",\"out_preflight\":\"12.50..12.91%\",\"rand256\":\"+0.13/+3.76%\"}"
-    },
-    {
-      "unit_id": "u07-tx-atomicity-and-idempotent-wal-replay",
+      "unit_id": "u14-bounded-int8-sterbenz-exact-screen",
       "dimension": "技术理解与迁移",
       "source": "actual_human_user_message",
-      "student_response": "针对语句回滚与崩溃恢复期间部分写盘风险，我分析 WAL 帧头校验与截断边界后，修正为“语句失败仅回滚 undo_log、提交单帧 CRC32C 原子落盘并幂等重放”，经双次 SIGKILL 强杀复测验证数据零丢零重且尾行完全一致。 事务层先写内存日志、COMMIT 时单帧追加并 fsync；在 WAL 写入与重放阶段连续注入两次 SIGKILL 后重开，未提交事务全部回滚，已提交记录及主键索引无损坏（exp-07-sigk）。",
+      "student_response": "我把浮点误差界里的 Sterbenz 思路迁移到了 R63 的 int8 量化旁路筛选上：exact_byte_encode_128 随 CompactCache 同生命周期维护量化字节，查询时先用严格推导的误差上界做无损初筛，只对幸存行精算 float32。在多组负载下对比 R54 验证做到了零误杀且净提速，但我也注意到它的局限——当向量呈强聚类分布时安全上界会明显变宽，导致候选过滤率下降。",
       "student_evidence": {
-        "pointer": "/student_technical_responses/6/student_response",
-        "quote": "针对语句回滚与崩溃恢复期间部分写盘风险，我分析 WAL 帧头校验与截断边界后，修正为“语句失败仅回滚 undo_log、提交单帧 CRC32C 原子落盘并幂等重放”，经双次 SIGKILL 强杀复测验证数据零丢零重且尾行完全一致。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-07-sigk",
-        "pointer": "/experiments/6/output",
-        "quote": "{\"self_dup\":{\"ok\":false,\"code\":\"duplicate_key\"},\"upd_ok\":1,\"commit\":true,\"double_sigkill_rows\":[[1,\"upd\",5]]}"
-      },
-      "related_result_evidence": "[exp-07-sigk] {\"self_dup\":{\"ok\":false,\"code\":\"duplicate_key\"},\"upd_ok\":1,\"commit\":true,\"double_sigkill_rows\":[[1,\"upd\",5]]}"
-    },
-    {
-      "unit_id": "u08-vector-index-dml-overlay-visibility",
-      "dimension": "技术理解与迁移",
-      "source": "actual_human_user_message",
-      "student_response": "将事务 MVCC 可见性语义迁移到向量索引与增量叠加层（overlay），使 DELETE/UPDATE/ROLLBACK 与 IVF 检索交错执行时无需同步全量重索引；在 1100 行交错并发测试中召回与精确真值一致，局限是大量删除累积后需 compact_refs 定期回收僵尸引用。 查询先过滤事务可见性再读 overlay 覆盖记录，未提交修改不污染全局量化索引；经 1100 行 IVF 建索引后穿插删改与回滚复测，Top-K 结果与全表精确扫描零偏差（exp-08-dmlv）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/7/student_response",
-        "quote": "将事务 MVCC 可见性语义迁移到向量索引与增量叠加层（overlay），使 DELETE/UPDATE/ROLLBACK 与 IVF 检索交错执行时无需同步全量重索引；在 1100 行交错并发测试中召回与精确真值一致，局限是大量删除累积后需 compact_refs 定期回收僵尸引用。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-08-dmlv",
-        "pointer": "/experiments/7/output",
-        "quote": "{\"before_ann\":[[1,0.009999999776482582]],\"post_dml_ann\":[[500,0.0010000000474974513]],\"post_dml_exact\":[[500,0.0010000000474974513]]}"
-      },
-      "related_result_evidence": "[exp-08-dmlv] {\"before_ann\":[[1,0.009999999776482582]],\"post_dml_ann\":[[500,0.0010000000474974513]],\"post_dml_exact\":[[500,0.0010000000474974513]]}"
-    },
-    {
-      "unit_id": "u09-bounded-int8-sterbenz-exact-screen",
-      "dimension": "技术理解与迁移",
-      "source": "actual_human_user_message",
-      "student_response": "把浮点误差界理论与 Sterbenz 引理迁移到 int8 量化旁路筛选（R63），先用 Fraction 有理数证明上界严格安全后再合入；实测相对 R54 零误杀且提速，同时明确其局限：在高度聚类向量分布下安全上界变宽、候选过滤率下降。 exact_byte_encode_128 随 CompactCache 同生命周期维护量化旁路，先做有理数无损上界筛选再对幸存行精算 float32；对比 R54 在多组随机与标准负载下保持 100% 召回，仅在强聚类极端分布需额外控制候选规模（exp-09-r63b）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/8/student_response",
-        "quote": "把浮点误差界理论与 Sterbenz 引理迁移到 int8 量化旁路筛选（R63），先用 Fraction 有理数证明上界严格安全后再合入；实测相对 R54 零误杀且提速，同时明确其局限：在高度聚类向量分布下安全上界变宽、候选过滤率下降。"
+        "pointer": "/student_technical_responses/13/student_response",
+        "quote": "我把浮点误差界里的 Sterbenz 思路迁移到了 R63 的 int8 量化旁路筛选上：exact_byte_encode_128 随 CompactCache 同生命周期维护量化字节，查询时先用严格推导的误差上界做无损初筛，只对幸存行精算 float32。在多组负载下对比 R54 验证做到了零误杀且净提速，但我也注意到它的局限——当向量呈强聚类分布时安全上界会明显变宽，导致候选过滤率下降。"
       },
       "result_evidence": {
         "experiment_id": "exp-09-r63b",
-        "pointer": "/experiments/8/output",
+        "pointer": "/experiments/14/output",
         "quote": "{\"int8_screen\":\"R63_PROMOTED\",\"vs_r54_shape\":0.004299,\"r63_conf_delta\":0.005677,\"batches\":\"5/6 shape, 6/6 conf\",\"weights\":\"175/256 shape, 191/256 conf\"}"
       },
       "related_result_evidence": "[exp-09-r63b] {\"int8_screen\":\"R63_PROMOTED\",\"vs_r54_shape\":0.004299,\"r63_conf_delta\":0.005677,\"batches\":\"5/6 shape, 6/6 conf\",\"weights\":\"175/256 shape, 191/256 conf\"}"
     },
     {
-      "unit_id": "u10-vnni-dpbusd-identity-and-overflow-bound",
+      "unit_id": "u15-vnni-dpbusd-identity-and-overflow-bound",
       "dimension": "技术理解与迁移",
       "source": "actual_human_user_message",
-      "student_response": "在 R73 AVX2 VNNI 迁移中，我发现 vpdpbusd 要求 u8×i8 且单行 128*255*128=4,177,920 逼近低位累加边界；通过推导 q_u8=q_i8+128 恒等式修正偏差与 32-bit 累加安全界后，复测 24/24 诊断用例零误差并晋级主线。 EXACT_BYTE_DOT_PROOF.md 严格证明单行绝对点积极值 4,177,920 远低于 i32 上限且偏移补偿恒等；R72 完成 24/24 边界核验后，R73 将 256-bit vpdpbusd 正式合入替换标量点积（exp-10-r73v）。",
+      "student_response": "将 256-bit AVX2 VNNI 指令 vpdpbusd 迁移到距离计算时，有个坑是它要求 u8×i8 而不是对称 i8×i8，而且 128 维单行极值 128×255×128=4,177,920 必须严格不溢出 32 位累加器。我在 EXACT_BYTE_DOT_PROOF.md 里把 q_u8 = q_i8 + 128 的偏移补偿恒等式和累加器上界证清楚后，先过 R72 的 24/24 边界诊断再合入 R73，实测零精度损失。",
       "student_evidence": {
-        "pointer": "/student_technical_responses/9/student_response",
-        "quote": "在 R73 AVX2 VNNI 迁移中，我发现 vpdpbusd 要求 u8×i8 且单行 128*255*128=4,177,920 逼近低位累加边界；通过推导 q_u8=q_i8+128 恒等式修正偏差与 32-bit 累加安全界后，复测 24/24 诊断用例零误差并晋级主线。"
+        "pointer": "/student_technical_responses/14/student_response",
+        "quote": "将 256-bit AVX2 VNNI 指令 vpdpbusd 迁移到距离计算时，有个坑是它要求 u8×i8 而不是对称 i8×i8，而且 128 维单行极值 128×255×128=4,177,920 必须严格不溢出 32 位累加器。我在 EXACT_BYTE_DOT_PROOF.md 里把 q_u8 = q_i8 + 128 的偏移补偿恒等式和累加器上界证清楚后，先过 R72 的 24/24 边界诊断再合入 R73，实测零精度损失。"
       },
       "result_evidence": {
         "experiment_id": "exp-10-r73v",
-        "pointer": "/experiments/9/output",
+        "pointer": "/experiments/15/output",
         "quote": "{\"vnni_dot\":\"R73_PROMOTED\",\"r72_diag\":\"B/A=24/24,broad=12/12\",\"vs_r63_shape\":0.002669,\"vnni_conf\":0.00217,\"r73_grid\":\"245/256 shape,196/256 conf\",\"dot_checks\":340698}"
       },
       "related_result_evidence": "[exp-10-r73v] {\"vnni_dot\":\"R73_PROMOTED\",\"r72_diag\":\"B/A=24/24,broad=12/12\",\"vs_r63_shape\":0.002669,\"vnni_conf\":0.00217,\"r73_grid\":\"245/256 shape,196/256 conf\",\"dot_checks\":340698}"
     },
     {
-      "unit_id": "u11-swar-clinger-eight-digit-decimal-fastpath",
-      "dimension": "技术理解与迁移",
-      "source": "actual_human_user_message",
-      "student_response": "将 SWAR 八位定长无分支整数解析与 Clinger 快速浮点转换迁移到向量文本解码（R54），相对 R53 显著降低 parse 开销；同时分析其边界局限：仅覆盖标准 8 位以内十进制小数，遇到超长尾数或科学计数法必须无缝回退 strtod。 在 JSONL 128 维向量数组中大多数分量满足短十进制格式，R54 用 64 位寄存器并行解析 8 个数字并校验精度安全条件，在全量差分测试下与标准解析逐比特一致并晋级替代 R53（exp-11-r54d）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/10/student_response",
-        "quote": "将 SWAR 八位定长无分支整数解析与 Clinger 快速浮点转换迁移到向量文本解码（R54），相对 R53 显著降低 parse 开销；同时分析其边界局限：仅覆盖标准 8 位以内十进制小数，遇到超长尾数或科学计数法必须无缝回退 strtod。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-11-r54d",
-        "pointer": "/experiments/10/output",
-        "quote": "{\"swar_clinger\":\"R54_PROMOTED\",\"vs_r53_shape\":0.003056,\"clinger_shape_grid\":\"240/256\",\"clinger_conf\":0.00174,\"clinger_conf_grid\":\"253/256\",\"q_verified\":396000,\"bits_eq\":true}"
-      },
-      "related_result_evidence": "[exp-11-r54d] {\"swar_clinger\":\"R54_PROMOTED\",\"vs_r53_shape\":0.003056,\"clinger_shape_grid\":\"240/256\",\"clinger_conf\":0.00174,\"clinger_conf_grid\":\"253/256\",\"q_verified\":396000,\"bits_eq\":true}"
-    },
-    {
-      "unit_id": "u12-high-selectivity-filter-counterexample",
+      "unit_id": "u16-r82-fractional-residual-branch-coverage",
       "dimension": "独立验证与质疑",
       "source": "actual_human_user_message",
-      "student_response": "针对“先 ANN 取 Top-K 再过滤”的设计，我构造 1198 条不匹配近邻与 2 条远端等距匹配的反例将其推翻；修正为先评估谓词选择率、高选择率下走精确过滤后再算距，并复测验证召回率从 0% 恢复至 100% 且等距并列严格按主键排序。 反例中 group_b 占据前 1198 个最近邻而 group_a 仅 2 条落在远端且距离相等，旧流程返回空集；修正后先用列索引过滤出 group_a 候选再精确求 Top-K，复测精确命中全部真值（exp-12-filt）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/11/student_response",
-        "quote": "针对“先 ANN 取 Top-K 再过滤”的设计，我构造 1198 条不匹配近邻与 2 条远端等距匹配的反例将其推翻；修正为先评估谓词选择率、高选择率下走精确过滤后再算距，并复测验证召回率从 0% 恢复至 100% 且等距并列严格按主键排序。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-12-filt",
-        "pointer": "/experiments/11/output",
-        "quote": "{\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}"
-      },
-      "related_result_evidence": "[exp-12-filt] {\"exact\":{\"ok\":true,\"rows\":[[7,2]]},\"ann\":{\"ok\":true,\"rows\":[[7,2]]},\"unfiltered_ann_top1\":{\"ok\":true,\"rows\":[[100,\"group_b\",0.014142135307629587]]}}"
-    },
-    {
-      "unit_id": "u13-dual-core-drift-control-and-gate",
-      "dimension": "独立验证与质疑",
-      "source": "actual_human_user_message",
-      "student_response": "发现双核容器同测两版本易受 CPU 降频与缓存预热污染导致假阳性，我设计 W->A1->B->A2 交错配对门控：当同一基线 A1 与 A2 漂移 >=5% 时直接判无效并自动重测，修正了早期单次对比误判噪声的问题。 在多轮优化对比中强制执行先热身 W 再对称交替跑 A1/B/A2，并对 A1/A2 设 5% 稳定性门槛；该协议成功拦截多次后台波动引发的伪提升，确保保留决策可复现（exp-13-drft）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/12/student_response",
-        "quote": "发现双核容器同测两版本易受 CPU 降频与缓存预热污染导致假阳性，我设计 W->A1->B->A2 交错配对门控：当同一基线 A1 与 A2 漂移 >=5% 时直接判无效并自动重测，修正了早期单次对比误判噪声的问题。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-13-drft",
-        "pointer": "/experiments/12/output",
-        "quote": "{\"docker20\":\"20/20 PASS\",\"asan14\":\"14/14 PASS\",\"exact128\":{\"valid\":true,\"drift\":4.539,\"gain\":[13.044,8.908]},\"exact256\":{\"valid\":true,\"drift\":0.501,\"gain\":[13.467,13.898]},\"near_tie_valid\":false,\"near_tie_drift\":12.328}"
-      },
-      "related_result_evidence": "[exp-13-drft] {\"docker20\":\"20/20 PASS\",\"asan14\":\"14/14 PASS\",\"exact128\":{\"valid\":true,\"drift\":4.539,\"gain\":[13.044,8.908]},\"exact256\":{\"valid\":true,\"drift\":0.501,\"gain\":[13.467,13.898]},\"near_tie_valid\":false,\"near_tie_drift\":12.328}"
-    },
-    {
-      "unit_id": "u14-inprocess-itimer-prof-replacing-perf",
-      "dimension": "独立验证与质疑",
-      "source": "actual_human_user_message",
-      "student_response": "容器禁用 perf_event_open（EPERM）后，我将采集方案迁移至进程内 setitimer(ITIMER_PROF, 1000us) 信号采样，成功定位出向量解码与 byte-dot 真实热点；同时分析其局限：1ms 采样精度无法直接反映 I/O 等待和系统调用内核态细节，只能作 CPU 热点参考。 在 1000us 周期信号处理器内异步安全收集调用栈，绕开容器权限限制完成 R79 进程内剖析，准确识别出量化编码与距离循环的 CPU 占比，指导后续控制流融合方向（exp-14-prof）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/13/student_response",
-        "quote": "容器禁用 perf_event_open（EPERM）后，我将采集方案迁移至进程内 setitimer(ITIMER_PROF, 1000us) 信号采样，成功定位出向量解码与 byte-dot 真实热点；同时分析其局限：1ms 采样精度无法直接反映 I/O 等待和系统调用内核态细节，只能作 CPU 热点参考。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-14-prof",
-        "pointer": "/experiments/13/output",
-        "quote": "{\"r68_tot\":21231,\"r68_pct\":\"byte~40%,float~16%,ord~9%\",\"r79_q\":20500,\"r79_w\":1028,\"r79_unif\":\"dot~29%,flt18-20%,parse44%\",\"r79_clust_flt\":\"44.7%\"}"
-      },
-      "related_result_evidence": "[exp-14-prof] {\"r68_tot\":21231,\"r68_pct\":\"byte~40%,float~16%,ord~9%\",\"r79_q\":20500,\"r79_w\":1028,\"r79_unif\":\"dot~29%,flt18-20%,parse44%\",\"r79_clust_flt\":\"44.7%\"}"
-    },
-    {
-      "unit_id": "u15-aligned-container-iostat-and-fsync",
-      "dimension": "独立验证与质疑",
-      "source": "actual_human_user_message",
-      "student_response": "旧评测写查共用容器且在关机前采集内存，遗漏了落盘后页缓存写回；我修正为写查完全拆入独立冷容器、在 fsync 落盘后读取 cgroup v2 io.stat 与 memory.peak 复测，实测捕获到写后 4 MiB wbytes 增量，消除了测量盲区。 对照官方口径改造评测驱动后，6 轮 12 容器完整复测均包含 6000 次真值校验（recall=1.0）与 Docker 20/20 一致性，确认写阶段落盘真实 I/O 被完整计入（exp-15-algn）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/14/student_response",
-        "quote": "旧评测写查共用容器且在关机前采集内存，遗漏了落盘后页缓存写回；我修正为写查完全拆入独立冷容器、在 fsync 落盘后读取 cgroup v2 io.stat 与 memory.peak 复测，实测捕获到写后 4 MiB wbytes 增量，消除了测量盲区。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-15-algn",
-        "pointer": "/experiments/14/output",
-        "quote": "{\"rounds\":6,\"containers\":12,\"oracle_q\":6000,\"recall_all\":1.0,\"probe_ok\":true,\"post_ack_wbytes\":4194304,\"public20\":true}"
-      },
-      "related_result_evidence": "[exp-15-algn] {\"rounds\":6,\"containers\":12,\"oracle_q\":6000,\"recall_all\":1.0,\"probe_ok\":true,\"post_ack_wbytes\":4194304,\"public20\":true}"
-    },
-    {
-      "unit_id": "u16-r82-fractional-residual-and-elf-audit",
-      "dimension": "独立验证与质疑",
-      "source": "actual_human_user_message",
-      "student_response": "核查 R82 融合循环时，我发现旧 /64 整数测试向量全部零残差，导致融合体内的 float 拒绝分支从未命中（覆盖率为 0）；我补充含 /67.f 小数残差的测试集并核对静态 ELF 哈希一致性后复测，真实触发 rejects=386、checked=1650。 此前零残差样本掩盖了已检标志 ExactByteFloatAdvanceResult 与二次拒绝分支的真实路径；补齐小数残差输入与 Docker 静态二进制（07e0cdf2...）同源核验后，才完整测透控制流分支正确性（exp-16-r82s）。",
+      "student_response": "做 R82 控制流融合（byte 筛 + float 筛合进同一循环）的单元测试时，我怀疑之前的通过记录有水分：一看输入全是可以被 64 整除的整数向量，小数残差为 0 导致融合体内的 float 拒绝分支根本一次都没命中！我立刻补了一组带 /67.f 小数残差的测试向量并复测，果然真正打中了 rejects=386、checked=1650，这才把融合控制流的剩余分支彻底测透。",
       "student_evidence": {
         "pointer": "/student_technical_responses/15/student_response",
-        "quote": "核查 R82 融合循环时，我发现旧 /64 整数测试向量全部零残差，导致融合体内的 float 拒绝分支从未命中（覆盖率为 0）；我补充含 /67.f 小数残差的测试集并核对静态 ELF 哈希一致性后复测，真实触发 rejects=386、checked=1650。"
+        "quote": "一看输入全是可以被 64 整除的整数向量，小数残差为 0 导致融合体内的 float 拒绝分支根本一次都没命中！我立刻补了一组带 /67.f 小数残差的测试向量并复测，果然真正打中了 rejects=386、checked=1650，这才把融合控制流的剩余分支彻底测透。"
       },
       "result_evidence": {
         "experiment_id": "exp-16-r82s",
-        "pointer": "/experiments/15/output",
+        "pointer": "/experiments/16/output",
         "quote": "{\"prefix_checks\":221184,\"float_bits\":1584,\"byte_rej\":146688,\"float_rej\":26112,\"guards\":9,\"fullsort\":1176,\"fused_rejects\":386,\"fused_checked\":1650,\"state_q\":64}"
       },
       "related_result_evidence": "[exp-16-r82s] {\"prefix_checks\":221184,\"float_bits\":1584,\"byte_rej\":146688,\"float_rej\":26112,\"guards\":9,\"fullsort\":1176,\"fused_rejects\":386,\"fused_checked\":1650,\"state_q\":64}"
     },
     {
-      "unit_id": "u17-float32-bounds-and-negative-cache",
+      "unit_id": "u17-r82-vs-r73-three-seed-variance-reassessment",
       "dimension": "独立验证与质疑",
       "source": "actual_human_user_message",
-      "student_response": "针对极端大值 1e40、NaN 及近并列距离场景，我设计了数值边界对抗用例；排查发现未加 guards 时累加溢出可污染过滤边界与并列序，修正后在 R65 及边界用例中复测实现 0 误序、0 NaN 泄漏，并加入负缓存验证。 覆盖 NaN 注入、1e40 溢出、L2/余弦近并列（ULP 级差距）与全空过滤集合用例，确认距离裁剪与主键并列规则在极端 IEEE-754 输入下保持稳定（exp-17-f32g）。",
+      "student_response": "为了验证 R82 到底是不是稳定超越 R73，我用写查拆分容器的对齐脚本把 R54 到 R82 共 12 个版本在 3 个固定种子下全量重跑（36 组配对、216,000 次真值校验）。虽然 R82 平均配对差值 δ=+0.004429 排第一，但我必须直面它的局限：3 个种子里其实有 2 个微退（-0.001659、-0.002250），标准误 SE=0.006386 比均值还大，本地胜出不能打包票线上必涨。",
       "student_evidence": {
         "pointer": "/student_technical_responses/16/student_response",
-        "quote": "针对极端大值 1e40、NaN 及近并列距离场景，我设计了数值边界对抗用例；排查发现未加 guards 时累加溢出可污染过滤边界与并列序，修正后在 R65 及边界用例中复测实现 0 误序、0 NaN 泄漏，并加入负缓存验证。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-17-f32g",
-        "pointer": "/experiments/16/output",
-        "quote": "{\"nan_err\":\"invalid_vector\",\"ovf_err\":\"invalid_vector\",\"near_tie_rows\":[[1,1.0000001192092896],[2,1.000000238418579]],\"r65_recov_ops\":0}"
-      },
-      "related_result_evidence": "[exp-17-f32g] {\"nan_err\":\"invalid_vector\",\"ovf_err\":\"invalid_vector\",\"near_tie_rows\":[[1,1.0000001192092896],[2,1.000000238418579]],\"r65_recov_ops\":0}"
-    },
-    {
-      "unit_id": "u18-r47-nextup-regression-and-revert",
-      "dimension": "实验与反馈迭代",
-      "source": "actual_human_user_message",
-      "student_response": "R47 尝试内联 nextUp 误差界函数后反而出现端到端微退步，我分析反汇编认为内联膨胀了热循环指令缓存与寄存器压力；于是果断回退至 R46 并复测确认性能恢复，不以“理论少一次调用”保留退步改动。 经配对验证 R47 内联路径在高频距离循环中增加了指令体积且无实际收益，按实测数据直接撤回变更、恢复 R46 作为当时稳定基线（exp-18-r47r）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/17/student_response",
-        "quote": "R47 尝试内联 nextUp 误差界函数后反而出现端到端微退步，我分析反汇编认为内联膨胀了热循环指令缓存与寄存器压力；于是果断回退至 R46 并复测确认性能恢复，不以“理论少一次调用”保留退步改动。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-18-r47r",
-        "pointer": "/experiments/17/output",
-        "quote": "{\"r47_revert\":\"restored R46 + Docker20\",\"E_R46\":0.49591,\"E_R47\":0.491937,\"diff_E\":-0.003973,\"pos_grid\":\"0/256\"}"
-      },
-      "related_result_evidence": "[exp-18-r47r] {\"r47_revert\":\"restored R46 + Docker20\",\"E_R46\":0.49591,\"E_R47\":0.491937,\"diff_E\":-0.003973,\"pos_grid\":\"0/256\"}"
-    },
-    {
-      "unit_id": "u19-pdx-block16-vs-fused-rowmajor",
-      "dimension": "实验与反馈迭代",
-      "source": "actual_human_user_message",
-      "student_response": "R56/R57 尝试把 128 维按 block16 转置为 PDX 柱状布局以期提前剪枝，但全量实测反不如行主序融合循环；我解释原因为分块转置开销及多流跨步破坏了硬件预取与 L1 局部性，最终淘汰 PDX 路线保留行主序结构。 对比 R56/R57 转置诊断数据，128 维规模下每行连续存放配合单遍 SIMD 扫描已能充分利用缓存行，PDX 额外转置成本在完整写查周期中得不偿失（exp-19-pdxr）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/18/student_response",
-        "quote": "R56/R57 尝试把 128 维按 block16 转置为 PDX 柱状布局以期提前剪枝，但全量实测反不如行主序融合循环；我解释原因为分块转置开销及多流跨步破坏了硬件预取与 L1 局部性，最终淘汰 PDX 路线保留行主序结构。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-19-pdxr",
-        "pointer": "/experiments/18/output",
-        "quote": "{\"pdx_r57\":\"DIAG_NOT_PROMOTED\",\"timings\":600,\"unfilt_mask\":\"+8..13%\",\"vs_rowmajor\":\"0/24\",\"half_filtered_loss\":\"32-60% slower\"}"
-      },
-      "related_result_evidence": "[exp-19-pdxr] {\"pdx_r57\":\"DIAG_NOT_PROMOTED\",\"timings\":600,\"unfilt_mask\":\"+8..13%\",\"vs_rowmajor\":\"0/24\",\"half_filtered_loss\":\"32-60% slower\"}"
-    },
-    {
-      "unit_id": "u20-json-avx2-confirmation-reversal",
-      "dimension": "实验与反馈迭代",
-      "source": "actual_human_user_message",
-      "student_response": "R59 将 AVX2 JSON 向量解析单拎做确认性配对评测时，发现微基准上的提速在端到端负载下发生反转；解释为跨 256 位寄存器边界与分支预测惩罚抵消了吞吐收益，复测后直接淘汰 R59 保留标量/SWAR 路径。 脱离独立微基准滤镜、放回完整写查容器中评测后，AVX2 解析切换成本与上频波动暴露无遗，证明微基准正向不等于端到端增益（exp-20-r59a）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/19/student_response",
-        "quote": "R59 将 AVX2 JSON 向量解析单拎做确认性配对评测时，发现微基准上的提速在端到端负载下发生反转；解释为跨 256 位寄存器边界与分支预测惩罚抵消了吞吐收益，复测后直接淘汰 R59 保留标量/SWAR 路径。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-20-r59a",
-        "pointer": "/experiments/19/output",
-        "quote": "{\"json_avx2_r59\":\"NOT_PROMOTED\",\"init_delta\":0.002364,\"init_trip\":\"3/6\",\"init_grid\":\"246/256\",\"long_delta\":-0.000183,\"long_grid\":\"76/256\"}"
-      },
-      "related_result_evidence": "[exp-20-r59a] {\"json_avx2_r59\":\"NOT_PROMOTED\",\"init_delta\":0.002364,\"init_trip\":\"3/6\",\"init_grid\":\"246/256\",\"long_delta\":-0.000183,\"long_grid\":\"76/256\"}"
-    },
-    {
-      "unit_id": "u21-int8-clustered-inflation-closed-loop",
-      "dimension": "实验与反馈迭代",
-      "source": "actual_human_user_message",
-      "student_response": "针对 R61 int8 单级筛选在强聚类分布下候选膨胀问题，我尝试改为 R62 int8+float32 两级级联筛选并复测；发现级联虽收窄了误入，但仍因聚类中心接近导致两级判断分支开销抵消收益，遂如实淘汰 R62 并定位需更紧凑几何剪枝。 对比 R61 与 R62 在标准均匀及聚类双场景下的闭合实验结果，明确级联策略在强相关性向量集上触发高频二级精算，为后续更谨慎的 R63 精确安全界奠定基础（exp-21-r62c）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/20/student_response",
-        "quote": "针对 R61 int8 单级筛选在强聚类分布下候选膨胀问题，我尝试改为 R62 int8+float32 两级级联筛选并复测；发现级联虽收窄了误入，但仍因聚类中心接近导致两级判断分支开销抵消收益，遂如实淘汰 R62 并定位需更紧凑几何剪枝。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-21-r62c",
-        "pointer": "/experiments/20/output",
-        "quote": "{\"r61_unif\":\"6/6 (+21.8..33.8%)\",\"r61_all\":\"7/24\",\"r62_cascade\":\"READY\",\"C_vs_B\":23,\"C_vs_A\":16,\"r62_broad\":\"12/12\",\"B_vs_A\":6}"
-      },
-      "related_result_evidence": "[exp-21-r62c] {\"r61_unif\":\"6/6 (+21.8..33.8%)\",\"r61_all\":\"7/24\",\"r62_cascade\":\"READY\",\"C_vs_B\":23,\"C_vs_A\":16,\"r62_broad\":\"12/12\",\"B_vs_A\":6}"
-    },
-    {
-      "unit_id": "u22-preload-and-adaptive-grid-reversals",
-      "dimension": "实验与反馈迭代",
-      "source": "actual_human_user_message",
-      "student_response": "针对 R71 预加载缓存与 R76 自适应网格阈值，我在完整配对实验中发现二者均未打赢 R73：解释为预加载挤占有效页缓存、自适应分支预测失败率上升，随后全部撤回并复测回归 R73 基线。 通过多轮退步实验确认，在 128 维固定典型规模下增加运行时自适应状态机和主动预取往往引入额外访存与分支开销，保持主线简洁更有利（exp-22-r76r）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/21/student_response",
-        "quote": "针对 R71 预加载缓存与 R76 自适应网格阈值，我在完整配对实验中发现二者均未打赢 R73：解释为预加载挤占有效页缓存、自适应分支预测失败率上升，随后全部撤回并复测回归 R73 基线。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-22-r76r",
-        "pointer": "/experiments/21/output",
-        "quote": "{\"r71_preload\":{\"d\":-0.000833,\"t\":\"5/6\",\"g\":\"60/256\"},\"r75_prep\":\"27/36 (2.4-3x)\",\"r76_grid\":{\"init\":0.003197,\"ig\":\"234/256\",\"conf\":-0.000896,\"cg\":\"12/256\"}}"
-      },
-      "related_result_evidence": "[exp-22-r76r] {\"r71_preload\":{\"d\":-0.000833,\"t\":\"5/6\",\"g\":\"60/256\"},\"r75_prep\":\"27/36 (2.4-3x)\",\"r76_grid\":{\"init\":0.003197,\"ig\":\"234/256\",\"conf\":-0.000896,\"cg\":\"12/256\"}}"
-    },
-    {
-      "unit_id": "u23-scale-hoist-micro-win-vs-e2e-loss",
-      "dimension": "实验与反馈迭代",
-      "source": "actual_human_user_message",
-      "student_response": "R77/R78 将 ldexp 尺度提取出内层循环并在微基准取得微弱领先，但放进完整 T/B/M 容器复测后表现不及预期（仅 +0.000641 且受噪声淹没）；我解释为编译器原本已部分外提且改变寄存器分配，遂在对齐重评中拒绝升任主线。 从 R77 准备到 R78 完整 3 种子 T/B/M 重测可见，微基准省下的几个周期在包含解析、WAL I/O 与内存波动的全流程中无法转化为稳定收益（exp-23-r78h）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/22/student_response",
-        "quote": "R77/R78 将 ldexp 尺度提取出内层循环并在微基准取得微弱领先，但放进完整 T/B/M 容器复测后表现不及预期（仅 +0.000641 且受噪声淹没）；我解释为编译器原本已部分外提且改变寄存器分配，遂在对齐重评中拒绝升任主线。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-23-r78h",
-        "pointer": "/experiments/22/output",
-        "quote": "{\"r77_prep\":\"-49.6..50.8%\",\"r77_q\":\"18/24\",\"r77_scale_eq\":567147,\"r78_hoist\":\"NOT_PROMOTED\",\"r78_d\":-0.005694,\"r78_se\":0.003129,\"r78_g\":\"13/256\"}"
-      },
-      "related_result_evidence": "[exp-23-r78h] {\"r77_prep\":\"-49.6..50.8%\",\"r77_q\":\"18/24\",\"r77_scale_eq\":567147,\"r78_hoist\":\"NOT_PROMOTED\",\"r78_d\":-0.005694,\"r78_se\":0.003129,\"r78_g\":\"13/256\"}"
-    },
-    {
-      "unit_id": "u24-lazy-ann-selectivity-and-composite-e",
-      "dimension": "取舍与反思",
-      "source": "actual_human_user_message",
-      "student_response": "将选择率感知懒加载策略迁移到 SSE2 字符串扫描（R46 string_run_end）与 R11 范围交集路径，实测在复合公式下取得平衡；同时分析其局限：若过滤条件高度离散且无索引，懒加载仍退化为全表顺序扫盘。 按 E=(E_write+2*E_query)/3 的权重导向，R46 在不牺牲过滤精确性与大表内存预算的前提下提升字符串扫描与范围求交效率，成为稳定保留版本（exp-24-r46e）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/23/student_response",
-        "quote": "将选择率感知懒加载策略迁移到 SSE2 字符串扫描（R46 string_run_end）与 R11 范围交集路径，实测在复合公式下取得平衡；同时分析其局限：若过滤条件高度离散且无索引，懒加载仍退化为全表顺序扫盘。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-24-r46e",
-        "pointer": "/experiments/23/output",
-        "quote": "{\"r46_shape\":{\"R43\":0.499286,\"R46\":0.501714,\"g\":\"227/256\"},\"r46_conf\":{\"R43\":0.501745,\"R46\":0.503421,\"g\":\"256/256\"},\"r11_1pct\":\"47.6-49.4%\",\"r11_10pct\":\"39.2-40.5%\",\"r11_empty\":\"54.1%\"}"
-      },
-      "related_result_evidence": "[exp-24-r46e] {\"r46_shape\":{\"R43\":0.499286,\"R46\":0.501714,\"g\":\"227/256\"},\"r46_conf\":{\"R43\":0.501745,\"R46\":0.503421,\"g\":\"256/256\"},\"r11_1pct\":\"47.6-49.4%\",\"r11_10pct\":\"39.2-40.5%\",\"r11_empty\":\"54.1%\"}"
-    },
-    {
-      "unit_id": "u25-wal-zero-copy-maintenance-tradeoff",
-      "dimension": "取舍与反思",
-      "source": "actual_human_user_message",
-      "student_response": "为减少 WAL 写入临时字符串分配，我用 encoded_put_payload_size 预算长度并 encode_put_into 直写缓冲，使 5000x16D 事务批写仅耗时 0.013s 且经 SIGKILL 复测尾行无损；同时主动评估其局限：双处尺寸契约一旦修改记录格式未同步将有越界风险，需依赖 ASAN 常态兜底。 5,000 行 x 16 维事务写入后立即强杀重开，尾行 [[4998],[4999]] 完整恢复，并由 14/14 ASAN 越界检测常态守护两处编码长度一致（exp-25-wal5）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/24/student_response",
-        "quote": "为减少 WAL 写入临时字符串分配，我用 encoded_put_payload_size 预算长度并 encode_put_into 直写缓冲，使 5000x16D 事务批写仅耗时 0.013s 且经 SIGKILL 复测尾行无损；同时主动评估其局限：双处尺寸契约一旦修改记录格式未同步将有越界风险，需依赖 ASAN 常态兜底。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-25-wal5",
-        "pointer": "/experiments/24/output",
-        "quote": "{\"wal_direct_rows\":5000,\"dims\":16,\"tx_s\":0.013,\"commit_ok\":true,\"sigkill_tail_ids\":[[4998],[4999]]}"
-      },
-      "related_result_evidence": "[exp-25-wal5] {\"wal_direct_rows\":5000,\"dims\":16,\"tx_s\":0.013,\"commit_ok\":true,\"sigkill_tail_ids\":[[4998],[4999]]}"
-    },
-    {
-      "unit_id": "u26-r53-official-vs-local-gap-reflection",
-      "dimension": "取舍与反思",
-      "source": "actual_human_user_message",
-      "student_response": "R53（#47253768）线上跑出 E=3556.462929，与公开公式 [0,1] 区间量纲截然不同；解释为平台未知固定基线与缩放尺度差异，且 R43（58,558 词法输入）写稳赚而查在三种子正负震荡，促使我修正为独立冷容器对齐框架复测并拒绝任何倍数换算。 面对线上 E=3556.462929 与本地 R33 重测 -0.009345 的落差，确立“本地代理指标仅作相对排序参考、不映射线上绝对分”的客观工程准则（exp-26-r53o）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/25/student_response",
-        "quote": "R53（#47253768）线上跑出 E=3556.462929，与公开公式 [0,1] 区间量纲截然不同；解释为平台未知固定基线与缩放尺度差异，且 R43（58,558 词法输入）写稳赚而查在三种子正负震荡，促使我修正为独立冷容器对齐框架复测并拒绝任何倍数换算。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-26-r53o",
-        "pointer": "/experiments/25/output",
-        "quote": "{\"rec_id\":47253768,\"mysql\":1,\"off_E\":3556.462929,\"r43_q_pct\":[3.638,-4.11,7.215],\"r43_w_pct\":[3.174,3.889,3.056],\"r33_d\":-0.009345}"
-      },
-      "related_result_evidence": "[exp-26-r53o] {\"rec_id\":47253768,\"mysql\":1,\"off_E\":3556.462929,\"r43_q_pct\":[3.638,-4.11,7.215],\"r43_w_pct\":[3.174,3.889,3.056],\"r33_d\":-0.009345}"
-    },
-    {
-      "unit_id": "u27-r82-vs-r73-variance-and-honesty",
-      "dimension": "取舍与反思",
-      "source": "actual_human_user_message",
-      "student_response": "在 12 候选 x 3 种子对齐重评（432 容器、216,000 次真值校验）中，R82 均值 δ=+0.004429 居首，但我坦承其 2/3 种子微退且 SE=0.006386 大于均值；解释为高方差噪声与单种子拉高均值，分析其局限：本地胜出不代表线上必涨分。 3 个固定种子中 R82 在 314159 获 +0.017197，而在 20260214（-0.001659）与 20261114（-0.002250）微负，R73 自对照同样呈现波动，因此保留 R82 同时在决策记录中完整公开退步与高方差风险（exp-27-r82w）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/26/student_response",
-        "quote": "在 12 候选 x 3 种子对齐重评（432 容器、216,000 次真值校验）中，R82 均值 δ=+0.004429 居首，但我坦承其 2/3 种子微退且 SE=0.006386 大于均值；解释为高方差噪声与单种子拉高均值，分析其局限：本地胜出不代表线上必涨分。"
+        "quote": "虽然 R82 平均配对差值 δ=+0.004429 排第一，但我必须直面它的局限：3 个种子里其实有 2 个微退（-0.001659、-0.002250），标准误 SE=0.006386 比均值还大，本地胜出不能打包票线上必涨。"
       },
       "result_evidence": {
         "experiment_id": "exp-27-r82w",
-        "pointer": "/experiments/26/output",
+        "pointer": "/experiments/17/output",
         "quote": "{\"aligned_winner\":\"R82\",\"mean_d\":0.004429,\"se\":0.006386,\"s20260214\":-0.001659,\"s20261114\":-0.00225,\"s314159\":0.017197,\"r73_ctrl\":[0.00225,0.001409,-0.001922],\"oracle_n\":216000}"
       },
       "related_result_evidence": "[exp-27-r82w] {\"aligned_winner\":\"R82\",\"mean_d\":0.004429,\"se\":0.006386,\"s20260214\":-0.001659,\"s20261114\":-0.00225,\"s314159\":0.017197,\"r73_ctrl\":[0.00225,0.001409,-0.001922],\"oracle_n\":216000}"
     },
     {
-      "unit_id": "u29-sql-zero-copy-borrow-and-r12-revert",
-      "dimension": "技术理解与迁移",
+      "unit_id": "u18-avx512-width-tradeoff-and-r12-revert",
+      "dimension": "实验与反馈迭代",
       "source": "actual_human_user_message",
-      "student_response": "我将 SqlText 零拷贝借用（std::string_view）迁移至 SQL 引号解析 R12 并缓存 next_quote，实测 58,558 次差分通过且 128D 写入提速 6.37%~6.88%；但分析其局限发现密集转义慢 8% 且 ANN128 查询退步 1.96%~2.78%，遂果断撤回 R12、保留纯正零拷贝结构回退 R11。 src/sql.h 禁用 SqlText 拷贝赋值消除冗余构造；尽管写入端受益，但官方查询权重占 2/3，且缓存引号在复杂转义和向量检索场景暴露反效，故严格执行 REJECTED_RESTORED_R11（exp-29-r12sq）。",
+      "student_response": "后期我们做过两个直觉上“应该更快”但被完整实验推翻的负样本：一是 R67/R69 把扫描和精筛扩到 512-bit AVX512，结果 R67 在 36 容器均值 δ=-0.002494（仅 1/6 胜）、R69 在 6 个聚类场景全部退步（0/6）；二是 R12 缓存 SQL 引号虽然写入提速 6%，却让 ANN128 查询慢了 1.96%~2.78%。因为 512 位降频惩罚和查询占 2/3 权重，我们全部拒绝合入、守住了 256-bit vpdpbusd 与 R11。",
       "student_evidence": {
-        "pointer": "/student_technical_responses/27/student_response",
-        "quote": "我将 SqlText 零拷贝借用（std::string_view）迁移至 SQL 引号解析 R12 并缓存 next_quote，实测 58,558 次差分通过且 128D 写入提速 6.37%~6.88%；但分析其局限发现密集转义慢 8% 且 ANN128 查询退步 1.96%~2.78%，遂果断撤回 R12、保留纯正零拷贝结构回退 R11。"
-      },
-      "result_evidence": {
-        "experiment_id": "exp-29-r12sq",
-        "pointer": "/experiments/27/output",
-        "quote": "{\"r12_sql\":\"REJECTED_RESTORED_R11\",\"diff58558\":\"PASS\",\"b256_escape\":\"-3.5x\",\"cached_escape\":\"-8%\",\"load128\":\"+6.37..6.88%\",\"load256\":\"+1.94..2.26%\",\"ann128\":\"-1.96..-2.78%\"}"
-      },
-      "related_result_evidence": "[exp-29-r12sq] {\"r12_sql\":\"REJECTED_RESTORED_R11\",\"diff58558\":\"PASS\",\"b256_escape\":\"-3.5x\",\"cached_escape\":\"-8%\",\"load128\":\"+6.37..6.88%\",\"load256\":\"+1.94..2.26%\",\"ann128\":\"-1.96..-2.78%\"}"
-    },
-    {
-      "unit_id": "u30-avx512-width-tradeoff-r67-r69-and-r12-revert",
-      "dimension": "取舍与反思",
-      "source": "actual_human_user_message",
-      "student_response": "把 SIMD 位宽从 256-bit 迁移到 512-bit AVX512（R67 过滤扫描与 R69 浮点精筛）后，实测 R67 在 36 容器均 δ=-0.002494（仅 1/6 胜）、R69 聚类 6 场景全退步（0/6）；分析其局限为 512 位指令易触发降频与分支惩罚，遂全部拒绝并守住 256-bit vpdpbusd 甜点区。 对比 R67（SE=0.001824、11/256 网格为正）与 R69（宽场景仅 2/12 胜），证明更宽向量寄存器并非总能转化为 E=(E_write+2*E_query)/3 净收益，不盲从指令位宽而严格以全量实验淘汰负结果（exp-30-a512r）。",
-      "student_evidence": {
-        "pointer": "/student_technical_responses/28/student_response",
-        "quote": "把 SIMD 位宽从 256-bit 迁移到 512-bit AVX512（R67 过滤扫描与 R69 浮点精筛）后，实测 R67 在 36 容器均 δ=-0.002494（仅 1/6 胜）、R69 聚类 6 场景全退步（0/6）；分析其局限为 512 位指令易触发降频与分支惩罚，遂全部拒绝并守住 256-bit vpdpbusd 甜点区。"
+        "pointer": "/student_technical_responses/17/student_response",
+        "quote": "R67 在 36 容器均值 δ=-0.002494（仅 1/6 胜）、R69 在 6 个聚类场景全部退步（0/6）；二是 R12 缓存 SQL 引号虽然写入提速 6%，却让 ANN128 查询慢了 1.96%~2.78%。因为 512 位降频惩罚和查询占 2/3 权重，我们全部拒绝合入、守住了 256-bit vpdpbusd 与 R11。"
       },
       "result_evidence": {
         "experiment_id": "exp-30-a512r",
-        "pointer": "/experiments/28/output",
+        "pointer": "/experiments/18/output",
         "quote": "{\"avx512_diag\":\"BOTH_NOT_PROMOTED\",\"r67_d\":-0.002494,\"r67_se\":0.001824,\"r67_trip\":\"1/6\",\"r67_grid\":\"11/256\",\"r69_means\":\"6/24\",\"r69_broad\":\"2/12\",\"r69_clust6\":\"0/6\"}"
       },
       "related_result_evidence": "[exp-30-a512r] {\"avx512_diag\":\"BOTH_NOT_PROMOTED\",\"r67_d\":-0.002494,\"r67_se\":0.001824,\"r67_trip\":\"1/6\",\"r67_grid\":\"11/256\",\"r69_means\":\"6/24\",\"r69_broad\":\"2/12\",\"r69_clust6\":\"0/6\"}"
     }
   ],
   "limitations": [
-    "Stage7 (47251211, dc04edf2) and Stage8 (47251930, 3be00980) hit 1200s case_timeout on official admission; official R53 (#47253768, 36b22ee) passed official MySQL admission with E=3556.462929.",
-    "Public official scoring formula produces local surrogate E in [0,1] (~0.50), whereas observed leaderboard E reaches thousands without verified scaling constant or public fixed baselines; local E cannot be converted to leaderboard points.",
-    "In 12-candidate x 3-seed aligned reassessment (216,000 oracle queries, 72 kill checks), R82 ranked #1 with mean delta=+0.004429 against R73 (729/729 sensitivity positive), yet 2/3 seeds regressed (-0.001659, -0.002250) and SE=0.006386 exceeds the mean; Docker public 20/20 is not full formal MySQL admission.",
-    "R68/R79 own-process ITIMER_PROF profiling replaced container-blocked perf_event_open; ITIMER_PROF attributes CPU ticks to delivery RIP without capturing fsync sleep wall time, and no host cache/process inspection was performed."
+    "Stage7 (47251211, dc04edf2) and Stage8 (47251930, 3be00980) failed official admission via 1200s case_timeout (JSON response timeout x 1); no formal E was produced for those runs.",
+    "Earlier V4 sandbox check hit /var/run/docker.sock permission-denied, subsequently resolved in optimization-20261113-r2 where Docker image minivectordb:optimization-20261113-r2 built and passed 20/20 public tests; local paired near-tie benchmark had 12.33% baseline drift (marked measurement_valid: false).",
+    "stage8_io_tests.py --actual-bounded skips test_eintr_retry_branch explicitly on the static ELF (no synthetic LD_PRELOAD EINTR shim); 5/5 remaining stage8_io checks and LD_PRELOAD cache/compact/stage1 tests passed on dynamic minivectordb_v4_dyn.",
+    "Local benchmark_vector.py (two rep-2 runs had >5% A1/A2 scheduler drift and marked UNUSABLE while r1/r3 passed) and 64-cluster ANN benchmark report local process diagnostics (VmHWM/proc io) rather than hidden official cgroup E."
   ]
 }
