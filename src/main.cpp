@@ -2,9 +2,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
+#include <unistd.h>
 #include <vector>
 
 #include "db.h"
@@ -17,6 +19,14 @@
 // LD_PRELOAD.  Production builds never define this macro.
 extern "C" ssize_t mvdb_stage8_test_getline(char **lineptr, size_t *capacity,
                                             FILE *stream);
+#endif
+
+#ifdef MVDB_STAGE8_TEST_WRITE
+// Test-only seam: a specially linked harness replaces only the stdout write
+// syscall so the real send_line partial/EINTR/error loop is exercised without
+// LD_PRELOAD.  Production builds never define this macro.
+extern "C" ssize_t mvdb_stage8_test_write(int fd, const void *data,
+                                          size_t size);
 #endif
 
 namespace {
@@ -69,10 +79,28 @@ void append_out_value(std::string &out, const OutValue &value) {
 }
 
 void send_line(const std::string &line) {
-    if (std::fwrite(line.data(), 1, line.size(), stdout) != line.size()) {
+    constexpr size_t kMaxWrite =
+        static_cast<size_t>(std::numeric_limits<ssize_t>::max());
+    size_t offset = 0;
+    while (offset < line.size()) {
+        const size_t remaining = line.size() - offset;
+        const size_t request = remaining < kMaxWrite ? remaining : kMaxWrite;
+#ifdef MVDB_STAGE8_TEST_WRITE
+        const ssize_t wrote =
+            mvdb_stage8_test_write(STDOUT_FILENO, line.data() + offset,
+                                   request);
+#else
+        const ssize_t wrote =
+            ::write(STDOUT_FILENO, line.data() + offset, request);
+#endif
+        if (wrote > 0) {
+            offset += static_cast<size_t>(wrote);
+            continue;
+        }
+        if (wrote == 0) std::exit(1);
+        if (errno == EINTR) continue;
         std::exit(1);
     }
-    if (std::fflush(stdout) != 0) std::exit(1);
 }
 
 void append_error(std::string &out, std::string_view id_raw,
@@ -140,6 +168,12 @@ void print_usage(const char *program) {
 }
 
 }  // namespace
+
+#ifdef MVDB_STAGE8_TEST_WRITE
+extern "C" void mvdb_stage8_test_send_line(const char *data, size_t size) {
+    send_line(std::string(data, size));
+}
+#endif
 
 int main(int argc, char **argv) {
     std::string data_dir = "/data";

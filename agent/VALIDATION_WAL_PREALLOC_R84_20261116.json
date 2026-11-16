@@ -1,0 +1,578 @@
+{
+  "schema": "mvdb-validation-wal-prealloc-r84-v1",
+  "date": "2026-11-16",
+  "round": "R84-wal-prealloc",
+  "status": "NOT_PROMOTED",
+  "baseline": {
+    "round": "R82",
+    "image": "sha256:98752aec1eafb7ac6f1d510f8d3c7a4fdf4c877c7908394d9d681a90a9a40b9f",
+    "source_db_cpp_sha256": "9a3dc7ae8025d5988d7499308135a38b386f556fb3aa31d903b0d4a3358fdf60"
+  },
+  "candidate": {
+    "image": "sha256:46c3162ca28a4525b7a0eb7938364478a483cf6def63ae1e70ae16ce7b92ce70",
+    "source_hashes": {
+      "src/db.cpp": "be21fdd57c96b7aa85fc3282e10494a2364c5d8221bf077a4d29238a52868708",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/db.h": "596dd9a76e178297e7b61336bb04d1fd644fdb97df0396ff3ffac9a07248f2a0",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    }
+  },
+  "archive": {
+    "path": "archive/optimization-experiments/r84-wal-prealloc-20261116",
+    "manifest_sha256": "b399f11294ae1bab764c800c234e5cc49f7c61930b1c416da8bc465cb4f7d957"
+  },
+  "decision": {
+    "status": "NOT_PROMOTED",
+    "mean_paired_delta_E": 0.0002326666666666958,
+    "seed_deltas": {
+      "20260214": 0.0029959999999999987,
+      "20261114": 0.006361000000000061,
+      "314159": -0.008658999999999972
+    },
+    "reason": "Tiny positive equal-weight mean, one seed positive and two negative; root-reported 729-setting aggregate only 504 positive/225 negative (range -0.00110733..+0.001976); write median T improved 1 seed and regressed 2; preallocation also increased actual st_blocks*512. Net benefit is near zero, baseline-sensitive and carries extra disk reservation, insufficient to replace the existing best.",
+    "not_mechanical_single_case_veto": true,
+    "all_results_retained": true,
+    "rerun": false
+  },
+  "correctness": {
+    "all_commands_passed": true,
+    "public20": {
+      "passed": true,
+      "cases": 20
+    },
+    "wal_prealloc_state": "PASS",
+    "core": "PASS",
+    "stage4": "PASS",
+    "stage5": "PASS",
+    "compact_v4": "PASS",
+    "docker_build": "PASS",
+    "frozen_diff": "PASS"
+  },
+  "wal_evidence": {
+    "unsupported_create_table": "st_size=107 st_blocks_bytes=4096 reserved=0",
+    "enospc": "st_size=166991 st_blocks_bytes=167936 reserved=111363",
+    "cross_extent": "st_size=1390807 st_blocks_bytes=2101248 reserved=2097152",
+    "rollback": "st_size=1390807 st_blocks_bytes=2101248 reserved=2097152",
+    "note": "actual st_blocks*512 measured; preallocation leaves physical blocks ahead of logical EOF"
+  },
+  "sensitivity": {
+    "per_seed_positive": {
+      "20260214": 567,
+      "20261114": 567,
+      "314159": 0
+    },
+    "settings_per_seed": 729,
+    "root_reported_aggregate_729": {
+      "positive": 504,
+      "negative": 225,
+      "range": [
+        -0.00110733,
+        0.001976
+      ]
+    },
+    "note": "aggregate is root-reported across unknown baseline scalings; per-seed raw 729 lists remain in report/summary"
+  },
+  "seeds": [
+    {
+      "seed": 20260214,
+      "delta": 0.0029959999999999987,
+      "candidate_E": {
+        "complete_round_E": [
+          0.4860964535470423,
+          0.500833965357929,
+          0.5073450365699155
+        ],
+        "median3_rounded6": "0.500834"
+      },
+      "baseline_E": {
+        "complete_round_E": [
+          0.5066494547881368,
+          0.49367122778270733,
+          0.49783805299385286
+        ],
+        "median3_rounded6": "0.497838"
+      },
+      "sensitivity_count": 729,
+      "sensitivity_positive": 567,
+      "write_T_median": {
+        "baseline": 1.696377398999175,
+        "candidate": 1.583799932996044
+      },
+      "write_T_improved": true,
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.696377398999175,
+              "B": 7786496,
+              "M": 10915840,
+              "rbytes": 1806336,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1636823290027678,
+              "B": 5996544,
+              "M": 10186752,
+              "rbytes": 12288,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.583799932996044,
+              "B": 5980160,
+              "M": 8437760,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.2254998889984563,
+              "B": 5984256,
+              "M": 10153984,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.4649086570134386,
+              "B": 5980160,
+              "M": 8626176,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.20454638401861303,
+              "B": 5984256,
+              "M": 9654272,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.6169632429955527,
+              "B": 5992448,
+              "M": 9359360,
+              "rbytes": 12288,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.20424563501728699,
+              "B": 5984256,
+              "M": 10027008,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.7910590219835285,
+              "B": 5980160,
+              "M": 8757248,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1861907110142056,
+              "B": 5984256,
+              "M": 10346496,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.6490057350019924,
+              "B": 5980160,
+              "M": 9056256,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1774471770040691,
+              "B": 5984256,
+              "M": 9977856,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        }
+      ],
+      "report": ".validation/optimization-20261116/r84-run-20261116-002552/r84-perf-20260214/report.json"
+    },
+    {
+      "seed": 20261114,
+      "delta": 0.006361000000000061,
+      "candidate_E": {
+        "complete_round_E": [
+          0.4737108161830658,
+          0.506472087321708,
+          0.5163430641998299
+        ],
+        "median3_rounded6": "0.506472"
+      },
+      "baseline_E": {
+        "complete_round_E": [
+          0.5131827332887179,
+          0.4965762190377376,
+          0.5001106996414278
+        ],
+        "median3_rounded6": "0.500111"
+      },
+      "sensitivity_count": 729,
+      "sensitivity_positive": 567,
+      "write_T_median": {
+        "baseline": 1.5480515730159823,
+        "candidate": 1.7535085639974568
+      },
+      "write_T_improved": false,
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.424556948011741,
+              "B": 5984256,
+              "M": 8679424,
+              "rbytes": 4096,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1602977090224158,
+              "B": 6148096,
+              "M": 10792960,
+              "rbytes": 163840,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.8424625970073976,
+              "B": 5980160,
+              "M": 8843264,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.21435120201203972,
+              "B": 5984256,
+              "M": 10203136,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.7535085639974568,
+              "B": 5980160,
+              "M": 8814592,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1570931059832219,
+              "B": 5984256,
+              "M": 10403840,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.6716297880047932,
+              "B": 5980160,
+              "M": 8441856,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.17935127599048428,
+              "B": 5988352,
+              "M": 10317824,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.5480515730159823,
+              "B": 5980160,
+              "M": 8814592,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.18024326901650056,
+              "B": 5984256,
+              "M": 10043392,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.4892170719977003,
+              "B": 5980160,
+              "M": 8384512,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.15503222797997296,
+              "B": 6049792,
+              "M": 10412032,
+              "rbytes": 65536,
+              "wbytes": 5984256
+            }
+          }
+        }
+      ],
+      "report": ".validation/optimization-20261116/r84-run-20261116-002552/r84-perf-20261114/report.json"
+    },
+    {
+      "seed": 314159,
+      "delta": -0.008658999999999972,
+      "candidate_E": {
+        "complete_round_E": [
+          0.4771409055358536,
+          0.5141108565993421,
+          0.496935141696717
+        ],
+        "median3_rounded6": "0.496935"
+      },
+      "baseline_E": {
+        "complete_round_E": [
+          0.5084778799307449,
+          0.5055942324685988,
+          0.48092753249665393
+        ],
+        "median3_rounded6": "0.505594"
+      },
+      "sensitivity_count": 729,
+      "sensitivity_positive": 0,
+      "write_T_median": {
+        "baseline": 1.5994799830077682,
+        "candidate": 1.7347004159819335
+      },
+      "write_T_improved": false,
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.7167510889994446,
+              "B": 5980160,
+              "M": 8560640,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.16378923098091036,
+              "B": 5988352,
+              "M": 10530816,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.7347004159819335,
+              "B": 5980160,
+              "M": 8642560,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.22912098400411196,
+              "B": 5984256,
+              "M": 9658368,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.4738109020108823,
+              "B": 5980160,
+              "M": 9023488,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1691706650017295,
+              "B": 5984256,
+              "M": 9863168,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.437130848004017,
+              "B": 5980160,
+              "M": 8536064,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.18717116198968142,
+              "B": 5988352,
+              "M": 10039296,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.5994799830077682,
+              "B": 5980160,
+              "M": 9076736,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.224892676982563,
+              "B": 5984256,
+              "M": 10108928,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 1.7811567330209073,
+              "B": 5980160,
+              "M": 9039872,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.18206083500990644,
+              "B": 5984256,
+              "M": 9994240,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        }
+      ],
+      "report": ".validation/optimization-20261116/r84-run-20261116-002552/r84-perf-314159/report.json"
+    }
+  ],
+  "limits": [
+    "Local surrogate only; no official baseline, rank, score or probability.",
+    "No retry or seed/case cherry-pick.",
+    "The small positive mean is not called a score gain.",
+    "Preallocation does not reduce bytes or fsyncs; physical reservation is extra resource burden.",
+    "All correctness evidence is local, not official admission."
+  ],
+  "run_dir": ".validation/optimization-20261116/r84-run-20261116-002552",
+  "run_summary": ".validation/optimization-20261116/r84-run-20261116-002552/summary.json",
+  "post_r84_restore": {
+    "restore_run_summary": ".validation/optimization-20261115/restore-r82-20261116-003443/summary.json",
+    "status": "COMPLETE",
+    "tag": "minivectordb:r82-restored-20261116",
+    "restored_image": "sha256:7e78ae05b94bf7056726ce8ebda00f8e9a1091112a8dd1e5813ae4e9b03202f3",
+    "source_hashes": {
+      "src/db.cpp": "9a3dc7ae8025d5988d7499308135a38b386f556fb3aa31d903b0d4a3358fdf60",
+      "src/db.h": "640fe14144a37f72b74d3135ae1f8adf3805528b023d9425e18dc640ad35db84",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "all_nine_match_r82": true,
+    "note": "R84 code not retained; make -B/core/public20 restore validation COMPLETE."
+  }
+}

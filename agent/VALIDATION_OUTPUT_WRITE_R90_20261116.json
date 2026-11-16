@@ -1,0 +1,409 @@
+{
+  "schema": "mvdb-r90-validation-closeout-v1",
+  "round": "R90-output-write",
+  "status": "COMPLETE_RETAINED_LOCAL",
+  "date": "2026-11-16",
+  "decision": {
+    "value": "RETAIN_R90_LOCAL",
+    "current_best": "R90",
+    "previous_baseline": "R87",
+    "not_official": true,
+    "online_authorized": false,
+    "online_submitted": false,
+    "official_score": "UNKNOWN",
+    "product_source_frozen": true,
+    "score_claim": "NONE. Do not call this a formal score, rank, or gain. Do not add the earlier R87-vs-R82 delta to this R90-vs-R87 delta."
+  },
+  "authority": {
+    "run": ".validation/optimization-20261116/r90-run-20261116-091406",
+    "summary": ".validation/optimization-20261116/r90-run-20261116-091406/summary.json",
+    "summary_sha256": "8dbfd9dc72233a847add8996fd86d6140ddcb70a38d149830b0538109bb64ece",
+    "commands": ".validation/optimization-20261116/r90-run-20261116-091406/commands.json",
+    "commands_sha256": "fde994c0daf7b698610d96feed6a5bab715f20e0490377d9f0fd6fafe53555a5",
+    "runner": ".validation/optimization-20261116/run-r90-validation.py",
+    "runner_sha256": "2b33e941df7fbc4f938ddeb23cfa1ac8d0868448511c58bc185119839f111cfb",
+    "plan": ".validation/optimization-20261116/r90-plan.json",
+    "plan_sha256": "927691c734b3bcec338cf1f756f1089d0410cca1b716e2d38a5a88943acccb5b",
+    "run_status": "COMPLETE",
+    "source_hashes_unchanged": true,
+    "source_hashes_unchanged_scope": "candidate source at run start equals candidate source at run end; R90 intentionally differs from R87 only in src/main.cpp",
+    "baseline_restore_run": ".validation/optimization-20261116/restore-r87-20261116-025848",
+    "baseline_restore_status": "COMPLETE"
+  },
+  "identity": {
+    "candidate_tag": "minivectordb:r90-output-write-20261116",
+    "candidate_image": "sha256:99b968444cbc7bdd3a3d2983c72300854a44cc72f73018bf58b9ac90bd07a222",
+    "baseline_image": "sha256:78ad192b031dcee37239c828762e5a3e748fe9fdf24349be334590ac4343355a",
+    "candidate_native_binary_sha256": "996331a1830c28046232973e009ee8d21fc9b1aa0a2de185f8fe319459c164e0",
+    "baseline_native_binary_sha256": "fcff99432889165a64b188045e5b44f9d60f5429044a38008f331f29151efc7b",
+    "baseline_archive_native_binary_sha256": "fcff99432889165a64b188045e5b44f9d60f5429044a38008f331f29151efc7b",
+    "conversation_sha256": "12a1c910e40cf163d970c2169bb24b189ae102f95e0112b4dd4a1e9a35d59f1c",
+    "conversation_bytes": 76569,
+    "conversation_role": "locked submission material; not modified in this closeout"
+  },
+  "product_change": {
+    "only_changed_product_file": "src/main.cpp",
+    "change": "send_line replaces stdio fwrite+fflush with a complete STDOUT_FILENO ::write loop: partial-write advance, EINTR retry, 0/other errno exits 1, each request capped at numeric_limits<ssize_t>::max(); one complete response at a time; no batching, no WAL change, no SIGPIPE policy change.",
+    "r90_main_sha256": "6fddf93f72a2f8ef655f245f06bc663fca906a865dcb11ad018d5eb93b31cce1",
+    "r87_main_sha256": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+    "unchanged_versus_r87": "10/11 source/config files; only src/main.cpp differs",
+    "new_tests": [
+      "tests/stage8_write_shim.cpp",
+      "tests/stage8_write_path_driver.cpp",
+      "tests/stage8_write_path_tests.py"
+    ],
+    "test_only_seams": "MVDB_STAGE8_TEST_WRITE and existing MVDB_STAGE8_TEST_GETLINE are test-only; production build defines neither and uses the direct ::write path.",
+    "product_source_hashes": {
+      "src/db.cpp": "c6114e5aa3873f3df644c991439d6f2a43a68242fbbcf607797ad382a7fcf95f",
+      "src/db.h": "270d1bac640e21069ee94ba20653bdb9480477caea1a39ddd5e540a7e570f10f",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/main.cpp": "6fddf93f72a2f8ef655f245f06bc663fca906a865dcb11ad018d5eb93b31cce1",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11",
+      "Makefile": "c36b3338c5d73ec902fb312b4794ae757fabea7bf6aeb5a48a2e773fe347964c",
+      "Dockerfile": "3a8fbb0b1087d1c44f4e990181a602a6ec6508cb8815f78d63dee9a445559640"
+    }
+  },
+  "micro_18run": {
+    "status": "COMPLETE_DIAGNOSTIC",
+    "summary": ".validation/optimization-20261116/r90-output-micro/runs-20261116-030900/summary.json",
+    "summary_sha256": "69baba625c1b1ad74d602fa33d51ed0f50c8fe36a0158f5831df076db7f680d6",
+    "runs": 18,
+    "passed": 18,
+    "exit_zero": 18,
+    "timeouts": 0,
+    "retries": 0,
+    "sizes_bytes": [64, 512, 4096],
+    "responses_per_run": 10000,
+    "warmup_per_run": 32,
+    "order_per_size": "A B B A A B; A=stdio fwrite+fflush, B=complete write_all_fd",
+    "selftest": "PASS, 15 cases, 0 failures",
+    "compile": "g++-13 -std=c++17 -O3 -Wall -Wextra, exit 0",
+    "pair_sign_convention": "B-A; negative means write_all faster or lower CPU",
+    "pair_observations": {
+      "64": {
+        "wall_signs": [1, 1, -1],
+        "writer_cpu_signs": [1, 1, -1],
+        "child_cpu_signs": [1, -1, -1],
+        "verdict": "MIXED_DIRECTION"
+      },
+      "512": {
+        "wall_signs": [-1, -1, -1],
+        "writer_cpu_signs": [-1, -1, -1],
+        "child_cpu_signs": [-1, -1, -1],
+        "verdict": "CONSISTENT_B_REDUCTION"
+      },
+      "4096": {
+        "wall_signs": [-1, 1, -1],
+        "writer_cpu_signs": [-1, -1, -1],
+        "child_cpu_signs": [1, 1, -1],
+        "verdict": "MIXED_DIRECTION"
+      }
+    },
+    "interpretation": "Small (64B) and large (4096B) response wall results are mixed; only representative 512B is consistent. This diagnostic supports a minimal product candidate, not promotion and not an official gain. All raw mixed directions are retained; nothing is cherry-picked.",
+    "not_run": [
+      "product R90 in the micro harness",
+      "Docker/public20 in the micro harness",
+      "full T/B/M in the micro harness",
+      "R89 re-analysis",
+      "bulk one-way diagnostic (optional, omitted)"
+    ]
+  },
+  "full_18run": {
+    "description": "Final full T/B/M run: 3 fixed seeds x 6 complete rounds = 18 rounds; each seed has 3 baseline and 3 candidate complete rounds.",
+    "rounds": 18,
+    "rounds_per_seed": 6,
+    "all_rounds_LOCAL_VALID": true,
+    "comparison_status": "LOCAL_SURROGATE_ONLY",
+    "crash_checks": {
+      "candidate_passed": true,
+      "baseline_passed": true,
+      "rows_checked": 10000
+    },
+    "phase_medians_descriptive_only": true,
+    "E_aggregation": "median of 3 complete-round E values per side; not recomputed from phase medians",
+    "mean_delta": 0.008603,
+    "official_score": "UNKNOWN",
+    "seeds": [
+      {
+        "seed": 20260214,
+        "config": ".validation/candidate-reassessment-aligned-20261114/config-20260214.json",
+        "report": ".validation/optimization-20261116/r90-run-20261116-091406/r90-perf-20260214/report.json",
+        "report_sha256": "8f0cac6cdea7609035181f9973f5b59b456dfd7c0b7a92ded557626c400cf71f",
+        "delta": 0.015444,
+        "baseline": {
+          "phase_medians": {
+            "write": {"T": 0.20623150299070403, "B": 5992448, "M": 8863744},
+            "query": {"T": 0.16546382702654228, "B": 5988352, "M": 10444800}
+          },
+          "complete_round_E": [0.483870927158399, 0.5017912212647612, 0.4875124080624061],
+          "median3_E": 0.487512
+        },
+        "candidate": {
+          "phase_medians": {
+            "write": {"T": 0.21608713298337534, "B": 5980160, "M": 9244672},
+            "query": {"T": 0.15600683097727597, "B": 5992448, "M": 10670080}
+          },
+          "complete_round_E": [0.4873095610935157, 0.5029564546447383, 0.5029746183008026],
+          "median3_E": 0.502956
+        },
+        "median_change_percent": {
+          "write_T": 4.78,
+          "write_B": -0.21,
+          "write_M": 4.3,
+          "query_T": -5.72,
+          "query_B": 0.07,
+          "query_M": 2.16
+        },
+        "sensitivity": {"positive": 729, "count": 729, "min": 0.002965, "max": 0.016545}
+      },
+      {
+        "seed": 20261114,
+        "config": ".validation/candidate-reassessment-aligned-20261114/config-20261114.json",
+        "report": ".validation/optimization-20261116/r90-run-20261116-091406/r90-perf-20261114/report.json",
+        "report_sha256": "cfdda8167d14f869167eb1b24fa922af92168407a400785da0be79ea09efb49c",
+        "delta": 0.004742,
+        "baseline": {
+          "phase_medians": {
+            "write": {"T": 0.2067536180256866, "B": 5980160, "M": 9211904},
+            "query": {"T": 0.17226723302155733, "B": 6049792, "M": 10498048}
+          },
+          "complete_round_E": [0.49757341413225803, 0.506749619821473, 0.49115294568364815],
+          "median3_E": 0.497573
+        },
+        "candidate": {
+          "phase_medians": {
+            "write": {"T": 0.2018285029917024, "B": 5980160, "M": 9195520},
+            "query": {"T": 0.1717706429772079, "B": 5984256, "M": 10428416}
+          },
+          "complete_round_E": [0.4954766612541432, 0.5023145383493056, 0.510383983720975],
+          "median3_E": 0.502315
+        },
+        "median_change_percent": {
+          "write_T": -2.38,
+          "write_B": 0.0,
+          "write_M": -0.18,
+          "query_T": -0.29,
+          "query_B": -1.08,
+          "query_M": -0.66
+        },
+        "sensitivity": {"positive": 729, "count": 729, "min": 0.001614, "max": 0.004742}
+      },
+      {
+        "seed": 314159,
+        "config": ".validation/candidate-reassessment-aligned-20261114/config-314159.json",
+        "report": ".validation/optimization-20261116/r90-run-20261116-091406/r90-perf-314159/report.json",
+        "report_sha256": "451bad8a56f000b89a3c1f4248c20ef83cee211ce53278429cb2220cdac7be15",
+        "delta": 0.005623,
+        "baseline": {
+          "phase_medians": {
+            "write": {"T": 0.2251241069752723, "B": 5980160, "M": 9089024},
+            "query": {"T": 0.1678758370107971, "B": 6127616, "M": 10764288}
+          },
+          "complete_round_E": [0.505459672573569, 0.5022487400389812, 0.4822561601492554],
+          "median3_E": 0.502249
+        },
+        "candidate": {
+          "phase_medians": {
+            "write": {"T": 0.2170232100179419, "B": 5992448, "M": 9461760},
+            "query": {"T": 0.15959031600505114, "B": 5984256, "M": 10608640}
+          },
+          "complete_round_E": [0.48636806965919277, 0.5078723058335143, 0.5082261064413466],
+          "median3_E": 0.507872
+        },
+        "median_change_percent": {
+          "write_T": -3.6,
+          "write_B": 0.21,
+          "write_M": 4.1,
+          "query_T": -4.94,
+          "query_B": -2.34,
+          "query_M": -1.45
+        },
+        "sensitivity": {"positive": 729, "count": 729, "min": 0.000908, "max": 0.00624}
+      }
+    ],
+    "median_interpretation": "Phase T/B/M medians explain direction only. Seed 20260214 has slower write T and higher write M but much faster query T; seed 20261114 is near parity; seed 314159 improves query T and I/O but has higher write M. E always uses the original complete-round medians above."
+  },
+  "sensitivity_aggregate": {
+    "axis_key": "reference_scales_write_T_B_M_query_T_B_M",
+    "alignment_method": "Align each seed by the identical 6-tuple multiplier axis key; do not pair by list index.",
+    "axis_key_sets_identical_across_seeds": true,
+    "axis_keys": 729,
+    "aligned_entries": 2187,
+    "positive": 2187,
+    "nonpositive": 0,
+    "range": [0.000908, 0.016545],
+    "per_axis_mean_range": [0.002584, 0.008629],
+    "per_axis_means_positive": 729,
+    "per_axis_mean_median": 0.003215667,
+    "per_seed_positive": {
+      "20260214": "729/729",
+      "20261114": "729/729",
+      "314159": "729/729"
+    },
+    "note": "Aggregate is reported only after exact axis-key set equality and tuple alignment; no 729-row table is duplicated here. Raw sensitivity entries remain in the three report.json files."
+  },
+  "correctness": {
+    "commands_total": 35,
+    "commands_exit_zero": 35,
+    "commands_failed": 0,
+    "by_phase": {
+      "build": {"total": 1, "failed": 0},
+      "output": {"total": 4, "failed": 0},
+      "parallel": {"total": 14, "failed": 0},
+      "correctness": {"total": 4, "failed": 0},
+      "docker": {"total": 4, "failed": 0},
+      "probe": {"total": 3, "failed": 0},
+      "frozen": {"total": 2, "failed": 0},
+      "performance": {"total": 3, "failed": 0}
+    },
+    "output_path": {
+      "status": "PASS",
+      "result": ".validation/optimization-20261116/r90-run-20261116-091406/output-tests/result.json",
+      "requests": 10,
+      "pass_partial_eintr": "raw bytes match, sha256 6cd2b3060517517f6d36466bc1d7c09566dec443613499a7a4e5e9df2b746cd2, 10 responses each",
+      "zero_exit": 1,
+      "error_exit": 1,
+      "max_line_bytes": 20660,
+      "unit_empty_line": true,
+      "unit_modes": {"pass_calls": 1, "partial_calls": 4, "eintr_calls": 8},
+      "closed_pipe": {"shim_epipe_exit": 1, "normal_default_sigpipe_exit": -13, "hung": false},
+      "normal_stream": {"responses_checked": 10, "full_select_rows": 600, "filtered_select_rows": 10}
+    },
+    "parallel_state_numeric_resources": {
+      "status": "PASS",
+      "binaries": [
+        "compact-parallel-state",
+        "compact-parallel-dims",
+        "compact-parallel-lowmem",
+        "compact-parallel-bounded",
+        "compact-parallel-r87-resources"
+      ],
+      "bounded": {
+        "RLIMIT_AS_bytes": 100663296,
+        "disk_bytes": 169447922,
+        "peak_rss_kb": 18080,
+        "parallel_queries": 2,
+        "main_rows": 7500,
+        "worker_rows": 7500
+      },
+      "byte_fused_numeric": "PASS; fused checks 221184 prefix, 1584 float bits, 146688 byte rejections, 26112 float rejections, 9 guard cases; fullsort 1176 comparisons",
+      "byte_fused_state": "PASS; 64 state queries"
+    },
+    "correctness_suites": {
+      "core": {"status": "PASS", "tests": 19},
+      "stage4": {"status": "PASS", "tests": 2},
+      "stage5": {"status": "PASS", "tests": 3},
+      "compact_v4": {"status": "PASS", "tests": 6}
+    },
+    "docker_public20": {
+      "status": "PASS",
+      "tests": 20,
+      "image": "sha256:99b968444cbc7bdd3a3d2983c72300854a44cc72f73018bf58b9ac90bd07a222",
+      "scope": "public 20 only; this is not proof of all formal hidden cases"
+    },
+    "probe": {
+      "one_cpu": "PARALLEL_QUERIES=0 MAIN_ROWS=0 WORKER_ROWS=0 WORKER_STARTED=0 ROWS=10",
+      "two_cpu": "PARALLEL_QUERIES=1 MAIN_ROWS=2050 WORKER_ROWS=2050 WORKER_STARTED=1 ROWS=10"
+    },
+    "frozen": {
+      "git_diff_check": "PASS, exit 0",
+      "frozen_diff_against_f4d4e266": "PASS, exit 0 for mysqltest, protocol_check, STDIO_PROTOCOL.md, .github"
+    }
+  },
+  "raw_failures_and_transport": {
+    "r90_raw_command_failures": [],
+    "r90_retries": 0,
+    "r90_timeouts": 0,
+    "expected_nonzero_negative_checks": [
+      "output-path zero write exits 1 as designed",
+      "output-path injected error exits 1 as designed",
+      "output-path shim EPIPE exits 1 as designed",
+      "normal closed pipe exits -SIGPIPE (-13) as designed"
+    ],
+    "micro_mixed_directions_retained": "64B and 4096B wall directions are mixed; all 18 raw runs and both mixed sizes are retained in the micro summary. Only 512B is consistent.",
+    "review_session_transport": {
+      "session_id": "session-2f69a6a8-b7f7-4718-8a22-b4e69cf1feb8",
+      "fact": "The review session ended with a transport failure after the corrected file/runner delivery. This is a service transport fact, not a validation failure.",
+      "consequence": "The actual root runner completed independently. Root confirmed the corrected source hashes and the complete run. No success final was fabricated for that session."
+    }
+  },
+  "tsan": {
+    "status": "NOT_RUN_KNOWN_INFRA_LIMITATION",
+    "reference": ".validation/optimization-20261116/r88-run-20261116-021025/tsan-run.log",
+    "claim": "Not race-clean; TSan is not evidence of absence of races."
+  },
+  "retention": {
+    "current_best": "R90",
+    "current_best_path": "best/submit-repo",
+    "product_source_frozen": true,
+    "r90_archive_copy": "NONE; R90 remains the single retained version under best/. No archive inside best/.",
+    "r87_archive": {
+      "path": "archive/optimization-baselines/r87-before-shared-cutoff-20261116",
+      "manifest": "archive/optimization-baselines/r87-before-shared-cutoff-20261116/MANIFEST.json",
+      "manifest_sha256": "6d3c86633d602048cfaa020ef56b4f584a2c7210677e1b70744095862e31e0e8",
+      "verification": "11/11 source/config hashes match the verified R87 summary and the archived source files; archived native binary fcff9943... matches R87 baseline; candidate image 78ad192b... matches R87 record.",
+      "action": "KEEP; do not overwrite."
+    },
+    "old_invalid_r87_archive": {
+      "path": "archive/optimization-experiments/r87-invalid-snapshot-20261116",
+      "manifest_sha256": "bc7d3f00eb526eca7cfbc733c350062e4bd97af5d9c13054b842155adcb8de4b",
+      "action": "KEEP as provenance of the corrected snapshot; do not use as baseline."
+    },
+    "r90_retention_record": "This file, plus agent/RETENTION_R90_20261116.json."
+  },
+  "static_closeout_checks": {
+    "git_diff_check": "PASS, exit 0",
+    "frozen_input_diff": "PASS, exit 0",
+    "final_source_hashes_checked": 52,
+    "final_source_hash_mismatches": 0,
+    "product_source_hashes_checked": 11,
+    "product_source_hash_mismatches": 0,
+    "conversation_hash_matches_run": true,
+    "conversation_valid_json": true,
+    "conversation_bytes": 76569,
+    "runner_hash_matches_run": true,
+    "plan_hash_matches_run": true,
+    "r87_archive_manifest_hash_matches_record": true,
+    "r87_archive_source_hashes_checked": 11,
+    "r87_archive_source_hash_mismatches": 0,
+    "r87_archive_native_hash_matches_record": true,
+    "wrote_no_frozen_files": true,
+    "wrote_no_conversation_json": true
+  },
+  "limitations": [
+    "Local surrogate only; not an official admission, leaderboard E, rank, points, or Agent evaluation.",
+    "Official reference implementation, fixed baseline, frozen generator, and official cold-cache procedure are unavailable.",
+    "Local T/B/M medians use 2 CPU / 2 GiB and separate write/query containers; they are descriptive, not official measurements.",
+    "B uses cgroup v2 io.stat rbytes+wbytes and M uses memory.peak; the data device may be shared with image/rootfs, so dedicated-device equivalence and writeback attribution are unverified.",
+    "Docker public 20 passing does not establish all formal hidden-case correctness.",
+    "TSan status is NOT_RUN_KNOWN_INFRA_LIMITATION; no race-clean claim.",
+    "Three fixed local seeds only; per-seed and per-phase regressions are retained and not hidden.",
+    "No official score is known and no online submission was made or authorized."
+  ],
+  "artifacts": {
+    "run_summary": ".validation/optimization-20261116/r90-run-20261116-091406/summary.json",
+    "commands": ".validation/optimization-20261116/r90-run-20261116-091406/commands.json",
+    "reports": [
+      ".validation/optimization-20261116/r90-run-20261116-091406/r90-perf-20260214/report.json",
+      ".validation/optimization-20261116/r90-run-20261116-091406/r90-perf-20261114/report.json",
+      ".validation/optimization-20261116/r90-run-20261116-091406/r90-perf-314159/report.json"
+    ],
+    "micro_summary": ".validation/optimization-20261116/r90-output-micro/runs-20261116-030900/summary.json",
+    "output_tests": ".validation/optimization-20261116/r90-run-20261116-091406/output-tests/result.json",
+    "public20": ".validation/optimization-20261116/r90-run-20261116-091406/public20/result.json",
+    "tsan_reference": ".validation/optimization-20261116/r88-run-20261116-021025/tsan-run.log",
+    "r87_archive_manifest": "archive/optimization-baselines/r87-before-shared-cutoff-20261116/MANIFEST.json"
+  },
+  "closeout": {
+    "state": "PAUSED_BY_USER",
+    "all_optimization_work_stopped": true,
+    "new_candidates_started": 0,
+    "new_benchmarks_started": 0,
+    "next_round_started": false,
+    "note": "The user explicitly requested the current round to end and optimization to pause. This closeout performs only reads, static checks, report writes, and the AGENTS.md status update."
+  }
+}

@@ -1,8 +1,11 @@
 #ifndef MINIVECTORD_B_DB_H
 #define MINIVECTORD_B_DB_H
 
+#include <condition_variable>
 #include <cstdint>
 #include <exception>
+#include <mutex>
+#include <pthread.h>
 #include <list>
 #include <map>
 #include <memory>
@@ -15,6 +18,8 @@
 #include "sql.h"
 
 namespace mvdb {
+
+enum class ExactPreparedKind : uint8_t { None, Stack, Heap };
 
 enum class ColumnType : uint8_t { BigInt = 1, Varchar = 2, Vector = 3 };
 
@@ -89,6 +94,8 @@ public:
     }
     size_t test_wal_buffer_capacity() const { return wal_buffer_capacity_; }
     size_t test_wal_buffer_size() const { return wal_buffer_size_; }
+    bool test_parallel_worker_started() const { return scan_thread_started_; }
+    bool test_parallel_resource_initialized() const;
     size_t test_row_cache_entries() const { return row_cache_.size(); }
     uint64_t test_row_cache_hits() const { return test_row_cache_hits_; }
     uint64_t test_row_cache_misses() const { return test_row_cache_misses_; }
@@ -303,6 +310,28 @@ private:
         size_t bytes = 0;
     };
 
+    struct CompactWinner {
+        double distance = 0.0;
+        int64_t pk = 0;
+        size_t row = 0;
+    };
+
+    // Fixed storage for the small-LIMIT exact scan (parallel path requires
+    // limit <= 64, so no per-query heap allocation).
+    struct CompactWinnerStore {
+        size_t limit = 0;
+        CompactWinner stack[64];
+        size_t count = 0;
+
+        size_t size() const { return count; }
+        const CompactWinner &worst() const { return stack[0]; }
+        void push(const CompactWinner &winner);
+        bool accepts(const CompactWinner &winner) const;
+        void replace_worst(const CompactWinner &winner);
+        void sort();
+    };
+
+
     enum class IvfMode : uint8_t {
         Empty = 0,
         FlatOnly = 1,
@@ -455,6 +484,7 @@ private:
     std::unique_ptr<char[]> wal_buffer_;
     size_t wal_buffer_capacity_ = 0;
     size_t wal_buffer_size_ = 0;
+
 
     void recover();
     void load_metadata_and_rows(uint64_t valid_end,
@@ -795,6 +825,59 @@ private:
         size_t original_index = 0;
     };
 
+    struct CompactScanContext {
+        const Table *table = nullptr;
+        const CompactCache *cache = nullptr;
+        const std::vector<BoundPredicate> *scan_bound = nullptr;
+        const CompactEqualityIndex *scan_index = nullptr;
+        size_t posting_start = 0;
+        size_t candidate_rows = 0;
+        size_t total_rows = 0;
+        size_t limit = 0;
+        bool byte_screen_enabled = false;
+        bool byte_query_ready = false;
+        const int16_t *byte_query = nullptr;
+        double byte_query_error = 0.0;
+        bool byte_dot_enabled = false;
+        const uint8_t *byte_dot_query = nullptr;
+        int32_t byte_dot_norm = 0;
+        bool exact_screen_enabled = false;
+        const double *prepared_data = nullptr;
+        ExactPreparedKind prepared_kind = ExactPreparedKind::None;
+        const float *exact_query = nullptr;
+    };
+
+    struct ScanResourceSnapshot {
+        bool initialized = false;
+        bool base_eligible = false;
+        int affinity_cpus = 0;
+        bool quota_known = false;
+        long long quota = 0;
+        long long period = 0;
+    };
+
+    struct ScanTask {
+        const CompactScanContext *context = nullptr;
+        size_t begin = 0;
+        size_t end = 0;
+        CompactWinnerStore *winners = nullptr;
+        bool failed = false;
+        bool done = false;
+        std::exception_ptr error;
+    };
+
+    // One lazy persistent exact-scan worker.  It is created only when a
+    // parallel-eligible compact query runs and is joined only by stop/close.
+    mutable std::mutex scan_mutex_;
+    std::condition_variable scan_cv_;
+    pthread_t scan_thread_{};
+    bool scan_thread_started_ = false;
+    bool scan_thread_ready_ = false;
+    bool scan_thread_fp_ok_ = false;
+    bool scan_thread_stop_ = false;
+    ScanTask *scan_task_ = nullptr;
+    mutable ScanResourceSnapshot scan_resources_;
+
     std::vector<ResolvedCondition> resolve_condition(
         const Table &table, const Condition &condition) const;
     bool evaluate_condition(const std::vector<ResolvedCondition> &condition,
@@ -850,6 +933,19 @@ private:
                         const std::vector<uint32_t> &target_scalars);
     bool compact_prepare_byte_codes() noexcept;
     bool compact_prepare_byte_dot() noexcept;
+    bool compact_scan_range(const CompactScanContext &context, size_t begin,
+                            size_t end, CompactWinnerStore &winners,
+                            bool &failed);
+    bool compact_parallel_topk(const SelectPlan &plan, Table &table, size_t limit,
+                               const CompactScanContext &context,
+                               ExecResult &result);
+    bool parallel_cpu_ready() const;
+    void reset_scan_resources();
+    bool start_scan_worker();
+    void stop_scan_worker();
+    void wait_scan_task();
+    void scan_worker_loop();
+    static void *scan_worker_entry(void *self);
     bool compact_try_topk(const SelectPlan &plan, Table &table,
                           size_t limit, bool allow_ann, ExecResult &result);
     void compact_discard_ivf() noexcept;

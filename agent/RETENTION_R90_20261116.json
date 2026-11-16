@@ -1,0 +1,49 @@
+{
+  "schema": "mvdb-r90-retention-record-v1",
+  "date": "2026-11-16",
+  "round": "R90-output-write",
+  "decision": "RETAIN_R90_LOCAL",
+  "current_best": "best/submit-repo",
+  "previous_baseline": "R87",
+  "product_source_frozen": true,
+  "candidate": {
+    "image": "sha256:99b968444cbc7bdd3a3d2983c72300854a44cc72f73018bf58b9ac90bd07a222",
+    "tag": "minivectordb:r90-output-write-20261116",
+    "native_binary_sha256": "996331a1830c28046232973e009ee8d21fc9b1aa0a2de185f8fe319459c164e0",
+    "main_sha256": "6fddf93f72a2f8ef655f245f06bc663fca906a865dcb11ad018d5eb93b31cce1",
+    "product_change": "src/main.cpp send_line: complete STDOUT_FILENO ::write loop instead of fwrite+fflush"
+  },
+  "authority": {
+    "run": ".validation/optimization-20261116/r90-run-20261116-091406",
+    "status": "COMPLETE",
+    "source_hashes_unchanged": true,
+    "summary_sha256": "8dbfd9dc72233a847add8996fd86d6140ddcb70a38d149830b0538109bb64ece",
+    "report": "agent/VALIDATION_OUTPUT_WRITE_R90_20261116.json"
+  },
+  "local_result": {
+    "seed_deltas": [0.015444, 0.004742, 0.005623],
+    "mean_delta": 0.008603,
+    "sensitivity": "2187/2187 positive after exact axis-key alignment; range 0.000908..0.016545",
+    "official_score": "UNKNOWN",
+    "not_official": true,
+    "online_submitted": false
+  },
+  "old_baseline_archive": {
+    "path": "archive/optimization-baselines/r87-before-shared-cutoff-20261116",
+    "manifest_sha256": "6d3c86633d602048cfaa020ef56b4f584a2c7210677e1b70744095862e31e0e8",
+    "verified": "11/11 source/config hashes against verified R87 summary; native fcff9943...; image 78ad192b...",
+    "action": "KEEP; do not overwrite"
+  },
+  "constraints": {
+    "no_best_internal_archive": true,
+    "no_new_candidates": true,
+    "no_new_benchmarks": true,
+    "optimization_paused": true,
+    "remaining_limits": [
+      "local surrogate only",
+      "official score unknown",
+      "TSan NOT_RUN_KNOWN_INFRA_LIMITATION",
+      "Docker public 20 is not all formal cases"
+    ]
+  }
+}

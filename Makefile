@@ -4,6 +4,7 @@ CPPFLAGS ?= -Isrc
 # Separate from CXXFLAGS so command-line/environment CXXFLAGS cannot drop the
 # exact-arithmetic flags.  They are appended to both compile and link commands.
 FPFLAGS := -ffp-contract=off -fno-fast-math -fexcess-precision=standard
+THREADFLAGS := -pthread
 LDFLAGS ?=
 LDLIBS ?=
 
@@ -22,10 +23,10 @@ DEPS := $(OBJECTS:.o=.d)
 all: $(TARGET)
 
 $(TARGET): $(OBJECTS)
-	$(CXX) $(CXXFLAGS) $(FPFLAGS) $(LDFLAGS) -o $@ $(OBJECTS) $(LDLIBS)
+	$(CXX) $(CXXFLAGS) $(FPFLAGS) $(THREADFLAGS) $(LDFLAGS) -o $@ $(OBJECTS) $(LDLIBS)
 
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(FPFLAGS) -MMD -MP -c $< -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(FPFLAGS) $(THREADFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR):
 	mkdir -p $@

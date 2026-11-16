@@ -34,7 +34,8 @@ extern uint64_t mvdb_fused_float_rejections;
 extern uint64_t mvdb_fused_float_checked;
 #endif
 }
-std::array<uint64_t,11> trace_counts(){return {mvdb_stage1_candidate_rows,mvdb_stage1_full_scan_rows,mvdb_byte_screen_rejections,mvdb_stage2_exact_simd_rows,mvdb_stage2_exact_certified_skips,mvdb_stage2_exact_scalar_rechecks,mvdb_stage2_exact_screen_backoff_rows,mvdb_stage2_exact_screen_recoveries,mvdb_stage2_exact_prepared_stack_rows,mvdb_stage2_exact_prepared_heap_rows,mvdb_stage2_exact_float_query_rows};}
+uint64_t load_counter(const uint64_t &v){return __atomic_load_n(&v,__ATOMIC_RELAXED);}
+std::array<uint64_t,11> trace_counts(){return {load_counter(mvdb_stage1_candidate_rows),load_counter(mvdb_stage1_full_scan_rows),load_counter(mvdb_byte_screen_rejections),load_counter(mvdb_stage2_exact_simd_rows),load_counter(mvdb_stage2_exact_certified_skips),load_counter(mvdb_stage2_exact_scalar_rechecks),load_counter(mvdb_stage2_exact_screen_backoff_rows),load_counter(mvdb_stage2_exact_screen_recoveries),load_counter(mvdb_stage2_exact_prepared_stack_rows),load_counter(mvdb_stage2_exact_prepared_heap_rows),load_counter(mvdb_stage2_exact_float_query_rows)};}
 
 namespace {
 constexpr size_t D=128;
@@ -73,12 +74,12 @@ int main(int argc,char**argv){
   for(int i=0;i<12;++i){Vec query_vec{};if(i%3==1)for(size_t d=0;d<D;++d)query_vec[d]=float(int((i*97+d*23)%129)-64)/64.f;if(i%3==2)query_vec.fill(std::nextafter(0.f,1.f));query(db,name,m,query_vec,10,i%3);}
   query(db,name,m,q,1);query(db,name,m,q,64);query(db,name,m,q,65);query(db,name,m,q,10,3);
  }
- check(mvdb_stage2_exact_screen_backoff_rows>0,"backoff fixture active");check(mvdb_stage2_exact_screen_recoveries>0,"recovery fixture active");
+ check(load_counter(mvdb_stage2_exact_screen_backoff_rows)>0,"backoff fixture active");check(load_counter(mvdb_stage2_exact_screen_recoveries)>0,"recovery fixture active");
  db.execute("UPDATE uniform SET v='"+vec(q)+"' WHERE id=1;","exact");uniform.at(1).v=q;warm(db,"uniform",uniform,q,true);query(db,"uniform",uniform,q,10,1);
  db.execute("BEGIN;","exact");query(db,"uniform",uniform,q);db.execute("ROLLBACK;","exact");warm(db,"uniform",uniform,q,true);
 #ifdef MVDB_TEST_FUSED_CANDIDATE
- if(mvdb_byte_dot_queries>0){check(mvdb_fused_float_rejections>0&&mvdb_fused_float_checked>0,"actual fused rejection and checked-return active");}
- std::cerr<<"FUSED rejects="<<mvdb_fused_float_rejections<<" checked="<<mvdb_fused_float_checked<<'\n';
+ if(load_counter(mvdb_byte_dot_queries)>0){check(load_counter(mvdb_fused_float_rejections)>0&&load_counter(mvdb_fused_float_checked)>0,"actual fused rejection and checked-return active");}
+ std::cerr<<"FUSED rejects="<<load_counter(mvdb_fused_float_rejections)<<" checked="<<load_counter(mvdb_fused_float_checked)<<'\n';
 #endif
  db.close();mvdb::Database reopened(argv[1]);reopened.open();warm(reopened,"uniform",uniform,q,true);query(reopened,"late",late,q,10,1);reopened.close();std::cout<<"PASS fused state queries="<<queries<<'\n';
 }

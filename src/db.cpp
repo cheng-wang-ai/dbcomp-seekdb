@@ -1,9 +1,14 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "db.h"
 
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -12,6 +17,7 @@
 #include <cfenv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -42,6 +48,13 @@ uint64_t mvdb_byte_screen_rejections = 0;
 uint64_t mvdb_byte_screen_queries = 0;
 int mvdb_test_byte_alloc_fail = 0;
 int mvdb_test_byte_dot_alloc_fail = 0;
+int mvdb_test_parallel_mode = 0;
+int mvdb_test_parallel_start_fail = 0;
+int mvdb_test_parallel_task_throw = 0;
+uint64_t mvdb_test_parallel_queries = 0;
+uint64_t mvdb_test_parallel_main_rows = 0;
+uint64_t mvdb_test_parallel_worker_rows = 0;
+uint64_t mvdb_test_parallel_resource_reads = 0;
 uint64_t mvdb_byte_dot_queries = 0;
 uint64_t mvdb_fused_float_rejections = 0;
 uint64_t mvdb_fused_float_checked = 0;
@@ -935,8 +948,6 @@ double exact_l2_sq_authoritative(const float *candidate, const float *query,
 // The array contents are deliberately uninitialized until exact preparation
 // fills every coordinate.  The object is never copied or moved (the unique_ptr
 // prevents accidental copies), and the scan keeps it alive for its lifetime.
-enum class ExactPreparedKind { None, Stack, Heap };
-
 struct ExactPreparedQuery {
     alignas(32) double stack[128];
     std::unique_ptr<double[]> heap;
@@ -944,14 +955,18 @@ struct ExactPreparedQuery {
     ExactPreparedKind kind = ExactPreparedKind::None;
 };
 
+inline void mvdb_counter_add(uint64_t &counter, uint64_t amount = 1) noexcept {
+    __atomic_fetch_add(&counter, amount, __ATOMIC_RELAXED);
+}
+
 #ifdef MVDB_STAGE2_TEST_COUNTERS
 void record_exact_prepared_row(ExactPreparedKind kind) {
     if (kind == ExactPreparedKind::Stack) {
-        ++mvdb_stage2_exact_prepared_stack_rows;
+        mvdb_counter_add(mvdb_stage2_exact_prepared_stack_rows);
     } else if (kind == ExactPreparedKind::Heap) {
-        ++mvdb_stage2_exact_prepared_heap_rows;
+        mvdb_counter_add(mvdb_stage2_exact_prepared_heap_rows);
     } else {
-        ++mvdb_stage2_exact_float_query_rows;
+        mvdb_counter_add(mvdb_stage2_exact_float_query_rows);
     }
 }
 #endif
@@ -972,7 +987,7 @@ bool exact_prepare_query(const float *query, size_t dim,
         storage.data = storage.stack;
         storage.kind = ExactPreparedKind::Stack;
 #ifdef MVDB_STAGE2_TEST_COUNTERS
-        ++mvdb_stage2_exact_query_prep_stack_queries;
+        mvdb_counter_add(mvdb_stage2_exact_query_prep_stack_queries);
 #endif
         return true;
     }
@@ -986,7 +1001,7 @@ bool exact_prepare_query(const float *query, size_t dim,
         storage.heap.reset(new double[dim]);
     } catch (const std::bad_alloc &) {
 #ifdef MVDB_STAGE2_TEST_COUNTERS
-        ++mvdb_stage2_exact_query_prep_failures;
+        mvdb_counter_add(mvdb_stage2_exact_query_prep_failures);
 #endif
         storage.data = nullptr;
         storage.kind = ExactPreparedKind::None;
@@ -996,7 +1011,7 @@ bool exact_prepare_query(const float *query, size_t dim,
     storage.data = storage.heap.get();
     storage.kind = ExactPreparedKind::Heap;
 #ifdef MVDB_STAGE2_TEST_COUNTERS
-    ++mvdb_stage2_exact_query_prep_heap_queries;
+    mvdb_counter_add(mvdb_stage2_exact_query_prep_heap_queries);
 #endif
     return true;
 #else
@@ -1244,17 +1259,17 @@ inline __attribute__((always_inline)) void compact_coarse_record_reject(
 #ifndef MVDB_STAGE1_TEST_COUNTERS
     (void)full_scan;
 #else
-    ++mvdb_stage1_candidate_rows;
-    if (full_scan) ++mvdb_stage1_full_scan_rows;
+    mvdb_counter_add(mvdb_stage1_candidate_rows);
+    if (full_scan) mvdb_counter_add(mvdb_stage1_full_scan_rows);
 #endif
 #ifndef MVDB_STAGE2_TEST_COUNTERS
     (void)prepared_kind;
 #else
-    ++mvdb_stage2_exact_simd_rows;
+    mvdb_counter_add(mvdb_stage2_exact_simd_rows);
     record_exact_prepared_row(prepared_kind);
-    ++mvdb_stage2_exact_certified_skips;
+    mvdb_counter_add(mvdb_stage2_exact_certified_skips);
     if (exact_screen_misses == 16) {
-        ++mvdb_stage2_exact_screen_recoveries;
+        mvdb_counter_add(mvdb_stage2_exact_screen_recoveries);
     }
 #endif
     selector_misses = 0;
@@ -1689,7 +1704,7 @@ __attribute__((target("avx2"))) size_t compact_advance_byte_128(
         compact_coarse_record_reject(postings == nullptr, prepared_kind,
                                      selector_misses, screen_misses);
 #ifdef MVDB_STAGE1_TEST_COUNTERS
-        ++mvdb_byte_screen_rejections;
+        mvdb_counter_add(mvdb_byte_screen_rejections);
 #endif
     }
     return candidate;
@@ -1742,7 +1757,7 @@ size_t compact_advance_byte_dot_128(
         compact_coarse_record_reject(postings == nullptr, prepared_kind,
                                      selector_misses, screen_misses);
 #ifdef MVDB_STAGE1_TEST_COUNTERS
-        ++mvdb_byte_screen_rejections;
+        mvdb_counter_add(mvdb_byte_screen_rejections);
 #endif
     }
     return candidate;
@@ -1776,7 +1791,7 @@ ExactByteFloatAdvanceResult compact_advance_byte_float_128(
         if (distance > cutoff) {
             compact_coarse_record_reject(postings == nullptr, kind, misses, screen_misses);
 #ifdef MVDB_STAGE1_TEST_COUNTERS
-            ++mvdb_byte_screen_rejections;
+            mvdb_counter_add(mvdb_byte_screen_rejections);
 #endif
             continue;
         }
@@ -1785,7 +1800,7 @@ ExactByteFloatAdvanceResult compact_advance_byte_float_128(
             if (std::isfinite(sum) && sum > float_cutoff) {
                 compact_coarse_record_reject(postings == nullptr, kind, misses, screen_misses);
 #ifdef MVDB_STAGE1_TEST_COUNTERS
-                ++mvdb_fused_float_rejections;
+                mvdb_counter_add(mvdb_fused_float_rejections);
 #endif
                 continue;
             }
@@ -2324,9 +2339,12 @@ void Database::open() {
     end_offset_ = static_cast<uint64_t>(st.st_size);
     fsync_directory(data_dir_);
     recover();
+    reset_scan_resources();
 }
 
 void Database::close() {
+    stop_scan_worker();
+    reset_scan_resources();
     compact_invalidate();
     row_cache_clear();
     if (tx_active_) {
@@ -8239,6 +8257,534 @@ bool Database::compact_prepare_byte_dot() noexcept {
     }
 }
 
+void Database::CompactWinnerStore::push(const CompactWinner &winner) {
+    if (count >= 64 || count >= limit) return;
+    stack[count++] = winner;
+    std::push_heap(stack, stack + count, [](const CompactWinner &a,
+                                            const CompactWinner &b) {
+        if (a.distance != b.distance) return a.distance < b.distance;
+        return a.pk < b.pk;
+    });
+}
+
+bool Database::CompactWinnerStore::accepts(const CompactWinner &winner) const {
+    if (count < limit) return true;
+    if (count == 0) return false;
+    const CompactWinner &worst = stack[0];
+    if (winner.distance != worst.distance) return winner.distance < worst.distance;
+    return winner.pk < worst.pk;
+}
+
+void Database::CompactWinnerStore::replace_worst(const CompactWinner &winner) {
+    if (count == 0 || !accepts(winner)) return;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    mvdb_counter_add(mvdb_stage1_compact_winner_replacements);
+#endif
+    std::pop_heap(stack, stack + count, [](const CompactWinner &a,
+                                           const CompactWinner &b) {
+        if (a.distance != b.distance) return a.distance < b.distance;
+        return a.pk < b.pk;
+    });
+    stack[count - 1] = winner;
+    std::push_heap(stack, stack + count, [](const CompactWinner &a,
+                                            const CompactWinner &b) {
+        if (a.distance != b.distance) return a.distance < b.distance;
+        return a.pk < b.pk;
+    });
+}
+
+void Database::CompactWinnerStore::sort() {
+    std::sort_heap(stack, stack + count, [](const CompactWinner &a,
+                                            const CompactWinner &b) {
+        if (a.distance != b.distance) return a.distance < b.distance;
+        return a.pk < b.pk;
+    });
+}
+
+bool Database::compact_scan_range(const CompactScanContext &context,
+                                  size_t begin, size_t end,
+                                  CompactWinnerStore &winners, bool &failed) {
+    failed = false;
+    if (context.cache == nullptr || context.table == nullptr ||
+        context.scan_bound == nullptr || begin > end ||
+        end > context.candidate_rows) {
+        failed = true;
+        return false;
+    }
+    const CompactCache &cache = *context.cache;
+    const Table &table = *context.table;
+    const std::vector<BoundPredicate> &scan_bound = *context.scan_bound;
+    const size_t total_rows = context.total_rows;
+    const size_t limit = context.limit;
+    const uint32_t *postings = context.scan_index == nullptr
+                                   ? nullptr
+                                   : context.scan_index->postings.data() +
+                                         context.posting_start;
+    bool exact_screen_enabled = context.exact_screen_enabled &&
+                                context.prepared_data != nullptr;
+    const int16_t *byte_query = context.byte_query;
+    const double byte_query_error = context.byte_query_error;
+    const bool byte_screen_enabled = context.byte_screen_enabled &&
+                                     context.byte_query_ready &&
+                                     byte_query != nullptr;
+    const uint8_t *byte_dot_query = context.byte_dot_query;
+    const int32_t byte_dot_norm = context.byte_dot_norm;
+    const bool byte_dot_enabled = byte_screen_enabled &&
+                                  context.byte_dot_enabled &&
+                                  byte_dot_query != nullptr;
+    uint32_t byte_cutoff = kExactByteMaximum;
+    double exact_cutoff_sq = 0.0;
+    double exact_cutoff_worst = 0.0;
+    bool exact_cutoff_valid = false;
+    float exact_float_cutoff = 0.0f;
+    bool exact_float_cutoff_valid = false;
+    ExactScreenSelector selector;
+    unsigned exact_screen_misses = 0;
+    size_t exact_screen_retry_at = 0;
+    auto refresh = [&]() {
+        const double worst = winners.worst().distance;
+        exact_cutoff_valid = exact_screen_cutoff(worst, exact_cutoff_sq);
+        exact_cutoff_worst = worst;
+        if (byte_screen_enabled) {
+            byte_cutoff = exact_byte_cutoff_128(worst, cache.byte_exponent,
+                                                cache.byte_error_radius,
+                                                byte_query_error);
+        }
+        exact_float_cutoff_valid =
+            exact_cutoff_valid && selector.misses < 16 &&
+            exact_float_screen_cutoff(exact_cutoff_sq, cache.vector_dim,
+                                      exact_float_cutoff);
+    };
+    for (size_t candidate = begin; candidate < end; ++candidate) {
+#ifdef MVDB_ANN_X86_INTRINSICS
+        bool float_checked = false;
+        if (byte_screen_enabled && winners.size() == limit &&
+            candidate >= exact_screen_retry_at &&
+            byte_cutoff < kExactByteMaximum) {
+            if (byte_dot_enabled) {
+                const ExactByteFloatAdvanceResult advanced =
+                    compact_advance_byte_float_128(
+                        cache.byte_codes.data(), total_rows, byte_dot_query,
+                        cache.byte_dot_corrections.data(), byte_dot_norm,
+                        postings, candidate, end, byte_cutoff,
+                        context.prepared_kind, selector.misses,
+                        exact_screen_misses,
+                        cache.vectors.data(), context.exact_query,
+                        exact_float_cutoff_valid, exact_float_cutoff);
+                candidate = advanced.candidate;
+                float_checked = advanced.float_checked;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+                if (float_checked) mvdb_counter_add(mvdb_fused_float_checked);
+#endif
+            } else {
+                candidate = compact_advance_byte_128(
+                    cache.byte_codes.data(), total_rows, byte_query, postings,
+                    candidate, end, byte_cutoff, context.prepared_kind,
+                    selector.misses, exact_screen_misses);
+            }
+            if (candidate >= end) break;
+        } else if (!byte_screen_enabled && scan_bound.empty() &&
+                   cache.vector_dim == 128 && exact_screen_enabled &&
+                   winners.size() == limit && candidate >= exact_screen_retry_at &&
+                   exact_float_cutoff_valid && selector.misses < 16 &&
+                   ann_simd_available()) {
+            candidate = compact_advance_coarse_128(
+                cache.vectors.data(), total_rows, context.exact_query, postings,
+                candidate, end, exact_float_cutoff, context.prepared_kind,
+                selector.misses, exact_screen_misses);
+            if (candidate >= end) break;
+        }
+#endif
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        mvdb_counter_add(mvdb_stage1_candidate_rows);
+        if (postings == nullptr) mvdb_counter_add(mvdb_stage1_full_scan_rows);
+#endif
+        size_t row = candidate;
+        if (postings != nullptr) {
+            if (scan_bound.empty() && candidate + 2 < end) {
+                const uint32_t future_row = postings[candidate + 2];
+                if (future_row < total_rows) {
+                    prefetch_vector_row(cache.vectors.data(), cache.vectors.size(),
+                                        cache.vector_dim, future_row);
+                }
+            }
+            row = postings[candidate];
+            if (row >= total_rows) {
+                failed = true;
+                return false;
+            }
+        }
+        bool matches = true;
+        for (const BoundPredicate &predicate : scan_bound) {
+            if (!compact_filter_match_bound(table, cache, predicate, row)) {
+                matches = false;
+                break;
+            }
+        }
+        if (!matches) continue;
+        const float *base = &cache.vectors[row * cache.vector_dim];
+        if (exact_screen_enabled && winners.size() == limit &&
+            candidate >= exact_screen_retry_at) {
+            const double worst = winners.worst().distance;
+            if (!exact_cutoff_valid || exact_cutoff_worst != worst) {
+                exact_cutoff_valid = exact_screen_cutoff(worst, exact_cutoff_sq);
+                exact_cutoff_worst = worst;
+                exact_float_cutoff_valid =
+                    exact_cutoff_valid && selector.misses < 16 &&
+                    exact_float_screen_cutoff(exact_cutoff_sq, cache.vector_dim,
+                                              exact_float_cutoff);
+            }
+            if (exact_cutoff_valid) {
+                double simd_sum = 0.0;
+                double lower_bound = 0.0;
+                bool coarse_reject = false;
+#ifdef MVDB_ANN_X86_INTRINSICS
+                if (selector.misses < 16) {
+                    if (exact_float_cutoff_valid && !float_checked) {
+                        const float sum = ann_l2_sq_float32_avx2(
+                            base, context.exact_query, cache.vector_dim);
+                        coarse_reject =
+                            std::isfinite(sum) && sum > exact_float_cutoff;
+                    }
+                    if (coarse_reject) selector.misses = 0;
+                    else ++selector.misses;
+                }
+#endif
+                if (coarse_reject || exact_screen_lower_bound_prepared(
+                                         base, context.exact_query,
+                                         context.prepared_data, cache.vector_dim,
+                                         simd_sum, lower_bound)) {
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+                    mvdb_counter_add(mvdb_stage2_exact_simd_rows);
+                    record_exact_prepared_row(context.prepared_kind);
+#endif
+                    if (coarse_reject || lower_bound > exact_cutoff_sq) {
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+                        mvdb_counter_add(mvdb_stage2_exact_certified_skips);
+                        if (exact_screen_misses == 16) {
+                            mvdb_counter_add(mvdb_stage2_exact_screen_recoveries);
+                        }
+#endif
+                        exact_screen_misses = 0;
+                        continue;
+                    }
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+                    mvdb_counter_add(mvdb_stage2_exact_scalar_rechecks);
+#endif
+                }
+            }
+            if (exact_screen_misses < 16) ++exact_screen_misses;
+            if (exact_screen_misses == 16) exact_screen_retry_at = candidate + 65;
+        }
+#ifdef MVDB_STAGE2_TEST_COUNTERS
+        else if (exact_screen_enabled && winners.size() == limit) {
+            mvdb_counter_add(mvdb_stage2_exact_screen_backoff_rows);
+        }
+#endif
+        const double sum = exact_l2_sq_authoritative(
+            base, context.exact_query, context.prepared_data, cache.vector_dim,
+            exact_simd_state_ok());
+        const double distance = std::sqrt(sum);
+        if (!std::isfinite(distance)) {
+            failed = true;
+            return false;
+        }
+        CompactWinner winner;
+        winner.distance = distance;
+        winner.pk = cache.pks[row];
+        winner.row = row;
+        if (winners.size() < limit) {
+            winners.push(winner);
+            if (exact_screen_enabled && winners.size() == limit) refresh();
+        } else if (winners.accepts(winner)) {
+            winners.replace_worst(winner);
+            if (exact_screen_enabled) refresh();
+        }
+    }
+    return true;
+}
+
+bool Database::parallel_cpu_ready() const {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    if (mvdb_test_parallel_mode < 0) return false;
+#endif
+    std::unique_lock<std::mutex> lock(scan_mutex_);
+    if (!scan_resources_.initialized) {
+        ScanResourceSnapshot snapshot;
+        snapshot.initialized = true;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+        __atomic_fetch_add(&mvdb_test_parallel_resource_reads, 1,
+                           __ATOMIC_RELAXED);
+#endif
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        if (::sched_getaffinity(0, sizeof(set), &set) == 0) {
+            snapshot.affinity_cpus = CPU_COUNT(&set);
+            std::FILE *file = std::fopen("/sys/fs/cgroup/cpu.max", "r");
+            if (file != nullptr) {
+                char line[128] = {};
+                if (std::fgets(line, sizeof(line), file) != nullptr) {
+                    char *p = line;
+                    while (*p == ' ' || *p == '\t') ++p;
+                    bool max_quota = false;
+                    long long quota_value = 0;
+                    char *end = nullptr;
+                    if (std::strncmp(p, "max", 3) == 0) {
+                        max_quota = true;
+                        p += 3;
+                        if (*p != ' ' && *p != '\t' && *p != '\0' &&
+                            *p != '\n') {
+                            p = nullptr;
+                        }
+                    } else {
+                        errno = 0;
+                        quota_value = std::strtoll(p, &end, 10);
+                        if (end == p || errno == ERANGE ||
+                            (*end != ' ' && *end != '\t' && *end != '\0' &&
+                             *end != '\n')) {
+                            p = nullptr;
+                        } else {
+                            p = end;
+                        }
+                    }
+                    if (p != nullptr) {
+                        while (*p == ' ' || *p == '\t') ++p;
+                        errno = 0;
+                        const long long period = std::strtoll(p, &end, 10);
+                        if (end != p && errno != ERANGE && period > 0) {
+                            char *tail = end;
+                            while (*tail == ' ' || *tail == '\t' ||
+                                   *tail == '\n' || *tail == '\r') {
+                                ++tail;
+                            }
+                            if (*tail == '\0') {
+                                snapshot.quota_known = true;
+                                snapshot.period = period;
+                                if (max_quota) {
+                                    snapshot.base_eligible =
+                                        snapshot.affinity_cpus >= 2;
+                                } else if (quota_value > 0 &&
+                                           quota_value / period >= 2) {
+                                    snapshot.quota = quota_value;
+                                    snapshot.base_eligible =
+                                        snapshot.affinity_cpus >= 2;
+                                }
+                            }
+                        }
+                    }
+                }
+                std::fclose(file);
+            }
+        }
+        scan_resources_ = snapshot;
+    }
+    const bool base_eligible = scan_resources_.base_eligible;
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    if (mvdb_test_parallel_mode > 0) return true;
+#endif
+    return base_eligible;
+}
+
+void Database::reset_scan_resources() {
+    std::lock_guard<std::mutex> lock(scan_mutex_);
+    scan_resources_ = ScanResourceSnapshot{};
+}
+
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+bool Database::test_parallel_resource_initialized() const {
+    std::lock_guard<std::mutex> lock(scan_mutex_);
+    return scan_resources_.initialized;
+}
+#endif
+
+void *Database::scan_worker_entry(void *self) {
+    static_cast<Database *>(self)->scan_worker_loop();
+    return nullptr;
+}
+
+namespace {
+
+bool configure_worker_fp() noexcept {
+    if (std::fesetround(FE_TONEAREST) != 0) return false;
+#if defined(MVDB_ANN_X86_INTRINSICS)
+    unsigned csr = _mm_getcsr();
+    csr &= ~0x8040u;  // clear FTZ and DAZ
+    csr |= 0x1F80u;   // mask all SSE exceptions
+    _mm_setcsr(csr);
+    unsigned short control = 0;
+    __asm__ volatile("fnstcw %0" : "=m"(control));
+    control = static_cast<unsigned short>((control & ~0x3fu) | 0x3fu);
+    __asm__ volatile("fldcw %0" : : "m"(control));
+#else
+    return false;  // unknown architecture: conservative serial fallback
+#endif
+    return exact_simd_state_ok() && exact_byte_state_ok();
+}
+
+}  // namespace
+
+void Database::scan_worker_loop() {
+    const bool fp_ok = configure_worker_fp();
+    {
+        std::unique_lock<std::mutex> lock(scan_mutex_);
+        scan_thread_ready_ = true;
+        scan_thread_fp_ok_ = fp_ok;
+        scan_cv_.notify_all();
+    }
+    for (;;) {
+        ScanTask *task = nullptr;
+        {
+            std::unique_lock<std::mutex> lock(scan_mutex_);
+            scan_cv_.wait(lock, [&]() {
+                return scan_thread_stop_ || scan_task_ != nullptr;
+            });
+            if (scan_thread_stop_) break;
+            task = scan_task_;
+        }
+        try {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+            if (mvdb_test_parallel_task_throw != 0) {
+                mvdb_test_parallel_task_throw = 0;
+                throw std::runtime_error("injected scan worker failure");
+            }
+#endif
+            bool range_failed = false;
+            const bool range_ok = compact_scan_range(
+                *task->context, task->begin, task->end, *task->winners,
+                range_failed);
+            task->failed = !range_ok || range_failed;
+        } catch (...) {
+            task->failed = true;
+            task->error = std::current_exception();
+        }
+        {
+            std::unique_lock<std::mutex> lock(scan_mutex_);
+            task->done = true;
+            scan_task_ = nullptr;
+            scan_cv_.notify_all();
+        }
+    }
+}
+
+bool Database::start_scan_worker() {
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    if (mvdb_test_parallel_start_fail != 0) return false;
+#endif
+    if (scan_thread_started_) return scan_thread_fp_ok_;
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) return false;
+    bool created = false;
+    if (pthread_attr_setstacksize(&attr, 256U * 1024U) == 0) {
+        created = pthread_create(&scan_thread_, &attr, scan_worker_entry,
+                                 this) == 0;
+    }
+    pthread_attr_destroy(&attr);
+    if (!created) return false;
+    scan_thread_started_ = true;
+    {
+        std::unique_lock<std::mutex> lock(scan_mutex_);
+        scan_cv_.wait(lock, [&]() { return scan_thread_ready_; });
+    }
+    if (!scan_thread_fp_ok_) {
+        stop_scan_worker();
+        return false;
+    }
+    return true;
+}
+
+void Database::wait_scan_task() {
+    std::unique_lock<std::mutex> lock(scan_mutex_);
+    scan_cv_.wait(lock, [&]() { return scan_task_ == nullptr; });
+}
+
+void Database::stop_scan_worker() {
+    if (!scan_thread_started_) return;
+    {
+        std::unique_lock<std::mutex> lock(scan_mutex_);
+        scan_thread_stop_ = true;
+        scan_cv_.notify_all();
+    }
+    pthread_join(scan_thread_, nullptr);
+    scan_thread_started_ = false;
+    scan_thread_ready_ = false;
+    scan_thread_fp_ok_ = false;
+    scan_thread_stop_ = false;
+}
+
+bool Database::compact_parallel_topk(const SelectPlan &plan, Table &table,
+                                     size_t limit,
+                                     const CompactScanContext &context,
+                                     ExecResult &result) {
+    if (limit == 0 || limit > 64 || context.candidate_rows < 4096 ||
+        !exact_simd_state_ok() || !parallel_cpu_ready() ||
+        !start_scan_worker()) {
+        return false;
+    }
+    CompactWinnerStore main_winners;
+    CompactWinnerStore worker_winners;
+    main_winners.limit = limit;
+    worker_winners.limit = limit;
+    const size_t split = context.candidate_rows / 2;
+    ScanTask task;
+    task.context = &context;
+    task.begin = split;
+    task.end = context.candidate_rows;
+    task.winners = &worker_winners;
+    struct WaitGuard {
+        Database *database;
+        ~WaitGuard() { database->wait_scan_task(); }
+    } guard{this};
+    {
+        std::unique_lock<std::mutex> lock(scan_mutex_);
+        if (scan_thread_stop_ || !scan_thread_fp_ok_) return false;
+        scan_task_ = &task;
+        scan_cv_.notify_one();
+    }
+    bool main_failed = false;
+    const bool main_ok = compact_scan_range(context, 0, split, main_winners,
+                                             main_failed);
+    wait_scan_task();
+    if (!main_ok || main_failed || !task.done || task.failed || task.error) {
+        return false;
+    }
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    __atomic_fetch_add(&mvdb_test_parallel_queries, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&mvdb_test_parallel_main_rows, split, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&mvdb_test_parallel_worker_rows,
+                       context.candidate_rows - split, __ATOMIC_RELAXED);
+#endif
+    std::vector<CompactWinner> merged;
+    merged.reserve(main_winners.size() + worker_winners.size());
+    for (size_t i = 0; i < main_winners.size(); ++i) {
+        merged.push_back(main_winners.stack[i]);
+    }
+    for (size_t i = 0; i < worker_winners.size(); ++i) {
+        merged.push_back(worker_winners.stack[i]);
+    }
+    std::sort(merged.begin(), merged.end(),
+              [](const CompactWinner &a, const CompactWinner &b) {
+                  if (a.distance != b.distance) return a.distance < b.distance;
+                  return a.pk < b.pk;
+              });
+    if (merged.size() > limit) merged.resize(limit);
+    std::vector<std::vector<OutValue>> selected;
+    selected.reserve(merged.size());
+    for (const CompactWinner &winner : merged) {
+        bool fallback = false;
+        std::vector<OutValue> projected = compact_materialize(
+            plan, table, *context.cache, winner.row, fallback,
+            plan.order[0].output_index, winner.distance);
+        if (fallback) return false;
+        selected.push_back(std::move(projected));
+    }
+    result.rows = std::move(selected);
+    compact_note_exact_rows(table, context.candidate_rows);
+#ifdef MVDB_STAGE1_TEST_COUNTERS
+    mvdb_counter_add(mvdb_stage8_compact_topk_successes);
+#endif
+    return true;
+}
+
 bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
                                 size_t limit, bool allow_ann,
                                 ExecResult &result) {
@@ -8630,6 +9176,35 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     if (byte_dot_enabled) {
         byte_dot_norm = exact_byte_prepare_dot_query_128(byte_query, byte_dot_query);
     }
+    ExactPreparedQuery prepared_exact_query;
+    if (exact_screen_enabled) {
+        exact_prepare_query(exact_query, cache.vector_dim, prepared_exact_query);
+    }
+    if (candidate_rows >= 4096 && limit > 0 && limit <= 64) {
+        CompactScanContext context;
+        context.table = &table;
+        context.cache = &cache;
+        context.scan_bound = &scan_bound;
+        context.scan_index = scan_index;
+        context.posting_start = posting_start;
+        context.candidate_rows = candidate_rows;
+        context.total_rows = total_rows;
+        context.limit = limit;
+        context.byte_screen_enabled = byte_screen_enabled;
+        context.byte_query_ready = byte_screen_enabled;
+        context.byte_query = byte_query;
+        context.byte_query_error = byte_query_error;
+        context.byte_dot_enabled = byte_dot_enabled;
+        context.byte_dot_query = byte_dot_query;
+        context.byte_dot_norm = byte_dot_norm;
+        context.exact_screen_enabled = exact_screen_enabled;
+        context.prepared_data = prepared_exact_query.data;
+        context.prepared_kind = prepared_exact_query.kind;
+        context.exact_query = exact_query;
+        if (compact_parallel_topk(plan, table, limit, context, result)) {
+            return true;
+        }
+    }
     uint32_t byte_cutoff = kExactByteMaximum;
 #ifdef MVDB_STAGE1_TEST_COUNTERS
     if (byte_screen_enabled) ++mvdb_byte_screen_queries;
@@ -8645,18 +9220,12 @@ bool Database::compact_try_topk(const SelectPlan &plan, Table &table,
     // failed heap allocation leaves data null and the scan falls back to the
     // unchanged f32/f32 kernel per row; it never disables the whole screen and
     // never changes SQL error semantics.
-    ExactPreparedQuery prepared_exact_query;
     ExactScreenSelector exact_screen_selector;
     // If screening repeatedly fails to save an ordered distance, temporarily
     // do that distance directly. Periodic probes restore screening when the
     // distribution changes; this controls work only, never row eligibility.
     unsigned exact_screen_misses = 0;
     size_t exact_screen_retry_at = 0;
-    if (exact_screen_enabled) {
-        exact_prepare_query(exact_query,
-                            static_cast<size_t>(cache.vector_dim),
-                            prepared_exact_query);
-    }
     auto refresh_exact_cutoffs = [&]() {
         const double worst = winners.worst().distance;
         exact_cutoff_valid = exact_screen_cutoff(worst, exact_cutoff_sq);

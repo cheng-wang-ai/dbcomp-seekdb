@@ -1,0 +1,679 @@
+{
+  "schema": "mvdb-validation-aligned-compact-r83-v1",
+  "date": "2026-11-16",
+  "round": "R83-aligned-compact",
+  "status": "NOT_RETAINED",
+  "scope": "Single P1: 64-byte aligned compact vector/byte-code storage; no ANN/numeric/transaction change.",
+  "baseline": {
+    "round": "R82",
+    "image": "sha256:98752aec1eafb7ac6f1d510f8d3c7a4fdf4c877c7908394d9d681a90a9a40b9f",
+    "source_db_cpp_sha256": "9a3dc7ae8025d5988d7499308135a38b386f556fb3aa31d903b0d4a3358fdf60"
+  },
+  "candidate": {
+    "image": "sha256:ec2bc81e72e3991478b1d4b8941c97ae8f14708e18383c152455d74981d451b2",
+    "source_hashes": {
+      "src/db.cpp": "cba297080c3398492d3ad7c6ea3396447f69774b62495fcbc8669153d26c5516",
+      "src/json.cpp": "d43445d7d3a43daec16402cfbfe370102078b59af6618d515bc5df2ffb56e9b6",
+      "src/main.cpp": "499f7fb998cfa4f54bbbbd855909739ef3ffa0b2fb6eafdae5b214d6de227f18",
+      "src/sql.cpp": "346281e959324afb8ab821cb42966c485ce266a2af48f3aebb3297d06b99aec6",
+      "src/util.cpp": "2df9c802a94c825cbe7ca0690cedaa86195b7182a3ac37700a60034af3813cb6",
+      "src/db.h": "32709b4204a2537a57ac06650bc72d223596b51ee320e1cdc9f36e1856c13e5c",
+      "src/json.h": "6f29c83607a742fb4faebe61e4038fdc089b4d8000adfb92f5fb5d8b17ae46c2",
+      "src/sql.h": "6dad160f7d558ed5dbbbbead8fdc631805128a46e131119189587b8846fc970b",
+      "src/util.h": "85e60598b16137cf2e8e1cd2a9a6ac0c57dd613de13929ce5dcd449d521c1d11"
+    },
+    "source_note": "Only src/db.h and src/db.cpp changed; two new tests. No assume_aligned. compact_aligned_bytes is conservative raw+63 budget headroom, not actual allocator total."
+  },
+  "archive": {
+    "path": "archive/optimization-experiments/r83-aligned-compact-20261116",
+    "manifest_sha256": "ebd556275936e505ec9254695ee2609261bf1abc603630b2ec350f2b8691c433"
+  },
+  "correctness": {
+    "all_commands_passed": true,
+    "commands": [
+      {
+        "name": "make",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 9.385445
+      },
+      {
+        "name": "allocator-build",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.515662
+      },
+      {
+        "name": "allocator-run",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.00422
+      },
+      {
+        "name": "allocator-asan-build",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.815754
+      },
+      {
+        "name": "allocator-asan-run",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.016144
+      },
+      {
+        "name": "state-build",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 11.742913
+      },
+      {
+        "name": "state-run",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.364904
+      },
+      {
+        "name": "core",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.51526
+      },
+      {
+        "name": "stage4",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.114531
+      },
+      {
+        "name": "stage5",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.264821
+      },
+      {
+        "name": "compact-v4",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.214765
+      },
+      {
+        "name": "byte-fused-numeric-build",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 12.293275
+      },
+      {
+        "name": "byte-fused-numeric",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.164453
+      },
+      {
+        "name": "byte-fused-state-build",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 12.590675
+      },
+      {
+        "name": "byte-fused-state",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.465199
+      },
+      {
+        "name": "docker-build",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 16.453992
+      },
+      {
+        "name": "docker-image-id",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.033893
+      },
+      {
+        "name": "public20",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 6.325419
+      },
+      {
+        "name": "diff-check",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.016004
+      },
+      {
+        "name": "frozen-diff",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 0.007969
+      },
+      {
+        "name": "perf-20260214",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 24.409426
+      },
+      {
+        "name": "perf-20261114",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 24.410152
+      },
+      {
+        "name": "perf-314159",
+        "status": "PASS",
+        "exit": 0,
+        "duration_s": 24.511205
+      }
+    ],
+    "public20": {
+      "passed": true,
+      "cases": 20
+    },
+    "asan_ubsan_allocator": "PASS",
+    "state_128_127_129": "PASS",
+    "byte_fused_numeric_state": "PASS",
+    "frozen_diff": "PASS",
+    "conversation_hash_unchanged": true
+  },
+  "selection": {
+    "decision": "NOT_RETAINED",
+    "mean_paired_delta_E": -0.0002563333333333399,
+    "seed_deltas": {
+      "20260214": 0.01331199999999999,
+      "20261114": -0.005855999999999972,
+      "314159": -0.008225000000000038
+    },
+    "positive_seed_count": 1,
+    "seeds_compared": 3,
+    "rounds_per_seed": 3,
+    "aggregation": "Each complete round E from T/B/M; median of three complete-round E values; paired candidate-minus-R82; equal-weight mean across three seeds. No round or seed was discarded or retried.",
+    "why_not_retained": "Mean paired delta is negative; one seed positive, two negative. The local selection is not evidence that alignment is universally ineffective; it is only this P1 implementation/load not showing a retained local benefit.",
+    "sensitivity": {
+      "20260214": {
+        "settings": 729,
+        "positive": 729
+      },
+      "20261114": {
+        "settings": 729,
+        "positive": 0
+      },
+      "314159": {
+        "settings": 729,
+        "positive": 0
+      }
+    }
+  },
+  "seeds": [
+    {
+      "seed": 20260214,
+      "delta": 0.01331199999999999,
+      "candidate_complete_round_E": [
+        0.4947210660709933,
+        0.5109862315923633,
+        0.5074892441266458
+      ],
+      "candidate_median3_rounded6": "0.507489",
+      "baseline_complete_round_E": [
+        0.49417668689997685,
+        0.5005676591517739,
+        0.47030200966813185
+      ],
+      "baseline_median3_rounded6": "0.494177",
+      "sensitivity_settings": 729,
+      "sensitivity_positive": 729,
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20648031801101752,
+              "B": 7786496,
+              "M": 11075584,
+              "rbytes": 1806336,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1596378610120155,
+              "B": 5988352,
+              "M": 10825728,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20860888200695626,
+              "B": 5992448,
+              "M": 8433664,
+              "rbytes": 12288,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.17398707300890237,
+              "B": 5992448,
+              "M": 10211328,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20719513401854783,
+              "B": 5984256,
+              "M": 9052160,
+              "rbytes": 4096,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.14746341700083576,
+              "B": 5988352,
+              "M": 10039296,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20566399800009094,
+              "B": 5984256,
+              "M": 9084928,
+              "rbytes": 4096,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.16312358400318772,
+              "B": 5992448,
+              "M": 10272768,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20313077297760174,
+              "B": 5988352,
+              "M": 9392128,
+              "rbytes": 8192,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.221765652007889,
+              "B": 5992448,
+              "M": 10293248,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.19317706901347265,
+              "B": 5980160,
+              "M": 9191424,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.15609148499788716,
+              "B": 5992448,
+              "M": 10412032,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          }
+        }
+      ],
+      "report": ".validation/optimization-20261115/r83-run-20261116-000615/r83-perf-20260214/report.json"
+    },
+    {
+      "seed": 20261114,
+      "delta": -0.005855999999999972,
+      "candidate_complete_round_E": [
+        0.47341323787615736,
+        0.4927364587902669,
+        0.4957270629903796
+      ],
+      "candidate_median3_rounded6": "0.492736",
+      "baseline_complete_round_E": [
+        0.5026708190571815,
+        0.49859203095628857,
+        0.4867996872227846
+      ],
+      "baseline_median3_rounded6": "0.498592",
+      "sensitivity_settings": 729,
+      "sensitivity_positive": 0,
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20097357398481108,
+              "B": 5988352,
+              "M": 9007104,
+              "rbytes": 8192,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1492419139831327,
+              "B": 5984256,
+              "M": 10317824,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.2123496810090728,
+              "B": 5988352,
+              "M": 9330688,
+              "rbytes": 8192,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.19405452700448222,
+              "B": 5988352,
+              "M": 10309632,
+              "rbytes": 4096,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20444294501794502,
+              "B": 5980160,
+              "M": 9117696,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.16416156600462273,
+              "B": 5984256,
+              "M": 10133504,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.2007154930033721,
+              "B": 5980160,
+              "M": 9146368,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.15317312499973923,
+              "B": 6000640,
+              "M": 10760192,
+              "rbytes": 16384,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20267745398450643,
+              "B": 5992448,
+              "M": 9060352,
+              "rbytes": 12288,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.17933085697586648,
+              "B": 5984256,
+              "M": 9379840,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.21066946699284017,
+              "B": 5980160,
+              "M": 9007104,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.15422323299571872,
+              "B": 5992448,
+              "M": 10776576,
+              "rbytes": 8192,
+              "wbytes": 5984256
+            }
+          }
+        }
+      ],
+      "report": ".validation/optimization-20261115/r83-run-20261116-000615/r83-perf-20261114/report.json"
+    },
+    {
+      "seed": 314159,
+      "delta": -0.008225000000000038,
+      "candidate_complete_round_E": [
+        0.49051255053959125,
+        0.4913972189333629,
+        0.5040781354726277
+      ],
+      "candidate_median3_rounded6": "0.491397",
+      "baseline_complete_round_E": [
+        0.5104771487780934,
+        0.49962174523570707,
+        0.49200206395257506
+      ],
+      "baseline_median3_rounded6": "0.499622",
+      "sensitivity_settings": 729,
+      "sensitivity_positive": 0,
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20121053597540595,
+              "B": 6057984,
+              "M": 9338880,
+              "rbytes": 77824,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1593840509885922,
+              "B": 5984256,
+              "M": 10305536,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20452988398028538,
+              "B": 5988352,
+              "M": 9510912,
+              "rbytes": 8192,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.191691259999061,
+              "B": 5984256,
+              "M": 10547200,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.21191902898135595,
+              "B": 5980160,
+              "M": 8597504,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.19092476399964653,
+              "B": 5984256,
+              "M": 10297344,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20632728101918474,
+              "B": 5980160,
+              "M": 8982528,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1752235869935248,
+              "B": 5984256,
+              "M": 10637312,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.20887876499909908,
+              "B": 5980160,
+              "M": 9703424,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.1881756660004612,
+              "B": 5984256,
+              "M": 10211328,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "metrics": {
+            "write": {
+              "T": 0.2000803560076747,
+              "B": 5980160,
+              "M": 9650176,
+              "rbytes": 0,
+              "wbytes": 5980160
+            },
+            "query": {
+              "T": 0.16805532001308165,
+              "B": 5984256,
+              "M": 10690560,
+              "rbytes": 0,
+              "wbytes": 5984256
+            }
+          }
+        }
+      ],
+      "report": ".validation/optimization-20261115/r83-run-20261116-000615/r83-perf-314159/report.json"
+    }
+  ],
+  "noise_and_limits": [
+    "Local surrogate only: official fixed baseline, frozen generator, dedicated-device cgroup I/O and official score are unavailable.",
+    "No separate A/A control is claimed in this record; the three complete rounds and their E spread are retained above.",
+    "Prior historical A/A drift near 5% is context only, not a threshold applied here.",
+    "Source/allocator/cgroup alignment in Docker was not independently re-measured after this run.",
+    "The result does not establish that 64-byte alignment is generally without value; only that R83 was not retained under this local selection."
+  ],
+  "limits": [
+    "Not an official score, rank or admission result.",
+    "All command logs and reports remain under the original run directory; large data directories are retained in place and listed in MANIFEST.json.",
+    "No student evidence or fabricated contribution is included."
+  ],
+  "run_dir": ".validation/optimization-20261115/r83-run-20261116-000615",
+  "run_summary": ".validation/optimization-20261115/r83-run-20261116-000615/summary.json",
+  "post_r83_restore": {
+    "restore_run_summary": ".validation/optimization-20261115/restore-r82-20261116-001449/summary.json",
+    "status": "COMPLETE",
+    "tag": "minivectordb:r82-restored-20261116",
+    "restored_image": "sha256:e90d762159fba3c6912863b74211c1aba276cfcb4093943096d3d52f113d7ac3",
+    "source_hashes_all_nine_match_r82": true,
+    "make_restored": "make -B -j1 CXX=g++-13 PASS",
+    "core": "PASS",
+    "docker_public20": "PASS (20 cases)",
+    "note": "R83 code not retained; this restore record is post-decision evidence only."
+  }
+}

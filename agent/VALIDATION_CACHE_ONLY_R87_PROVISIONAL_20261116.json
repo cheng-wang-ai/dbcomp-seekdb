@@ -1,0 +1,233 @@
+{
+  "schema": "mvdb-r87-initial-v1",
+  "status": "PROVISIONAL_NOT_FINAL",
+  "candidate_image": "sha256:78ad192b031dcee37239c828762e5a3e748fe9fdf24349be334590ac4343355a",
+  "candidate_tag": "minivectordb:r87-cache-only-20261116",
+  "baseline_image": "sha256:473858a17a44454f5fac73edfc5b54761d2b96f910a0feeb56edfbc377269a19",
+  "comparison_baseline": "R86; do not add to R86-vs-R82",
+  "seeds": [
+    {
+      "seed": 20260214,
+      "delta_vs_R86": 0.0048040000000000305,
+      "candidate_E": {
+        "complete_round_E": [
+          0.49042646008496016,
+          0.5092024605300316,
+          0.5063435399358001
+        ],
+        "median3_rounded6": "0.506344"
+      },
+      "baseline_E": {
+        "complete_round_E": [
+          0.5015399772778996,
+          0.5149867920090764,
+          0.48983772498200917
+        ],
+        "median3_rounded6": "0.501540"
+      },
+      "query_T_median": {
+        "R86": 0.16522791600436904,
+        "R87": 0.15922012299415655
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.16522791600436904,
+          "query_M": 10964992
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.18436775499139912,
+          "query_M": 10739712
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.1493968249997124,
+          "query_M": 10444800
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.14373612400959246,
+          "query_M": 10493952
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.18288048298563808,
+          "query_M": 10330112
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.15922012299415655,
+          "query_M": 10137600
+        }
+      ],
+      "report": ".validation/optimization-20261116/r87-run-20261116-014123/r87-perf-20260214/report.json",
+      "report_sha256": "42228832e899189d321236f336eb06ae9d86895ed139ae2083ce7bcd43fe7433"
+    },
+    {
+      "seed": 20261114,
+      "delta_vs_R86": -0.0016650000000000276,
+      "candidate_E": {
+        "complete_round_E": [
+          0.4895558706558347,
+          0.5041682641570095,
+          0.49905687973559115
+        ],
+        "median3_rounded6": "0.499057"
+      },
+      "baseline_E": {
+        "complete_round_E": [
+          0.5007217301192535,
+          0.5066800142034149,
+          0.48851647046316166
+        ],
+        "median3_rounded6": "0.500722"
+      },
+      "query_T_median": {
+        "R86": 0.16057576599996537,
+        "R87": 0.1659930220048409
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.16057576599996537,
+          "query_M": 10579968
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.186436693998985,
+          "query_M": 10022912
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.15909231500700116,
+          "query_M": 10293248
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.14944358399952762,
+          "query_M": 10870784
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.1818104030098766,
+          "query_M": 10805248
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.1659930220048409,
+          "query_M": 10280960
+        }
+      ],
+      "report": ".validation/optimization-20261116/r87-run-20261116-014123/r87-perf-20261114/report.json",
+      "report_sha256": "14a3f54b40ace49b7a8f151d5cd3dd72fc27f81147b5671356d444ff7f26609a"
+    },
+    {
+      "seed": 314159,
+      "delta_vs_R86": -0.0014780000000000348,
+      "candidate_E": {
+        "complete_round_E": [
+          0.48113564229631406,
+          0.4958567395988808,
+          0.5063999157569596
+        ],
+        "median3_rounded6": "0.495857"
+      },
+      "baseline_E": {
+        "complete_round_E": [
+          0.4973346317599272,
+          0.5025096257917505,
+          0.4850141621006354
+        ],
+        "median3_rounded6": "0.497335"
+      },
+      "query_T_median": {
+        "R86": 0.15560014001675881,
+        "R87": 0.15697873599128798
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.15560014001675881,
+          "query_M": 10432512
+        },
+        {
+          "round": 1,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.18388053198577836,
+          "query_M": 10526720
+        },
+        {
+          "round": 2,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.15697873599128798,
+          "query_M": 10960896
+        },
+        {
+          "round": 2,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.15452307101804763,
+          "query_M": 9883648
+        },
+        {
+          "round": 3,
+          "label": "baseline",
+          "status": "LOCAL_VALID",
+          "query_T": 0.18233190002501942,
+          "query_M": 10506240
+        },
+        {
+          "round": 3,
+          "label": "candidate",
+          "status": "LOCAL_VALID",
+          "query_T": 0.1421773649926763,
+          "query_M": 10665984
+        }
+      ],
+      "report": ".validation/optimization-20261116/r87-run-20261116-014123/r87-perf-314159/report.json",
+      "report_sha256": "f61fc76bd0339b34a335f6286c4097bcebae04b83da0e7b6dd45f90804190df6"
+    }
+  ],
+  "mean_delta_vs_R86": 0.000553666666666656,
+  "cross_seed_sensitivity": {
+    "settings": 729,
+    "positive": 663,
+    "range": [
+      -0.00014366666666669006,
+      0.0007660000000000075
+    ]
+  },
+  "tsan": "two builds startup mapping INFRA_UNSUPPORTED; not race-clean",
+  "decision": "not final; R86 remains current retained local baseline until direct R87-vs-R82 comparison",
+  "r87_vs_r82_plan": ".validation/optimization-20261116/r87-vs-r82-plan.json",
+  "raw_run": ".validation/optimization-20261116/r87-run-20261116-014123"
+}
